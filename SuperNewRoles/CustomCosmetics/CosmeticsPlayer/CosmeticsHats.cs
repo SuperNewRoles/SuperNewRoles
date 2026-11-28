@@ -89,13 +89,9 @@ public class CustomHatLayer : MonoBehaviour
     {
         if (DestroyableSingleton<HatManager>.InstanceExists)
         {
-            ICosmeticData hat;
-            if (hatId.StartsWith(CustomCosmeticsLoader.ModdedPrefix))
-                hat = CustomCosmeticsLoader.GetModdedHatData(hatId);
-            else
-                hat = new CosmeticDataWrapperHat(FastDestroyableSingleton<HatManager>.Instance.GetHatById(hatId));
-            Hats[CustomOutfitType.Shapeshifter] = hat;
+            Hats[CustomOutfitType.Shapeshifter] = ResolveHat(hatId);
             CurrentHatType = CustomOutfitType.Shapeshifter;
+            SetSprites(null, null);
             SetHat(color);
         }
     }
@@ -104,43 +100,58 @@ public class CustomHatLayer : MonoBehaviour
     {
         Hats[CustomOutfitType.Camouflager] = new CosmeticDataWrapperHat(FastDestroyableSingleton<HatManager>.Instance.GetHatById(HatData.EmptyId));
         CurrentHatType = CustomOutfitType.Camouflager;
-        RefreshUpdateState();
-        SetMaterialColor(colorId);
-        PopulateFromViewData();
+        SetSprites(null, null);
+        SetHat(colorId);
     }
 
-    public void FinishShapeshift(int color)
+    public void FinishShapeshift(int color, string defaultHatId = null)
     {
         CurrentHatType = CustomOutfitType.Default;
-        SetHat(color);
-        PopulateFromViewData();
+        SetSprites(null, null);
+        if (defaultHatId != null)
+            SetHat(defaultHatId, color);
+        else
+            SetHat(color);
     }
 
     public void SetHat(string hatId, int color)
     {
         if (DestroyableSingleton<HatManager>.InstanceExists)
-        {
-            ICosmeticData hat;
-            if (hatId.StartsWith(CustomCosmeticsLoader.ModdedPrefix))
-                hat = CustomCosmeticsLoader.GetModdedHatData(hatId);
-            else
-                hat = new CosmeticDataWrapperHat(FastDestroyableSingleton<HatManager>.Instance.GetHatById(hatId));
-            if (hat == null)
-                hat = new CosmeticDataWrapperHat(FastDestroyableSingleton<HatManager>.Instance.GetHatById(HatData.EmptyId));
+            SetHat(ResolveHat(hatId), color);
+    }
+
+    internal void SetDefaultHat(string hatId, int color)
+    {
+        if (!DestroyableSingleton<HatManager>.InstanceExists) return;
+
+        var hat = ResolveHat(hatId);
+        if (CurrentHatType == CustomOutfitType.Default)
             SetHat(hat, color);
+        else
+            Hats[CustomOutfitType.Default] = hat;
+    }
+
+    private static ICosmeticData ResolveHat(string hatId)
+    {
+        var manager = FastDestroyableSingleton<HatManager>.Instance;
+        if (string.IsNullOrEmpty(hatId))
+            hatId = HatData.EmptyId;
+
+        if (hatId.StartsWith(CustomCosmeticsLoader.ModdedPrefix))
+        {
+            var hat = CustomCosmeticsLoader.GetModdedHatData(hatId);
+            if (hat != null)
+                return hat;
+            hatId = HatData.EmptyId;
         }
+
+        return new CosmeticDataWrapperHat(manager.GetHatById(hatId));
     }
 
     public void SetHat(ICosmeticData hat, int color)
     {
         if (hat == null || hat != Hat)
-        {
-            if (AreRenderersReady())
-            {
-                BackLayer.sprite = null;
-                FrontLayer.sprite = null;
-            }
-        }
+            SetSprites(null, null);
         Hats[CurrentHatType] = hat;
         SetHat(color);
     }
@@ -148,8 +159,8 @@ public class CustomHatLayer : MonoBehaviour
     private void SetHat(int color)
     {
         RefreshUpdateState();
-        if (Hat == null)
-            return;
+        var hat = Hat;
+        bool hasHat = HasHat();
 
         var clayer = CustomCosmeticsLayers.ExistsOrInitialize(CosmeticLayer);
 
@@ -157,10 +168,10 @@ public class CustomHatLayer : MonoBehaviour
         switch (LayerNumber)
         {
             case 1:
-                clayer.HideBody.hat1 = CustomCosmeticHat?.Options?.HideBody ?? false;
+                clayer.HideBody.hat1 = hasHat && (CustomCosmeticHat.Options?.HideBody ?? false);
                 break;
             case 2:
-                clayer.HideBody.hat2 = CustomCosmeticHat?.Options?.HideBody ?? false;
+                clayer.HideBody.hat2 = hasHat && (CustomCosmeticHat.Options?.HideBody ?? false);
                 break;
             default:
                 throw new Exception("Invalid layer number");
@@ -170,9 +181,15 @@ public class CustomHatLayer : MonoBehaviour
         if (CosmeticLayer.currentBodySprite != null)
             CosmeticLayer.currentBodySprite.BodySprite.enabled = !(clayer.HideBody.hat1 || clayer.HideBody.hat2) && CosmeticLayer.Visible;
 
+        if (!hasHat)
+            return;
+
         SetMaterialColor(color);
-        // UnloadAsset();
-        Hat.LoadAsync(() => PopulateFromViewData());
+        hat.LoadAsync(() =>
+        {
+            if (this != null && ReferenceEquals(Hat, hat))
+                PopulateFromViewData();
+        });
     }
 
     public void SetIdleAnim(int colorId)
@@ -322,38 +339,34 @@ public class CustomHatLayer : MonoBehaviour
             return;
 
         UpdateMaterial();
-        if (Hat == null) return;
-        if (CustomCosmeticHat == null) return;
+        if (!HasHat()) return;
 
         SpriteAnimNodeSync spriteAnimNodeSync = spriteSyncNode ?? GetComponent<SpriteAnimNodeSync>();
         if ((bool)spriteAnimNodeSync)
         {
             spriteAnimNodeSync.NodeId = !CustomCosmeticHat.Options.front.HasFlag(HatOptionType.Bounce) ? 1 : 0;
         }
-        if (!CustomCosmeticHat.Options.front.HasFlag(HatOptionType.None))
+        Sprite front = CustomCosmeticHat.Options.front.HasFlag(HatOptionType.None) ? null : CustomCosmeticHat.Front;
+        Sprite backImage = CustomCosmeticHat.Back;
+        Sprite back = CustomCosmeticHat.Options.back.HasFlag(HatOptionType.None) ? null : backImage;
+        if (CustomCosmeticHat.Options.behind && backImage == null)
         {
-            if (!CustomCosmeticHat.Options.behind || CustomCosmeticHat.Back != null)
-            {
-                FrontLayer.enabled = true;
-                FrontLayer.sprite = CustomCosmeticHat.Front;
-            }
-            else
-            {
-                FrontLayer.enabled = false;
-                BackLayer.enabled = true;
-                BackLayer.sprite = CustomCosmeticHat.Front;
-            }
+            back = front;
+            front = null;
         }
-        if (!CustomCosmeticHat.Options.back.HasFlag(HatOptionType.None) && CustomCosmeticHat.Back != null)
-        {
-            BackLayer.enabled = true;
-            BackLayer.sprite = CustomCosmeticHat.Back;
-        }
-        if (HideHat())
-        {
-            FrontLayer.enabled = false;
-            BackLayer.enabled = false;
-        }
+        SetSprites(front, back);
+    }
+
+    private void SetSprites(Sprite front, Sprite back)
+    {
+        if (!AreRenderersReady())
+            return;
+
+        bool visible = !HideHat();
+        FrontLayer.sprite = front;
+        BackLayer.sprite = back;
+        FrontLayer.enabled = visible && front != null;
+        BackLayer.enabled = visible && back != null;
     }
 
     public void UpdateBounceHatZipline()
