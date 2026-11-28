@@ -86,8 +86,23 @@ public partial class SuperNewRolesPlugin : BasePlugin
 
         return Task.Run(() =>
         {
-            IL2CPP.il2cpp_thread_attach(IL2CPP.il2cpp_domain_get());
-            action();
+            if (IL2CPP.il2cpp_thread_current() != IntPtr.Zero)
+            {
+                action();
+                return;
+            }
+
+            // ThreadPool のスレッドは Task の終了後も残るため、自分で行った登録は必ず解除する。
+            IntPtr thread = IL2CPP.il2cpp_thread_attach(IL2CPP.il2cpp_domain_get());
+            try
+            {
+                action();
+            }
+            finally
+            {
+                if (thread != IntPtr.Zero)
+                    IL2CPP.il2cpp_thread_detach(thread);
+            }
         });
     }
 

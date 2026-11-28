@@ -379,7 +379,12 @@ public abstract class CustomButtonBase : AbilityBase
     public override void DetachToLocalPlayer()
     {
         base.DetachToLocalPlayer();
-        GameObject.Destroy(actionButton.gameObject);
+        if (actionButton != null)
+        {
+            // Destroy はフレーム末まで遅延するため、役職変更で新しいボタンを作る前に隠す。
+            SetActive(false);
+            GameObject.Destroy(actionButton.gameObject);
+        }
     }
     public void SetInitialCooldown()
     {
