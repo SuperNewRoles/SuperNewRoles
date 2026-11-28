@@ -680,7 +680,8 @@ public static class PlayerControl_Shapeshift
         if (__instance == targetPlayer)
         {
             customCosmeticsLayer?.hat1?.FinishShapeshift(__instance.Data.DefaultOutfit.ColorId);
-            customCosmeticsLayer?.hat2?.FinishShapeshift(__instance.Data.DefaultOutfit.ColorId);
+            string localHat2Id = __instance.AmOwner ? CustomCosmeticsSaver.CurrentHat2Id : null;
+            customCosmeticsLayer?.hat2?.FinishShapeshift(__instance.Data.DefaultOutfit.ColorId, localHat2Id);
             customCosmeticsLayer?.visor1?.FinishShapeshift(__instance.Data.DefaultOutfit.ColorId);
             customCosmeticsLayer?.visor2?.FinishShapeshift(__instance.Data.DefaultOutfit.ColorId);
             return;

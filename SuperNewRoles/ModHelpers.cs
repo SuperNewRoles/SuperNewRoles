@@ -548,6 +548,27 @@ public static class ModHelpers
         pc.RawSetSkin(outfit.SkinId, outfit.ColorId);
     }
 
+    public static void setOutfit(this PlayerControl pc, NetworkedPlayerInfo source)
+    {
+        var outfit = source.DefaultOutfit;
+        pc.setOutfit(outfit);
+
+        var hat2 = CustomCosmeticsLayers.ExistsOrInitialize(pc.cosmetics)?.hat2;
+        if (hat2 == null) return;
+
+        if (pc.PlayerId == source.PlayerId)
+        {
+            hat2.FinishShapeshift(outfit.ColorId);
+            return;
+        }
+
+        string hatId = null;
+        if (source.Object != null && CustomCosmeticsLayers.Exists(source.Object.cosmetics, out var sourceLayer))
+            hatId = sourceLayer.hat2?.DefaultHat?.ProdId;
+
+        hat2.SetShapeshiftHat(hatId, outfit.ColorId);
+    }
+
     [CustomRPC]
     public static void RpcOpenToilet(PlayerControl pc)
     {
