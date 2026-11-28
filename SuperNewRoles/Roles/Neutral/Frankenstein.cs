@@ -271,7 +271,7 @@ public sealed class FrankensteinAbility : AbilityBase
 
         NetworkedPlayerInfo info = GameData.Instance?.GetPlayerById(bodyPlayerId);
         if (info != null)
-            ability.Player.Player.setOutfit(info.DefaultOutfit);
+            ability.Player.Player.setOutfit(info);
 
         SetDeadBodyActive(body, active: false);
     }
@@ -303,7 +303,7 @@ public sealed class FrankensteinAbility : AbilityBase
             body.transform.position = new Vector3(dropPosition.x, dropPosition.y, dropPosition.y / 1000f);
         }
 
-        ability.Player.Player.setOutfit(ability.Player.Data.DefaultOutfit);
+        ability.Player.Player.setOutfit(ability.Player.Data);
 
         if (decrementKill)
             ability.RemainingKillsToWin = Mathf.Max(0, ability.RemainingKillsToWin - 1);
