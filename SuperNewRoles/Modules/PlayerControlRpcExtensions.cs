@@ -67,7 +67,7 @@ public static class PlayerControlRpcExtensions
                 player.SetHat(cosmeticsId, colorId);
                 break;
             case CostumeTabType.Hat2:
-                CustomCosmeticsLayers.ExistsOrInitialize(player.cosmetics).hat2.SetHat(cosmeticsId, colorId);
+                CustomCosmeticsLayers.ExistsOrInitialize(player.cosmetics)?.hat2?.SetDefaultHat(cosmeticsId, colorId);
                 break;
             case CostumeTabType.Visor1:
                 player.SetVisor(cosmeticsId, colorId);
