@@ -125,6 +125,11 @@ public class CustomSidekickButtonAbility : TargetCustomButtonBase
         if (player == null || data == null) return;
         Logger.Info($"RpcSidekicked: {player.PlayerId}, {data.RoleId}, {data.IsVanilla}, {data.IsPromote}, {data.PromoteToRole}, {data.PromoteToRoleVanilla}");
 
+        // バニラ役職の初期化は HUD を更新するため、新しい MOD 役職のボタンを作る前に済ませる。
+        // 既に同じ役職なら、HUD やタスクを再初期化する必要はない。
+        if (data.IsVanilla && player.Player.Data?.Role?.Role != data.RoleType)
+            RoleManager.Instance.SetRole(player, data.RoleType);
+
         player.SetRole(data.RoleId);
         if (data.IsPromote)
         {
@@ -146,8 +151,6 @@ public class CustomSidekickButtonAbility : TargetCustomButtonBase
             Logger.Info("SidekickData AttachAbility to player: " + player.PlayerId);
             player.AttachAbility(promoteAbility, new AbilityParentRole(player, player.roleBase));
         }
-        if (data.IsVanilla)
-            RoleManager.Instance.SetRole(player, data.RoleType);
         NameText.UpdateAllNameInfo();
     }
 }
