@@ -705,7 +705,11 @@ public static class AssetManager
             {
                 UnloadAllAssetsCore(forceUnload: collectGarbage);
                 if (collectGarbage)
+                {
+                    Logger.Info("Deferred scene GC.Collect begin", "AssetManager");
                     Il2CppSystem.GC.Collect();
+                    Logger.Info("Deferred scene GC.Collect returned", "AssetManager");
+                }
             }
             catch (Exception e)
             {

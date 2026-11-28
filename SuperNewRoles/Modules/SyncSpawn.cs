@@ -22,7 +22,10 @@ public static class SyncSpawn
         public static bool Prefix(SpawnInMinigame __instance, SpawnInMinigame.SpawnLocation spawnPoint)
         {
             if (!GameSettingOptions.SyncSpawn) return true;
-            if (__instance.amClosing != Minigame.CloseState.None) return false;
+            if (__instance.amClosing != Minigame.CloseState.None || __instance.gotButton) return false;
+            // ゴーストのスポーン画面が開く前にホストの完了通知が届くことがある。
+            if (spawnSuccess) return true;
+
             __instance.gotButton = true;
             SpawnLocation = spawnPoint;
             RpcSpawnSelected(ExPlayerControl.LocalPlayer);
@@ -174,6 +177,8 @@ public static class SyncSpawn
     [CustomRPC]
     public static void RpcAllSelectedFromHost()
     {
+        if (spawnSuccess) return;
+
         try
         {
             // プレイヤー接続状態を確認
@@ -192,9 +197,9 @@ public static class SyncSpawn
             }
 
             SpawnInMinigame spawnInMinigame = GameObject.FindObjectOfType<SpawnInMinigame>();
-            if (spawnInMinigame == null)
+            if (spawnInMinigame == null || !spawnInMinigame.gotButton)
             {
-                Logger.Error("[SyncSpawn] SpawnInMinigame instance not found in RpcAllSelectedFromHost. Aborting.");
+                Logger.Info("[SyncSpawn] Host is ready before local spawn selection. The next selection will spawn immediately.");
                 return;
             }
             
@@ -226,6 +231,7 @@ public static class SyncSpawn
     public static void ClearAndReloads()
     {
         SpawnedPlayers.Clear();
+        SpawnLocation = null;
         spawnSuccess = false;
     }
     [HarmonyPatch(typeof(AmongUsClient), nameof(AmongUsClient.CoStartGame))]
