@@ -171,7 +171,7 @@ public class MatryoshkaAbility : CustomButtonBase, IButtonEffect, IAbilityCount
         if (deadBody != null)
         {
             // 元の見た目に戻す
-            source.Player.Player.setOutfit(source.Player.Data);
+            source.Player.Player.setOutfit(source.Player.Data.DefaultOutfit);
 
             // 報告可能に戻す
             deadBody.Reported = false;
@@ -210,7 +210,7 @@ public class MatryoshkaAbility : CustomButtonBase, IButtonEffect, IAbilityCount
             if (targetBody == null) return;
 
             // 死体の見た目にする
-            source.Player.Player.setOutfit(target.Data);
+            source.Player.Player.setOutfit(target.Data.DefaultOutfit);
 
             // 報告不可能にする
             targetBody.Reported = !source.Data.WearReport;
