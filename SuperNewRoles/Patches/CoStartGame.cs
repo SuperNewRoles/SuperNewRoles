@@ -18,7 +18,7 @@ class AmongUsClientStartPatch
 {
     public static void Postfix(AmongUsClient __instance)
     {
-        InGameSettingsSnapshot.Reset();
+        InGameSettingsSnapshot.CaptureAtMatchStart();
         try
         {
             Logger.Info("CoStartGame");

@@ -11,11 +11,9 @@ internal static class InGameSettingsSnapshot
 {
     private static IGameOptions _startOptions;
 
-    internal static void Reset() => _startOptions = null;
-
-    internal static void Capture()
+    internal static void CaptureAtMatchStart()
     {
-        if (_startOptions != null) return;
+        _startOptions = null;
 
         try
         {
@@ -24,7 +22,7 @@ internal static class InGameSettingsSnapshot
             if (options == null) return;
 
             var factory = manager.gameOptionsFactory;
-            _startOptions = factory.FromBytes(factory.ToBytes(options, options.AprilFoolsOnMode));
+            _startOptions = factory.FromBytes(factory.ToBytes(options, AprilFoolsMode.IsAprilFoolsModeToggledOn));
         }
         catch (Exception ex)
         {
@@ -34,11 +32,12 @@ internal static class InGameSettingsSnapshot
 
     private static IEnumerable<MethodBase> TargetMethods()
     {
-        yield return AccessTools.Method(typeof(LobbyViewSettingsPane), nameof(LobbyViewSettingsPane.DrawNormalTab));
-        yield return AccessTools.Method(typeof(LobbyViewSettingsPane), nameof(LobbyViewSettingsPane.DrawRolesTab));
+        yield return AccessTools.Method(typeof(MatchInfoGuide), nameof(MatchInfoGuide.CreateNormalModeSettings));
+        yield return AccessTools.Method(typeof(MatchInfoGuide), nameof(MatchInfoGuide.CreateHnSModeSettings));
     }
 
-    private static void Prefix(out (GameOptionsManager Manager, IGameOptions Options) __state)
+    private static void Prefix(out (GameOptionsManager Manager, IGameOptions Options,
+        LogicOptionsNormal NormalLogic, NormalGameOptionsV12 NormalOptions) __state)
     {
         __state = default;
         if (_startOptions == null || AmongUsClient.Instance == null ||
@@ -48,14 +47,33 @@ internal static class InGameSettingsSnapshot
         var manager = GameOptionsManager.Instance;
         if (manager == null) return;
 
-        // 描画中だけスナップショットを参照する。設定の保存やモード切替を行う setter は通さない。
-        __state = (manager, manager.currentGameOptions);
+        var normalOptions = _startOptions.TryCast<NormalGameOptionsV12>();
+        var normalLogic = normalOptions != null ? GameManager.Instance?.LogicOptions?.TryCast<LogicOptionsNormal>() : null;
+
+        // ガイドでは役職設定をマネージャー、通常設定の一部を試合ロジックから取得する。
+        __state = (manager, manager.currentGameOptions, normalLogic, normalLogic?.GameOptions);
         manager.currentGameOptions = _startOptions;
+        if (normalLogic != null)
+            normalLogic.GameOptions = normalOptions;
     }
 
-    private static void Finalizer((GameOptionsManager Manager, IGameOptions Options) __state)
+    private static void Finalizer((GameOptionsManager Manager, IGameOptions Options,
+        LogicOptionsNormal NormalLogic, NormalGameOptionsV12 NormalOptions) __state)
     {
+        if (__state.NormalLogic != null)
+            __state.NormalLogic.GameOptions = __state.NormalOptions;
         if (__state.Manager != null)
             __state.Manager.currentGameOptions = __state.Options;
+    }
+
+    [HarmonyPatch(typeof(MatchInfoGuide), nameof(MatchInfoGuide.CreateSettingsEntry))]
+    private static class ImpostorCountEntryPatch
+    {
+        private static void Prefix(StringNames settingName, ref string value)
+        {
+            // 本体はこの行だけ現在のプレイヤーの陣営から再集計する。
+            if (settingName == StringNames.GameNumImpostors && _startOptions != null)
+                value = _startOptions.NumImpostors.ToString();
+        }
     }
 }

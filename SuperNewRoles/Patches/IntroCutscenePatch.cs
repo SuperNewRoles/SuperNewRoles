@@ -29,8 +29,6 @@ public static class IntroCutscenePatch
     {
         public static void Postfix(IntroCutscene __instance)
         {
-            InGameSettingsSnapshot.Capture();
-
             // なんかバグるからとりあえず
             if (ModHelpers.IsHnS())
             {
