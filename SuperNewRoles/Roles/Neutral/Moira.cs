@@ -57,6 +57,7 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
 
     public override Sprite Sprite => AssetManager.GetAsset<Sprite>("MoiraButton.png");
     public override bool HasButtonLocalPlayer => false;
+    internal bool IsPubliclyRevealed => Player.IsAlive() && !HasCount && resolvedSwap == null;
 
     public override bool CheckHasButton(ExPlayerControl player)
     {
@@ -77,21 +78,8 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     public override void AttachToAlls()
     {
         base.AttachToAlls();
-        SubscribeWithAbility(NameTextUpdateEvent.Instance, OnNameTextUpdate);
         SubscribeWithAbility(MeetingStartEvent.Instance, OnMeetingStartAll);
         SubscribeWithAbility(DisconnectEvent.Instance, OnDisconnect);
-    }
-
-    private void OnNameTextUpdate(NameTextUpdateEventData data)
-    {
-        if (data.Player != Player) return;
-        if (data.Player.IsDead()) return;
-        // 使い切ってないとダメ
-        if (HasCount || resolvedSwap != null) return;
-        string mark = ModHelpers.Cs(Moira.Instance.RoleColor, " ◇");
-        data.Player.cosmetics.nameText.text += mark;
-        if (data.Player.VoteArea != null)
-            data.Player.VoteArea.NameText.text += mark;
     }
 
     public override bool CheckIsAvailable(ExPlayerControl player)
