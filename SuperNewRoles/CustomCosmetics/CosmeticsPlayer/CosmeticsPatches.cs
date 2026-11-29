@@ -5,6 +5,7 @@ using HarmonyLib;
 using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.CustomCosmetics.UI;
 using SuperNewRoles.Modules;
+using SuperNewRoles.Patches;
 using SuperNewRoles.Roles.Modifiers;
 using TMPro;
 using UnityEngine;
@@ -21,6 +22,15 @@ public static class CosmeticsLayer_SetNamePosition
         __instance.nameTextContainer.transform.localPosition = newPosition;
     }
 }
+[HarmonyPatch(typeof(CosmeticsLayer), nameof(CosmeticsLayer.SetBodyColor))]
+internal static class CosmeticsLayer_SetBodyColor
+{
+    private static void Postfix(CosmeticsLayer __instance, [HarmonyArgument(0)] int bodyColor)
+    {
+        if (CustomCosmeticsLayers.Exists(__instance, out var layer))
+            layer.SetMaterialColor(bodyColor);
+    }
+}
 [HarmonyPatch(typeof(CosmeticsLayer), nameof(CosmeticsLayer.SetAsLocalPlayer))]
 public static class PlayerControl_Start
 {
@@ -32,22 +42,31 @@ public static class PlayerControl_Start
         customCosmeticsLayer?.visor1?.SetLocalPlayer(true);
         customCosmeticsLayer?.visor2?.SetLocalPlayer(true);
 
-        // 遅延を削除し、即座に設定
-        PlayerControlRpcExtensions.RpcCustomSetCosmetics(PlayerControl.LocalPlayer.PlayerId, CostumeTabType.Hat2, CustomCosmeticsSaver.CurrentHat2Id, (PlayerControl.LocalPlayer.Data?.DefaultOutfit?.ColorId).GetValueOrDefault());
-        PlayerControlRpcExtensions.RpcCustomSetCosmetics(PlayerControl.LocalPlayer.PlayerId, CostumeTabType.Visor2, CustomCosmeticsSaver.CurrentVisor2Id, (PlayerControl.LocalPlayer.Data?.DefaultOutfit?.ColorId).GetValueOrDefault());
+        var localPlayer = PlayerControl.LocalPlayer;
+        if (localPlayer != null && localPlayer.cosmetics == __instance)
+            PlayerControlRpcExtensions.SyncLocalLayeredCosmetics();
     }
 }
 [HarmonyPatch(typeof(AmongUsClient), nameof(AmongUsClient.OnPlayerJoined))]
 public static class AmongUsClient_OnPlayerJoined
 {
-    public static void Postfix(InnerNet.ClientData data)
+    public static void Postfix(AmongUsClient __instance, InnerNet.ClientData data)
     {
-        if (PlayerControl.LocalPlayer != null)
+        if (data == null) return;
+        int gameId = __instance.GameId;
+
+        // 入室通知はキャラクター生成より先に届くため、初期同期が進むまで送信を待つ。
+        bool IsReady() =>
+            __instance != null && AmongUsClient.Instance == __instance && __instance.GameId == gameId &&
+            __instance.GameState == InnerNet.InnerNetClient.GameStates.Joined &&
+            data.Character != null && data.Character.Data != null &&
+            PlayerControl.LocalPlayer != null && PlayerControl.LocalPlayer.Data?.DefaultOutfit != null;
+
+        RetryManager.CreateRetryTask(IsReady, () =>
         {
-            // 遅延を削除し、即座に設定
-            PlayerControlRpcExtensions.RpcCustomSetCosmetics(PlayerControl.LocalPlayer.PlayerId, CostumeTabType.Hat2, CustomCosmeticsSaver.CurrentHat2Id, (PlayerControl.LocalPlayer.Data?.DefaultOutfit?.ColorId).GetValueOrDefault());
-            PlayerControlRpcExtensions.RpcCustomSetCosmetics(PlayerControl.LocalPlayer.PlayerId, CostumeTabType.Visor2, CustomCosmeticsSaver.CurrentVisor2Id, (PlayerControl.LocalPlayer.Data?.DefaultOutfit?.ColorId).GetValueOrDefault());
-        }
+            if (IsReady())
+                PlayerControlRpcExtensions.SyncLocalLayeredCosmetics();
+        }, 10, 0.5f, "CustomCosmetics.SyncOnPlayerJoined");
     }
 }
 [HarmonyPatch(typeof(AmongUsClient), nameof(AmongUsClient.CoStartGame))]
@@ -55,13 +74,7 @@ public static class AmongUsClient_CoStartGame
 {
     public static void Postfix()
     {
-        var localPlayer = PlayerControl.LocalPlayer;
-        if (localPlayer != null)
-        {
-            int colorId = (localPlayer.Data?.DefaultOutfit?.ColorId).GetValueOrDefault();
-            PlayerControlRpcExtensions.RpcCustomSetCosmetics(localPlayer.PlayerId, CostumeTabType.Hat2, CustomCosmeticsSaver.CurrentHat2Id, colorId);
-            PlayerControlRpcExtensions.RpcCustomSetCosmetics(localPlayer.PlayerId, CostumeTabType.Visor2, CustomCosmeticsSaver.CurrentVisor2Id, colorId);
-        }
+        PlayerControlRpcExtensions.SyncLocalLayeredCosmetics();
 
         if (ModHelpers.IsHnS())
         {
@@ -147,11 +160,7 @@ public static class PlayerControl_ClientInitialize
 
         // ローカルプレイヤーのみにスキンを設定
         if (__instance == PlayerControl.LocalPlayer)
-        {
-            // 遅延を削除し、即座に設定
-            PlayerControlRpcExtensions.RpcCustomSetCosmetics(__instance.PlayerId, CostumeTabType.Hat2, CustomCosmeticsSaver.CurrentHat2Id, __instance.CurrentOutfit.ColorId);
-            PlayerControlRpcExtensions.RpcCustomSetCosmetics(__instance.PlayerId, CostumeTabType.Visor2, CustomCosmeticsSaver.CurrentVisor2Id, __instance.CurrentOutfit.ColorId);
-        }
+            PlayerControlRpcExtensions.SyncLocalLayeredCosmetics();
 
         customCosmeticsLayer?.hat1?.SetLocalPlayer(__instance == PlayerControl.LocalPlayer);
         customCosmeticsLayer?.hat2?.SetLocalPlayer(__instance == PlayerControl.LocalPlayer);

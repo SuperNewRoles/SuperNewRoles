@@ -321,7 +321,7 @@ public class CustomHatLayer : MonoBehaviour
         }
         BackLayer.material.SetInt(PlayerMaterial.MaskLayer, matProperties.MaskLayer);
         FrontLayer.material.SetInt(PlayerMaterial.MaskLayer, matProperties.MaskLayer);
-        if (Hat != null && Hat.Asset != null && Hat.PreviewCrewmateColor)
+        if (Hat != null && Hat.PreviewCrewmateColor)
         {
             PlayerMaterial.SetColors(matProperties.ColorId, BackLayer);
             PlayerMaterial.SetColors(matProperties.ColorId, FrontLayer);
