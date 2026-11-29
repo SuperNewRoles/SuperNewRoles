@@ -442,8 +442,8 @@ public class ExPlayerControl
         var targetTaskIds = targetTasks.Select(x => (byte)x.Index).ToArray();
 
         // それぞれの完了済みタスクを保存 (TypeId ベース)
-        var myCompletedTaskIds = myTasks.Where(x => x.IsComplete).Select(x => (byte)x.Id);
-        var targetCompletedTaskIds = targetTasks.Where(x => x.IsComplete).Select(x => (byte)x.Id);
+        var myCompletedTaskIds = myTasks.Where(x => x.IsComplete).Select(x => (byte)x.Id).ToArray();
+        var targetCompletedTaskIds = targetTasks.Where(x => x.IsComplete).Select(x => (byte)x.Id).ToArray();
 
         // タスク一覧を入れ替え
         Data.SetTasks(targetTaskIds);
@@ -479,7 +479,7 @@ public class ExPlayerControl
         NameText.UpdateNameInfo(this);
         NameText.UpdateNameInfo(target);
     }
-    public void ReverseRole(ExPlayerControl target, bool recordTargetHistory = true)
+    public void ReverseRole(ExPlayerControl target, bool recordTargetHistory = true, bool preserveRoleState = false)
     {
         if (target == null || target.Player == null) return;
 
@@ -492,8 +492,8 @@ public class ExPlayerControl
         IRoleBase targetRoleBase = target.roleBase;
 
         // 子を先に外し、親の AttachToAlls が古い子インスタンスを付け直さないようにする。
-        DetachRoleAbilitiesForSwap(this, myToDetach);
-        DetachRoleAbilitiesForSwap(target, targetToDetach);
+        DetachRoleAbilitiesForSwap(this, myToDetach, preserveRoleState);
+        DetachRoleAbilitiesForSwap(target, targetToDetach, preserveRoleState);
 
         if (Player.AmOwner)
             SuperTrophyManager.DetachTrophy(Role);
@@ -509,6 +509,20 @@ public class ExPlayerControl
         // 親だけ付け直す。子は親の AttachToAlls などで再生成する。
         ReattachRoleParentsForSwap(myParents, target);
         ReattachRoleParentsForSwap(targetParents, this);
+        if (preserveRoleState)
+        {
+            RestoreRoleChildren(myToDetach, target);
+            RestoreRoleChildren(targetToDetach, this);
+            var owners = ExPlayerControls.SelectMany(player => player.GetAbilities<PromoteOnParentDeathAbility>())
+                .Select(ability => ability.Owner).Where(owner => owner?.ParentRole != null).Distinct();
+            foreach (var owner in owners)
+            {
+                if (owner.Player == this && owner.ParentRole.Role == myRole)
+                    owner.Player = target;
+                else if (owner.Player == target && owner.ParentRole.Role == targetRole)
+                    owner.Player = this;
+            }
+        }
         NameText.UpdateAllNameInfo();
     }
 
@@ -530,10 +544,51 @@ public class ExPlayerControl
         }
     }
 
-    private static void DetachRoleAbilitiesForSwap(ExPlayerControl player, List<AbilityBase> abilitiesToDetach)
+    private static void DetachRoleAbilitiesForSwap(ExPlayerControl player, List<AbilityBase> abilitiesToDetach, bool preserveRoleState)
     {
         for (var i = abilitiesToDetach.Count - 1; i >= 0; i--)
-            player.DetachAbility(abilitiesToDetach[i].AbilityId);
+        {
+            var ability = abilitiesToDetach[i];
+            ability.IsTransferringRole = preserveRoleState;
+            try
+            {
+                player.DetachAbility(ability.AbilityId);
+            }
+            finally
+            {
+                ability.IsTransferringRole = false;
+            }
+        }
+    }
+
+    private static void RestoreRoleChildren(List<AbilityBase> previousAbilities, ExPlayerControl destination)
+    {
+        var replacements = new Dictionary<AbilityBase, AbilityBase>();
+        var matched = new HashSet<AbilityBase>();
+        foreach (var oldAbility in previousAbilities)
+        {
+            if (oldAbility.Parent is not AbilityParentAbility oldParent)
+            {
+                replacements[oldAbility] = oldAbility;
+                continue;
+            }
+
+            // 子スキルは親の初期化で再生成される。後付けされた子だけ元のインスタンスを移す。
+            var parent = replacements[oldParent.ParentAbility];
+            var replacement = destination._playerAbilities.FirstOrDefault(ability =>
+                ability.Parent is AbilityParentAbility currentParent && currentParent.ParentAbility == parent &&
+                ability.GetType() == oldAbility.GetType() && !matched.Contains(ability));
+            if (replacement == null)
+            {
+                replacement = oldAbility;
+                destination.AttachAbility(replacement, new AbilityParentAbility(parent));
+            }
+            replacement.Count = oldAbility.Count;
+            if (replacement is CustomSidekickButtonAbility sidekick && oldAbility is CustomSidekickButtonAbility oldSidekick)
+                sidekick.CopyCreationState(oldSidekick);
+            replacements[oldAbility] = replacement;
+            matched.Add(replacement);
+        }
     }
 
     private static void ReattachRoleParentsForSwap(List<AbilityBase> parentsToAttach, ExPlayerControl destination)

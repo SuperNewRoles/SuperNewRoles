@@ -22,6 +22,7 @@ public class ShermansServantAbility : AbilityBase
     // ShermansServant specific variables
     private bool _isTransformed = false;
     private OrientalShamanAbility _orientalShamanAbility = null;
+    internal ExPlayerControl TransformParent => _orientalShamanAbility?.Player;
 
     public ShermansServantAbility(ShermansServantData data)
     {
