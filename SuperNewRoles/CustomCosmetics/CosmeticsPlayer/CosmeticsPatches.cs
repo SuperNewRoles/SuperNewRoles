@@ -99,8 +99,24 @@ public static class CosmeticsLayer_SetDeadFlipX
     public static void Postfix(CosmeticsLayer __instance, bool flipped)
     {
         CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(__instance);
-        customCosmeticsLayer?.visor1?.SetFlipX(flipped);
-        customCosmeticsLayer?.visor2?.SetFlipX(flipped);
+        if (customCosmeticsLayer == null) return;
+
+        // ゴーストの向きに応じて本体が変えた座標を、カスタム描画の両レイヤーにも反映する。
+        SyncPosition(__instance.hat.transform, customCosmeticsLayer.hat1?.transform);
+        SyncPosition(__instance.hat.transform, customCosmeticsLayer.hat2?.transform);
+        SyncPosition(__instance.visor.transform, customCosmeticsLayer.visor1?.transform);
+        SyncPosition(__instance.visor.transform, customCosmeticsLayer.visor2?.transform);
+        customCosmeticsLayer.visor1?.SetFlipX(flipped);
+        customCosmeticsLayer.visor2?.SetFlipX(flipped);
+    }
+
+    private static void SyncPosition(Transform source, Transform destination)
+    {
+        if (source == null || destination == null) return;
+
+        Vector3 position = source.localPosition;
+        position.z = destination.localPosition.z;
+        destination.localPosition = position;
     }
 }
 [HarmonyPatch(typeof(CosmeticsLayer), nameof(CosmeticsLayer.SetBodyAsGhost))]
@@ -675,21 +691,26 @@ public static class PlayerControl_Shapeshift
 {
     public static void Postfix(PlayerControl __instance, PlayerControl targetPlayer, bool animate)
     {
+        var outfit = targetPlayer != null ? targetPlayer.Data?.DefaultOutfit : null;
+        if (outfit == null) return;
+
         CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(__instance.cosmetics);
-        CustomCosmeticsLayer pcLayer = CustomCosmeticsLayers.ExistsOrInitialize(targetPlayer.cosmetics);
         if (__instance == targetPlayer)
         {
-            customCosmeticsLayer?.hat1?.FinishShapeshift(__instance.Data.DefaultOutfit.ColorId);
+            // 変身時の SetHat / SetVisor で表示用キャッシュが更新されるため、元の衣装から復元する。
+            customCosmeticsLayer?.hat1?.FinishShapeshift(outfit.ColorId, outfit.HatId ?? HatData.EmptyId);
             string localHat2Id = __instance.AmOwner ? CustomCosmeticsSaver.CurrentHat2Id : null;
-            customCosmeticsLayer?.hat2?.FinishShapeshift(__instance.Data.DefaultOutfit.ColorId, localHat2Id);
-            customCosmeticsLayer?.visor1?.FinishShapeshift(__instance.Data.DefaultOutfit.ColorId);
-            customCosmeticsLayer?.visor2?.FinishShapeshift(__instance.Data.DefaultOutfit.ColorId);
+            customCosmeticsLayer?.hat2?.FinishShapeshift(outfit.ColorId, localHat2Id);
+            customCosmeticsLayer?.visor1?.FinishShapeshift(outfit.ColorId, outfit.VisorId ?? VisorData.EmptyId);
+            string localVisor2Id = __instance.AmOwner ? CustomCosmeticsSaver.CurrentVisor2Id : null;
+            customCosmeticsLayer?.visor2?.FinishShapeshift(outfit.ColorId, localVisor2Id);
             return;
         }
-        customCosmeticsLayer?.hat1?.SetShapeshiftHat(pcLayer.hat1.DefaultHat?.ProdId ?? "", targetPlayer.Data.DefaultOutfit.ColorId);
-        customCosmeticsLayer?.visor1?.SetShapeshiftVisor(pcLayer.visor1.DefaultVisor?.ProdId ?? "", targetPlayer.Data.DefaultOutfit.ColorId);
-        customCosmeticsLayer?.hat2?.SetShapeshiftHat(pcLayer.hat2.DefaultHat?.ProdId ?? "", targetPlayer.Data.DefaultOutfit.ColorId);
-        customCosmeticsLayer?.visor2?.SetShapeshiftVisor(pcLayer.visor2.DefaultVisor?.ProdId ?? "", targetPlayer.Data.DefaultOutfit.ColorId);
+        CustomCosmeticsLayer pcLayer = CustomCosmeticsLayers.ExistsOrInitialize(targetPlayer.cosmetics);
+        customCosmeticsLayer?.hat1?.SetShapeshiftHat(outfit.HatId, outfit.ColorId);
+        customCosmeticsLayer?.visor1?.SetShapeshiftVisor(outfit.VisorId, outfit.ColorId);
+        customCosmeticsLayer?.hat2?.SetShapeshiftHat(pcLayer?.hat2?.DefaultHat?.ProdId, outfit.ColorId);
+        customCosmeticsLayer?.visor2?.SetShapeshiftVisor(pcLayer?.visor2?.DefaultVisor?.ProdId, outfit.ColorId);
     }
 }
 [HarmonyPatch(typeof(MushroomMixupSabotageSystem), nameof(MushroomMixupSabotageSystem.MushroomMixUp))]
