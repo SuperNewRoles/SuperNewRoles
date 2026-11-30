@@ -217,6 +217,8 @@ public class SchrodingersCatAbility : AbilityBase
             return SchrodingersCatTeam.Jackal;
         if (player.IsPavlovsTeam())
             return SchrodingersCatTeam.Pavlovs;
+        if (player.roleBase?.AssignedTeam == AssignedTeamType.Impostor)
+            return SchrodingersCatTeam.Impostor;
         return player.IsCrewmate() ? SchrodingersCatTeam.Crewmate : SchrodingersCatTeam.SchrodingersCat;
     }
 
