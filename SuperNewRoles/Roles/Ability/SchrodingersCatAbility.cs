@@ -3,7 +3,8 @@ using AmongUs.GameOptions;
 using SuperNewRoles.Events;
 using SuperNewRoles.Events.PCEvents;
 using SuperNewRoles.Modules;
-using SuperNewRoles.Roles.CrewMate;
+using SuperNewRoles.Patches;
+using SuperNewRoles.Roles.Ability.CustomButton;
 using SuperNewRoles.Roles.Neutral;
 using TMPro;
 using UnityEngine;
@@ -13,11 +14,14 @@ namespace SuperNewRoles.Roles.Ability;
 public record SchrodingersCatData(
     bool HasKillAbility,
     float KillCooldown,
+    bool ObservedImpostorVision,
+    bool ObservedCanVent,
     bool KillVictimSuicide,
     float SuicideTime,
     bool BeCrewOnExile,
     bool CrewOnKillByNonSpecific
 );
+
 public enum SchrodingersCatTeam
 {
     SchrodingersCat,
@@ -29,397 +33,254 @@ public enum SchrodingersCatTeam
     Pavlovs,
     PavlovFriends,
 }
+
 public class SchrodingersCatAbility : AbilityBase
 {
-    private SchrodingersCatData Data { get; }
-    private CustomKillButtonAbility _customKillButtonAbility;
-    private KnowOtherAbility _knowOtherAbility;
-    private CustomVentAbility _customVentAbility;
-    private CustomSaboAbility _customSaboAbility;
-    private ImpostorVisionAbility _impostorVisionAbility;
-
-    private float suicideTimer;
+    private readonly SchrodingersCatData _data;
     private ExPlayerControl _suicideTarget;
+    private float _suicideDeadline;
     private TextMeshPro _suicideText;
 
-    public SchrodingersCatTeam CurrentTeam { get; private set; } = SchrodingersCatTeam.SchrodingersCat;
+    public SchrodingersCatTeam CurrentTeam { get; private set; }
+    private bool HasObservedKill => CurrentTeam is SchrodingersCatTeam.Impostor or SchrodingersCatTeam.Jackal or SchrodingersCatTeam.Pavlovs;
 
-    // 近接キル相当の距離だけキラーを猫へスナップする。WaveCannon/Rocket/Slugger/Remote などの遠距離キルではテレポートさせない。
     internal const float MaxMeleeKillSnapDistance = 3.5f;
     internal static bool ShouldSnapKillerToTarget(Vector2 killerPos, Vector2 targetPos)
         => ShouldSnapKillerToTarget(killerPos.x, killerPos.y, targetPos.x, targetPos.y);
     internal static bool ShouldSnapKillerToTarget(float killerX, float killerY, float targetX, float targetY)
-    {
-        return ModHelpers.IsPositionDistance(killerX, killerY, targetX, targetY, MaxMeleeKillSnapDistance);
-    }
+        => ModHelpers.IsPositionDistance(killerX, killerY, targetX, targetY, MaxMeleeKillSnapDistance);
 
     public SchrodingersCatAbility(SchrodingersCatData data)
     {
-        Data = data;
-        CurrentTeam = SchrodingersCatTeam.SchrodingersCat;
+        _data = data;
     }
 
     public override void AttachToAlls()
     {
-        _knowOtherAbility = new KnowOtherAbility(
-            (player) => CurrentTeam != SchrodingersCatTeam.SchrodingersCat && CanKnow(player),
-            () => false
-        );
-        _customVentAbility = new CustomVentAbility(
-            () => CurrentTeam != SchrodingersCatTeam.SchrodingersCat && CouldUseVent()
-        );
-        _customSaboAbility = new CustomSaboAbility(
-            () => CurrentTeam != SchrodingersCatTeam.SchrodingersCat && CouldUseSabo()
-        );
-        _impostorVisionAbility = new ImpostorVisionAbility(
-            () => CurrentTeam != SchrodingersCatTeam.SchrodingersCat && IsImpostorVision()
-        );
-        Player.AttachAbility(_knowOtherAbility, new AbilityParentAbility(this));
-        Player.AttachAbility(_customVentAbility, new AbilityParentAbility(this));
-        Player.AttachAbility(_customSaboAbility, new AbilityParentAbility(this));
-        Player.AttachAbility(_impostorVisionAbility, new AbilityParentAbility(this));
+        var parent = new AbilityParentAbility(this);
+        Player.AttachAbility(new CustomVentAbility(() => HasObservedKill && _data.ObservedCanVent, priority: AbilityPriority.RuntimeOverride), parent);
+        Player.AttachAbility(new ImpostorVisionAbility(() => HasObservedKill && _data.ObservedImpostorVision, AbilityPriority.RuntimeOverride), parent);
+        Player.AttachAbility(new CustomSaboAbility(() => CurrentTeam == SchrodingersCatTeam.Impostor), parent);
 
-        SubscribeWithAbility(TryKillEvent.Instance, TryMurder);
+        if (HasObservedKill)
+            AttachKillButton(parent);
+
         SubscribeWithAbility(NameTextUpdateEvent.Instance, OnNameTextUpdate);
         SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
+        SubscribeWithAbility(PreCalledMeetingEvent.Instance, OnPreCalledMeeting);
         SubscribeWithAbility(FixedUpdateEvent.Instance, OnFixedUpdate);
     }
-    private void OnFixedUpdate()
+
+    public override void DetachToAlls() => ClearSuicideText();
+
+    private void AttachKillButton(AbilityParentAbility parent)
     {
-        if (suicideTimer > 0 && _suicideTarget != null)
-        {
-            suicideTimer -= Time.fixedDeltaTime;
-            if (suicideTimer <= 0 || MeetingHud.Instance != null)
-            {
-                _suicideTarget.CustomDeath(CustomDeathType.Suicide);
-                if (_suicideText != null)
-                {
-                    _suicideText.text = "";
-                    GameObject.Destroy(_suicideText.gameObject);
-                    _suicideText = null;
-                }
-                _suicideTarget = null;
-            }
-        }
+        Player.AttachAbility(new CustomKillButtonAbility(
+            () => HasObservedKill,
+            () => _data.KillCooldown,
+            () => false,
+            isTargetable: player => player.IsAlive() && GetFaction(player) != Faction(CurrentTeam)), parent);
     }
+
     private void OnWrapUp(WrapUpEventData data)
     {
-        if (ModHelpers.Not(data.exiled?.PlayerId == Player.PlayerId && Data.BeCrewOnExile && CurrentTeam == SchrodingersCatTeam.SchrodingersCat))
-            return;
-        CurrentTeam = SchrodingersCatTeam.Crewmate;
-        Dominate(CurrentTeam);
+        if (_data.BeCrewOnExile && data.exiled?.PlayerId == Player.PlayerId && CurrentTeam == SchrodingersCatTeam.SchrodingersCat)
+            Join(SchrodingersCatTeam.Crewmate);
     }
-    private void TryMurder(TryKillEventData data)
+
+    private void Join(SchrodingersCatTeam team)
     {
-        if (Player.IsLovers()) return;
-        if (data.RefTarget != Player) return;
-        if (data.Killer == Player) return;
-        if (CurrentTeam != SchrodingersCatTeam.SchrodingersCat) return;
-        bool cancelKill = true;
-        if (data.Killer.IsImpostor())
-            CurrentTeam = Data.HasKillAbility ? SchrodingersCatTeam.Impostor : SchrodingersCatTeam.Madmate;
-        else if (data.Killer.IsJackal())
-            CurrentTeam = Data.HasKillAbility ? SchrodingersCatTeam.Jackal : SchrodingersCatTeam.Friends;
-        else if (data.Killer.IsPavlovsTeam())
-            CurrentTeam = Data.HasKillAbility ? SchrodingersCatTeam.Pavlovs : SchrodingersCatTeam.PavlovFriends;
-        else if (data.Killer.IsCrewmate())
-            CurrentTeam = SchrodingersCatTeam.Crewmate;
-        else
+        CurrentTeam = team;
+        if (HasObservedKill)
+            AttachKillButton(new AbilityParentAbility(this));
+        NameText.UpdateAllNameInfo();
+    }
+
+    internal static bool TryObserve(ExPlayerControl killer, ExPlayerControl target, bool inMeeting, out bool killerDies)
+    {
+        killerDies = false;
+        if (killer == null || target == null || killer == target || !target.IsAlive())
+            return false;
+        var ability = target.GetAbility<SchrodingersCatAbility>();
+        if (ability == null || ability.CurrentTeam != SchrodingersCatTeam.SchrodingersCat)
+            return false;
+        return ability.Observe(killer, inMeeting, out killerDies);
+    }
+
+    private bool Observe(ExPlayerControl killer, bool inMeeting, out bool killerDies)
+    {
+        killerDies = false;
+        var faction = GetFaction(killer);
+        if (faction == SchrodingersCatTeam.SchrodingersCat)
         {
-            cancelKill = false;
-            if (Data.CrewOnKillByNonSpecific)
-                CurrentTeam = SchrodingersCatTeam.Crewmate;
+            if (_data.CrewOnKillByNonSpecific)
+                Join(SchrodingersCatTeam.Crewmate);
+            return false;
         }
 
-        if (CurrentTeam != SchrodingersCatTeam.SchrodingersCat)
+        Join(_data.HasKillAbility ? faction : faction switch
         {
-            Dominate(CurrentTeam);
-            if (Data.KillVictimSuicide && Data.HasKillAbility)
-            {
-                suicideTimer = Data.SuicideTime;
-                _suicideTarget = data.Killer;
-                if (_suicideTarget.AmOwner)
-                {
-                    _suicideText = GameObject.Instantiate(HudManager.Instance.roomTracker.text, HudManager.Instance.roomTracker.transform);
-                    _suicideText.transform.localPosition = HudManager.Instance.roomTracker.transform.localPosition + new Vector3(0, 0.4f, 0f);
-                    _suicideText.alignment = TextAlignmentOptions.Center;
-                    _suicideText.color = SchrodingersCat.Instance.RoleColor;
-                    _suicideText.text = ModTranslation.GetString("SchrodingersCatSuicideText");
-                }
-            }
-            if (data.RefTarget.AmOwner)
-                NameText.UpdateAllNameInfo();
+            SchrodingersCatTeam.Impostor => SchrodingersCatTeam.Madmate,
+            SchrodingersCatTeam.Jackal => SchrodingersCatTeam.Friends,
+            SchrodingersCatTeam.Pavlovs => SchrodingersCatTeam.PavlovFriends,
+            _ => faction
+        });
+
+        if (HasObservedKill && _data.KillVictimSuicide && killer.Role != RoleId.PavlovsOwner)
+        {
+            if (inMeeting)
+                killerDies = true;
+            else if (_data.SuicideTime <= 0)
+                killer.CatObservationSuicide();
             else
-                NameText.UpdateNameInfo(data.RefTarget);
-
-            if (!cancelKill) return;
-
-            data.RefSuccess = false;
-            if (data.Killer.AmOwner
-                && data.Killer.Player != null
-                && data.RefTarget.Player != null
-                && ShouldSnapKillerToTarget(data.Killer.GetTruePosition(), data.RefTarget.GetTruePosition()))
             {
-                data.Killer.Player.NetTransform.RpcSnapTo(data.RefTarget.Player.transform.position);
-            }
-            if (data.RefTarget.AmOwner)
-            {
-                data.RefTarget.MyPhysics.body.velocity = Vector2.zero;
-                DestroyableSingleton<HudManager>.Instance.KillOverlay.ShowKillAnimation(data.Killer.Data, data.RefTarget.Data);
+                _suicideTarget = killer;
+                _suicideDeadline = Time.time + _data.SuicideTime;
             }
         }
-    }
-    /// <summary>
-    /// playerが現在のチームに所属しているかどうかを返す
-    /// </summary>
-    /// <param name="player"></param>
-    /// <returns></returns>
-    private bool CheckTeam(ExPlayerControl player)
-    {
-        switch (CurrentTeam)
+
+        if (!inMeeting && !killer.IsDead() && killer.AmOwner &&
+            ShouldSnapKillerToTarget(killer.GetTruePosition(), Player.GetTruePosition()))
+            killer.Player.NetTransform.RpcSnapTo(Player.Player.transform.position);
+        if (Player.AmOwner && HudManager.Instance != null)
         {
-            case SchrodingersCatTeam.SchrodingersCat:
-                return false;
-            case SchrodingersCatTeam.Crewmate:
-                return player.IsCrewmate();
-            case SchrodingersCatTeam.Impostor:
-            case SchrodingersCatTeam.Madmate:
-                return player.IsImpostor();
-            case SchrodingersCatTeam.Jackal:
-            case SchrodingersCatTeam.Friends:
-                return player.IsJackal();
-            case SchrodingersCatTeam.Pavlovs:
-            case SchrodingersCatTeam.PavlovFriends:
-                return player.IsPavlovsTeam();
-            default:
-                return false;
+            if (!inMeeting)
+                Player.MyPhysics.body.velocity = Vector2.zero;
+            HudManager.Instance.KillOverlay.ShowKillAnimation(killer.Data, Player.Data);
         }
+        return true;
     }
+
+    private void OnPreCalledMeeting(CalledMeetingEventData data)
+    {
+        // 会議開始時の死体一覧は各クライアントで集計される。
+        if (_suicideTarget != null)
+            ResolveSuicide();
+    }
+
+    private void OnFixedUpdate()
+    {
+        if (_suicideTarget == null) return;
+        if (_suicideTarget.IsDead())
+        {
+            _suicideTarget = null;
+            ClearSuicideText();
+            return;
+        }
+
+        float remaining = Mathf.Max(0, _suicideDeadline - Time.time);
+        if (remaining <= 0 && AmongUsClient.Instance.AmHost)
+        {
+            RpcResolveSuicide();
+            return;
+        }
+
+        if (!_suicideTarget.AmOwner || HudManager.Instance?.roomTracker == null) return;
+        if (_suicideText == null)
+        {
+            var tracker = HudManager.Instance.roomTracker;
+            _suicideText = GameObject.Instantiate(tracker.text, tracker.transform);
+            _suicideText.transform.localPosition = new Vector3(0, 0.4f, 0);
+            _suicideText.alignment = TextAlignmentOptions.Center;
+            _suicideText.color = SchrodingersCat.Instance.RoleColor;
+        }
+        _suicideText.gameObject.SetActive(true);
+        _suicideText.text = ModTranslation.GetString("SchrodingersCatSuicideText") + $" {Mathf.CeilToInt(remaining)}s";
+    }
+
+    [CustomRPC]
+    private void RpcResolveSuicide() => ResolveSuicide();
+
+    private void ResolveSuicide()
+    {
+        var target = _suicideTarget;
+        _suicideTarget = null;
+        ClearSuicideText();
+        if (target != null && target.IsAlive())
+            target.CatObservationSuicide();
+    }
+
+    private void ClearSuicideText()
+    {
+        if (_suicideText != null)
+            GameObject.Destroy(_suicideText.gameObject);
+        _suicideText = null;
+    }
+
+    private static SchrodingersCatTeam GetFaction(ExPlayerControl player)
+    {
+        if (player.GetAbility<SchrodingersCatAbility>() is { } cat)
+            return Faction(cat.CurrentTeam);
+        if (player.IsImpostorWinTeam())
+            return SchrodingersCatTeam.Impostor;
+        if (player.IsJackalTeamWins())
+            return SchrodingersCatTeam.Jackal;
+        if (player.IsPavlovsTeam())
+            return SchrodingersCatTeam.Pavlovs;
+        return player.IsCrewmate() ? SchrodingersCatTeam.Crewmate : SchrodingersCatTeam.SchrodingersCat;
+    }
+
+    private static SchrodingersCatTeam Faction(SchrodingersCatTeam team) => team switch
+    {
+        SchrodingersCatTeam.Madmate => SchrodingersCatTeam.Impostor,
+        SchrodingersCatTeam.Friends => SchrodingersCatTeam.Jackal,
+        SchrodingersCatTeam.PavlovFriends => SchrodingersCatTeam.Pavlovs,
+        _ => team
+    };
+
+    internal bool WinsWith(GameOverReason reason)
+    {
+        var winningFaction = reason switch
+        {
+            GameOverReason.CrewmatesByTask or GameOverReason.CrewmatesByVote => SchrodingersCatTeam.Crewmate,
+            GameOverReason.ImpostorsByKill or GameOverReason.ImpostorsByVote or GameOverReason.ImpostorsBySabotage
+                or (GameOverReason)CustomGameOverReason.TaskerWin => SchrodingersCatTeam.Impostor,
+            (GameOverReason)CustomGameOverReason.JackalWin => SchrodingersCatTeam.Jackal,
+            (GameOverReason)CustomGameOverReason.PavlovsWin => SchrodingersCatTeam.Pavlovs,
+            _ => SchrodingersCatTeam.SchrodingersCat
+        };
+        return winningFaction != SchrodingersCatTeam.SchrodingersCat && Faction(CurrentTeam) == winningFaction;
+    }
+
     private void OnNameTextUpdate(NameTextUpdateEventData data)
     {
-        if (CurrentTeam == SchrodingersCatTeam.SchrodingersCat) return;
-        if (data.Player != Player)
+        var faction = Faction(CurrentTeam);
+        if (faction == SchrodingersCatTeam.SchrodingersCat) return;
+        var viewer = ExPlayerControl.LocalPlayer;
+        if (data.Player == Player)
         {
-            if (Player.AmOwner)
-                NameUpdateOwner(data);
+            if (faction == SchrodingersCatTeam.Crewmate)
+            {
+                NameText.SetNameTextColor(Player, Color.white, true);
+                return;
+            }
+            if (!data.Visible && !CanViewerRecognize(viewer, faction)) return;
+        }
+        else if (!Player.AmOwner || faction == SchrodingersCatTeam.Crewmate || GetFaction(data.Player) != faction)
+        {
             return;
         }
-        if (CurrentTeam == SchrodingersCatTeam.Crewmate)
-        {
-            if (!data.Visible)
-                return;
-        }
-        else if (ModHelpers.Not(data.Visible || Player.AmOwner || CheckTeam(ExPlayerControl.LocalPlayer))) return;
 
-        Color32 color = Color.white;
-        switch (CurrentTeam)
+        Color32 color = faction switch
         {
-            case SchrodingersCatTeam.Impostor:
-            case SchrodingersCatTeam.Madmate:
-                color = Palette.ImpostorRed;
-                break;
-            case SchrodingersCatTeam.Jackal:
-            case SchrodingersCatTeam.Friends:
-                color = Jackal.Instance.RoleColor;
-                break;
-            case SchrodingersCatTeam.Crewmate:
-                color = Palette.CrewmateBlue;
-                break;
-            case SchrodingersCatTeam.Pavlovs:
-            case SchrodingersCatTeam.PavlovFriends:
-                color = PavlovsDog.Instance.RoleColor;
-                break;
-            default:
-                return;
-        }
-        data.Player.PlayerInfoText.text = ModHelpers.Cs(color, data.Player.PlayerInfoText.text);
-        data.Player.PlayerInfoText.color = color;
-        if (data.Player.MeetingInfoText)
-        {
-            data.Player.MeetingInfoText.text = ModHelpers.Cs(color, data.Player.MeetingInfoText.text);
-            data.Player.MeetingInfoText.color = color;
-        }
-        data.Player.cosmetics.nameText.text = ModHelpers.Cs(color, data.Player.cosmetics.nameText.text);
-        if (data.Player.VoteArea != null)
-            data.Player.VoteArea.NameText.text = ModHelpers.Cs(color, data.Player.VoteArea.NameText.text);
-    }
-    private void NameUpdateOwner(NameTextUpdateEventData data)
-    {
-        switch (CurrentTeam)
-        {
-            case SchrodingersCatTeam.Crewmate:
-                break;
-            case SchrodingersCatTeam.Impostor:
-            case SchrodingersCatTeam.Madmate:
-                if (data.Player.IsImpostor())
-                    data.Player.PlayerInfoText.text = ModHelpers.Cs(Palette.ImpostorRed, data.Player.PlayerInfoText.text);
-                break;
-            case SchrodingersCatTeam.Jackal:
-            case SchrodingersCatTeam.Friends:
-                if (data.Player.IsJackal())
-                    data.Player.PlayerInfoText.text = ModHelpers.Cs(Jackal.Instance.RoleColor, data.Player.PlayerInfoText.text);
-                break;
-            case SchrodingersCatTeam.Pavlovs:
-            case SchrodingersCatTeam.PavlovFriends:
-                if (data.Player.IsPavlovsTeam())
-                    data.Player.PlayerInfoText.text = ModHelpers.Cs(PavlovsOwner.Instance.RoleColor, data.Player.PlayerInfoText.text);
-                break;
-        }
-    }
-    private bool CheckTargetable(ExPlayerControl player)
-    {
-        switch (CurrentTeam)
-        {
-            case SchrodingersCatTeam.SchrodingersCat:
-                return false;
-            case SchrodingersCatTeam.Crewmate:
-                return player.IsAlive();
-            case SchrodingersCatTeam.Impostor:
-                return player.IsAlive() && !player.IsImpostor();
-            case SchrodingersCatTeam.Jackal:
-                return player.IsAlive() && !player.IsJackal();
-            case SchrodingersCatTeam.Pavlovs:
-                return player.IsAlive() && !player.IsPavlovsTeam();
-            default:
-                return false;
-        }
-    }
-    private bool CouldUseVent()
-    {
-        switch (CurrentTeam)
-        {
-            case SchrodingersCatTeam.SchrodingersCat:
-                return false;
-            case SchrodingersCatTeam.Crewmate:
-                return false;
-            case SchrodingersCatTeam.Madmate:
-                return Madmate.MadmateCouldUseVent;
-            case SchrodingersCatTeam.Impostor:
-                return true;
-            case SchrodingersCatTeam.Friends:
-                return JackalFriends.JackalFriendsCanUseVent;
-            case SchrodingersCatTeam.Jackal:
-                return Jackal.JackalCanUseVent;
-            case SchrodingersCatTeam.PavlovFriends:
-                return PavlovsOwner.PavlovsDogCanUseVent;
-            case SchrodingersCatTeam.Pavlovs:
-                return PavlovsOwner.PavlovsDogCanUseVent;
-            default:
-                return false;
-        }
-    }
-    public void Dominate(SchrodingersCatTeam team)
-    {
-        if (Data.HasKillAbility && CurrentTeam != SchrodingersCatTeam.SchrodingersCat && CurrentTeam != SchrodingersCatTeam.Crewmate)
-        {
-            _customKillButtonAbility = new CustomKillButtonAbility(
-                () => Data.HasKillAbility && CurrentTeam is not SchrodingersCatTeam.SchrodingersCat and not SchrodingersCatTeam.Crewmate,
-                () => Data.KillCooldown,
-                () => false,
-                isTargetable: (player) => player.IsAlive() && CheckTargetable(player)
-            );
-            Player.AttachAbility(_customKillButtonAbility, new AbilityParentAbility(this));
-        }
-        switch (team)
-        {
-            case SchrodingersCatTeam.Madmate:
-                Player.DetachAbility(_knowOtherAbility.AbilityId);
-                Player.DetachAbility(_customVentAbility.AbilityId);
-                Player.DetachAbility(_customSaboAbility.AbilityId);
-                Player.DetachAbility(_impostorVisionAbility.AbilityId);
-                MadmateAbility madmateAbility = new(new MadmateData(
-                    hasImpostorVision: Madmate.MadmateHasImpostorVision,
-                    couldUseVent: Madmate.MadmateCouldUseVent,
-                    couldKnowImpostors: Madmate.MadmateCanKnowImpostors,
-                    taskNeeded: Madmate.MadmateNeededTaskCount,
-                    specialTasks: Madmate.MadmateSpecialTasks
-                ), AbilityPriority.RuntimeOverride);
-                Player.AttachAbility(madmateAbility, new AbilityParentAbility(this));
-                if (Player.AmOwner)
-                    madmateAbility.CustomTaskAbility.AssignTasks();
-                break;
-            case SchrodingersCatTeam.Friends:
-                Player.DetachAbility(_knowOtherAbility.AbilityId);
-                Player.DetachAbility(_customVentAbility.AbilityId);
-                Player.DetachAbility(_customSaboAbility.AbilityId);
-                Player.DetachAbility(_impostorVisionAbility.AbilityId);
-                JFriendAbility jackalFriendsAbility = new(new JFriendData(
-                    CanUseVent: JackalFriends.JackalFriendsCanUseVent,
-                    IsImpostorVision: JackalFriends.JackalFriendsImpostorVision,
-                    CouldKnowJackals: JackalFriends.JackalFriendsCouldKnowJackals,
-                    TaskNeeded: JackalFriends.JackalFriendsTaskNeed,
-                    SpecialTasks: JackalFriends.JackalFriendsTaskOption
-                ), AbilityPriority.RuntimeOverride);
-                Player.AttachAbility(jackalFriendsAbility, new AbilityParentAbility(this));
-                if (Player.AmOwner)
-                    jackalFriendsAbility.CustomTaskAbility.AssignTasks();
-                break;
-        }
-    }
-    private bool CouldUseSabo()
-    {
-        switch (CurrentTeam)
-        {
-            case SchrodingersCatTeam.SchrodingersCat:
-                return false;
-            case SchrodingersCatTeam.Crewmate:
-                return false;
-            case SchrodingersCatTeam.Madmate:
-                return false;
-            case SchrodingersCatTeam.Impostor:
-                return true;
-            case SchrodingersCatTeam.Friends:
-                return false;
-            case SchrodingersCatTeam.Jackal:
-                return false;
-            case SchrodingersCatTeam.PavlovFriends:
-                return false;
-            case SchrodingersCatTeam.Pavlovs:
-                return false;
-            default:
-                return false;
-        }
-    }
-    private bool IsImpostorVision()
-    {
-        switch (CurrentTeam)
-        {
-            case SchrodingersCatTeam.SchrodingersCat:
-                return false;
-            case SchrodingersCatTeam.Crewmate:
-                return false;
-            case SchrodingersCatTeam.Madmate:
-                return Madmate.MadmateHasImpostorVision;
-            case SchrodingersCatTeam.Impostor:
-                return true;
-            case SchrodingersCatTeam.Friends:
-                return JackalFriends.JackalFriendsImpostorVision;
-            case SchrodingersCatTeam.Jackal:
-                return Jackal.JackalImpostorVision;
-            case SchrodingersCatTeam.PavlovFriends:
-                return PavlovsOwner.PavlovsDogIsImpostorVision;
-            case SchrodingersCatTeam.Pavlovs:
-                return PavlovsOwner.PavlovsDogIsImpostorVision;
-            default:
-                return false;
-        }
+            SchrodingersCatTeam.Impostor => Palette.ImpostorRed,
+            SchrodingersCatTeam.Jackal => Jackal.Instance.RoleColor,
+            _ => PavlovsDog.Instance.RoleColor
+        };
+        NameText.SetNameTextColor(data.Player, color, true);
     }
 
-    private bool CanKnow(ExPlayerControl player)
+    private static bool CanViewerRecognize(ExPlayerControl viewer, SchrodingersCatTeam faction)
     {
-        switch (CurrentTeam)
+        if (viewer == null || GetFaction(viewer) != faction) return false;
+        if (viewer.GetAbility<SchrodingersCatAbility>() != null) return true;
+        return faction switch
         {
-            case SchrodingersCatTeam.SchrodingersCat:
-            case SchrodingersCatTeam.Crewmate:
-                return false;
-            case SchrodingersCatTeam.Impostor:
-                return player.IsImpostor();
-            case SchrodingersCatTeam.Jackal:
-                return player.IsJackal();
-            case SchrodingersCatTeam.Pavlovs:
-                return player.IsPavlovsTeam();
-            default:
-                return false;
-        }
+            SchrodingersCatTeam.Impostor => viewer.IsImpostor() ||
+                viewer.GetAbility<KnowImpostorAbility>()?.CanKnowImpostors() == true,
+            SchrodingersCatTeam.Jackal => viewer.IsJackalTeam() ||
+                viewer.GetAbility<JFriendAbility>()?.CanKnowJackal() == true,
+            _ => true
+        };
     }
 }

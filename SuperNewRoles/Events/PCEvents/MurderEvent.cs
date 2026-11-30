@@ -4,6 +4,7 @@ using HarmonyLib;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Modules.Events.Bases;
 using SuperNewRoles.Mode;
+using SuperNewRoles.Roles.Ability;
 using UnityEngine;
 
 namespace SuperNewRoles.Events.PCEvents;
@@ -50,6 +51,10 @@ public class TryKillEvent : EventTargetBase<TryKillEvent, TryKillEventData>
     {
         var data = new TryKillEventData(killer, target, true);
         Instance.Awake(data);
+        if (data.RefSuccess && data.RefTarget?.Player != null &&
+            !data.RefTarget.Player.protectedByGuardianThisRound &&
+            SchrodingersCatAbility.TryObserve(killer, data.RefTarget, inMeeting: false, out _))
+            data.RefSuccess = false;
         target = data.RefTarget;
         return data;
     }

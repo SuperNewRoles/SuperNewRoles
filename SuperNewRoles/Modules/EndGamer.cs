@@ -72,6 +72,17 @@ public static class EndGamer
             // 独自単独勝利とは同時勝利できない
             UpdateAdditionalWinners(reason, ref winners, out addWinners, ref winText, winType == WinType.SingleNeutral);
         }
+        if (reason != (GameOverReason)CustomGameOverReason.Haison)
+        {
+            foreach (var player in ExPlayerControl.ExPlayerControls)
+            {
+                if (player.GetAbility<SchrodingersCatAbility>() is not { } cat) continue;
+                if (winType != WinType.NoWinner && cat.WinsWith(reason))
+                    winners.Add(player);
+                else
+                    winners.Remove(player);
+            }
+        }
         Logger.Info("----------- Finished EndGame Start -----------");
         Logger.Info("reason: " + reason);
         Logger.Info("winners: " + winners.Count);

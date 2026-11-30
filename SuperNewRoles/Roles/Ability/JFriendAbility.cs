@@ -53,7 +53,7 @@ public class JFriendAbility : AbilityBase
         Player.AttachAbility(ImpostorVisionAbility, parentAbility);
         Player.AttachAbility(CustomTaskAbility, parentAbility);
     }
-    private bool CanKnowJackal()
+    internal bool CanKnowJackal()
     {
         return _canKnowJackal;
     }
