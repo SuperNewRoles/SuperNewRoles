@@ -467,7 +467,7 @@ public static class CustomRPCManager
         /// <summary>
         /// RPC受信後に呼び出されるメソッド
         /// </summary>
-        public static void Postfix(byte callId, MessageReader reader)
+        public static void Postfix(PlayerControl __instance, byte callId, MessageReader reader)
         {
             // 移動RPCは出さない。SNR 本体は内側の rpcId だけを残す。
             if (callId != SNRNetworkTransformRpc && callId != SNRRpcId)
@@ -541,7 +541,7 @@ public static class CustomRPCManager
                     }
                     break;
                 case SNRSyncVersionRpc:
-                    SyncVersion.ReceivedSyncVersion(reader);
+                    SyncVersion.ReceivedSyncVersion(__instance, reader);
                     break;
                 case SNRNetworkTransformRpc:
                     ModdedNetworkTransform.ReceivedNetworkTransform(reader);

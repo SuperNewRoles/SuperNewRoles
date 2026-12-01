@@ -53,6 +53,7 @@ public static class SyncVersion
         public static Dictionary<byte, string> VersionMap { get; } = new();
         /// <summary>各プレイヤーが報告した RpcMap ハッシュ（再同期・ホスト比較用）</summary>
         public static Dictionary<byte, string> RpcMapByPlayer { get; } = new();
+        internal static Dictionary<byte, int> ReportedClientByPlayer { get; } = new();
         /// <summary>各プレイヤーが報告した Among Us バニラ GetBroadcastVersion()</summary>
         public static Dictionary<byte, int> AmongUsBroadcastByPlayer { get; } = new();
         /// <summary>各プレイヤーが報告した Among Us 表示バージョン（VersionShower と同様 v + Application.version）</summary>
@@ -73,6 +74,7 @@ public static class SyncVersion
             IsError.Clear();
             VersionMap.Clear();
             RpcMapByPlayer.Clear();
+            ReportedClientByPlayer.Clear();
             AmongUsBroadcastByPlayer.Clear();
             AmongUsDisplayVersionByPlayer.Clear();
             HashByPlayer.Clear();
@@ -107,17 +109,21 @@ public static class SyncVersion
                .Append(';');
     }
 
-    public static void ReceivedSyncVersion(MessageReader reader)
+    public static void ReceivedSyncVersion(PlayerControl sender, MessageReader reader)
     {
         SyncVersionPayload payload = ReadSyncPayload(reader);
-        if (!TryGetPlayerControl(payload.PlayerId, out PlayerControl player)) return;
+        if (sender == null || sender.PlayerId != payload.PlayerId ||
+            !TryGetPlayerControl(payload.PlayerId, out PlayerControl player) || player != sender ||
+            AmongUsClient.Instance?.GetClient(sender.OwnerId)?.Character != sender)
+            return;
 
         ApplyPayloadToVersionData(payload);
+        VersionData.ReportedClientByPlayer[payload.PlayerId] = sender.OwnerId;
 
         string logDisplay = SanitizeAmongUsDisplayVersion(payload.AmongUsDisplayVersion);
         Logger.Info($"Received SyncVersion from {player.Data.PlayerName}: SNR={payload.Version} AU={(payload.BroadcastPresent ? payload.BroadcastVersion.ToString() : "legacy")} display={logDisplay}");
 
-        if (player.PlayerId == PlayerControl.LocalPlayer.PlayerId)
+        if (player == PlayerControl.LocalPlayer)
         {
             VersionData.IsError[payload.PlayerId] = SyncErrorType.NotMismatch;
             VersionData.AmongUsBroadcastByPlayer[payload.PlayerId] = LocalBroadcastVersion;
@@ -128,6 +134,14 @@ public static class SyncVersion
         SyncErrorType errorType = ValidateSyncPayload(payload);
         VersionData.IsError[payload.PlayerId] = errorType;
         LogValidationResult(player, errorType, payload);
+        var client = AmongUsClient.Instance;
+        if (client.AmHost && client.NetworkMode == NetworkModes.LocalGame &&
+            payload.RpcMap != VersionData.CurrentRpcMap && !ModeManager.IsMode(ModeId.BattleRoyal))
+        {
+            var manager = GameStartManager.Instance;
+            if (manager != null && manager.startState == GameStartManager.StartingStates.Countdown)
+                manager.ResetStartState();
+        }
     }
 
     private static SyncVersionPayload ReadSyncPayload(MessageReader reader)
@@ -175,13 +189,13 @@ public static class SyncVersion
     {
         if (data.Version != VersionInfo.VersionString)
             return SyncErrorType.VersionMismatch;
-        if (data.Hash != VersionData.CurrentHash)
-            return SyncErrorType.HashMismatch;
         if (data.RpcMap != VersionData.CurrentRpcMap)
             return SyncErrorType.RpcMapMismatch;
         if (data.BroadcastPresent
             && !Statics.AreAmongUsBroadcastVersionsCompatible(LocalBroadcastVersion, data.BroadcastVersion))
             return SyncErrorType.AmongUsVersionMismatch;
+        if (data.Hash != VersionData.CurrentHash)
+            return SyncErrorType.HashMismatch;
         return SyncErrorType.NotMismatch;
     }
 
@@ -217,6 +231,7 @@ public static class SyncVersion
         string auDisplay = GetAmongUsDisplayVersion();
         VersionData.VersionMap[localId] = VersionInfo.VersionString;
         VersionData.RpcMapByPlayer[localId] = VersionData.CurrentRpcMap;
+        VersionData.ReportedClientByPlayer[localId] = PlayerControl.LocalPlayer.OwnerId;
         VersionData.HashByPlayer[localId] = VersionData.CurrentHash;
         VersionData.AmongUsBroadcastByPlayer[localId] = LocalBroadcastVersion;
         VersionData.AmongUsDisplayVersionByPlayer[localId] = auDisplay;
@@ -339,6 +354,15 @@ public static class SyncVersion
         return true;
     }
 
+    private static bool HasLocalRpcMapMismatch()
+    {
+        return !ModeManager.IsMode(ModeId.BattleRoyal) && GameData.Instance != null &&
+            PlayerControl.AllPlayerControls.ToArray().Any(p => p != null && p.Data != null && !p.Data.Disconnected &&
+                VersionData.ReportedClientByPlayer.TryGetValue(p.PlayerId, out int clientId) && clientId == p.OwnerId &&
+                VersionData.RpcMapByPlayer.TryGetValue(p.PlayerId, out string rpcMap) &&
+                rpcMap != VersionData.CurrentRpcMap);
+    }
+
     /// <summary>
     /// バニラ Update が人数変更時に SetButtonEnableState(人数のみ) する・他 Postfix の順で無効化が上書きされるため、
     /// BeginGame 本体を止めるのが確実（OldSNR 系と同様）。
@@ -349,11 +373,43 @@ public static class SyncVersion
         public static bool Prefix(GameStartManager __instance)
         {
             if (!AmongUsClient.Instance.AmHost) return true;
-            if (AmongUsClient.Instance.NetworkMode is NetworkModes.LocalGame or NetworkModes.FreePlay) return true;
-            if (AmongUsClient.Instance.NetworkMode != NetworkModes.OnlineGame) return true;
-            if (CanHostStartGame()) return true;
+            switch (AmongUsClient.Instance.NetworkMode)
+            {
+                case NetworkModes.LocalGame:
+                    if (!HasLocalRpcMapMismatch())
+                        return true;
+                    Logger.Warning("Cannot start local game: a connected player has an incompatible RPC map.");
+                    break;
+                case NetworkModes.OnlineGame:
+                    if (CanHostStartGame()) return true;
+                    break;
+                default:
+                    return true;
+            }
             if (GameData.Instance != null && GameData.Instance.PlayerCount >= __instance.MinPlayers)
                 __instance.StartCoroutine(Effects.SwayX(__instance.PlayerCounter.transform));
+            return false;
+        }
+    }
+
+    [HarmonyPatch]
+    public static class GameStartManagerConfirmStartSyncVersionPatch
+    {
+        public static IEnumerable<MethodBase> TargetMethods()
+        {
+            yield return AccessTools.Method(typeof(GameStartManager), nameof(GameStartManager.ReallyBegin));
+            yield return AccessTools.Method(typeof(GameStartManager), nameof(GameStartManager.FinallyBegin));
+        }
+
+        public static bool Prefix(GameStartManager __instance)
+        {
+            var client = AmongUsClient.Instance;
+            if (client == null || !client.AmHost || client.NetworkMode != NetworkModes.LocalGame ||
+                !HasLocalRpcMapMismatch())
+                return true;
+
+            Logger.Warning("Cannot start local game: a connected player has an incompatible RPC map.");
+            __instance.ResetStartState();
             return false;
         }
     }
@@ -365,6 +421,16 @@ public static class SyncVersion
     [HarmonyAfter("SuperNewRoles.HelpMenus.HelpMenuObjectManager+GameStartManagerUpdatePatch", LevelImposterSupport.PluginGuid)]
     public static class GameStartManagerUpdateSyncVersionEnforcePatch
     {
+        public static void Prefix(GameStartManager __instance)
+        {
+            // Update がカウントダウンを完了し、ロビーを破棄する前に取り消す。
+            if (__instance.startState == GameStartManager.StartingStates.Countdown &&
+                __instance.countDownTimer <= Time.deltaTime &&
+                AmongUsClient.Instance.AmHost && AmongUsClient.Instance.NetworkMode == NetworkModes.LocalGame &&
+                HasLocalRpcMapMismatch())
+                __instance.ResetStartState();
+        }
+
         public static void Postfix(GameStartManager __instance)
         {
             if (!AmongUsClient.Instance.AmHost) return;
@@ -461,9 +527,13 @@ public static class SyncVersion
 
         private static void InitializePlayerVersion(InnerNet.ClientData data, int clientId)
         {
-            if (clientId != data.Id) return;
+            if (!IsCurrentPlayer(data, clientId, out var player)) return;
 
-            byte playerId = data.Character.PlayerId;
+            byte playerId = player.PlayerId;
+            if (VersionData.ReportedClientByPlayer.TryGetValue(playerId, out int reportedClientId) && reportedClientId == clientId)
+                return;
+
+            VersionData.ReportedClientByPlayer.Remove(playerId);
             VersionData.IsError[playerId] = SyncErrorType.NotMismatch;
             VersionData.VersionMap[playerId] = "";
 
@@ -472,12 +542,21 @@ public static class SyncVersion
 
         private static void CheckPlayerVersion(InnerNet.ClientData data, int clientId, byte playerId)
         {
-            if (clientId != data.Id) return;
+            if (!IsCurrentPlayer(data, clientId, out var player) || player.PlayerId != playerId) return;
             if (!VersionData.VersionMap.ContainsKey(playerId) || string.IsNullOrEmpty(VersionData.VersionMap[playerId]))
             {
                 VersionData.IsError[playerId] = SyncErrorType.NotInstalled;
-                Logger.Info($"Not Received Version: {data.Character.Data.PlayerName}");
+                Logger.Info($"Not Received Version: {player.Data.PlayerName}");
             }
+        }
+
+        private static bool IsCurrentPlayer(InnerNet.ClientData data, int clientId, out PlayerControl player)
+        {
+            var current = AmongUsClient.Instance?.GetClient(clientId);
+            player = data.Character;
+            return current != null && current.Pointer == data.Pointer &&
+                player != null && player.OwnerId == clientId &&
+                TryGetPlayerControl(player.PlayerId, out var activePlayer) && activePlayer == player;
         }
     }
     [HarmonyPatch(typeof(HudManager), nameof(HudManager.Start))]
