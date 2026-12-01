@@ -568,7 +568,11 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
         if (!isMisFire && !isSuicide &&
             SchrodingersCatAbility.TryObserve(killer, dyingTarget, inMeeting: true, out bool killerDies))
         {
-            if (!killerDies) return;
+            if (!killerDies)
+            {
+                Events.GuesserShotEvent.Invoke(killer, dyingTarget.Player, isMisFire: false, targetSurvived: true);
+                return;
+            }
             dyingTarget = killer;
             isMisFire = true;
         }

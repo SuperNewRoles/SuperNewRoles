@@ -279,6 +279,7 @@ public class SchrodingersCatAbility : AbilityBase
         return faction switch
         {
             SchrodingersCatTeam.Impostor => viewer.IsImpostor() ||
+                (viewer.roleBase?.AssignedTeam == AssignedTeamType.Impostor && !viewer.IsMadRoles()) ||
                 viewer.GetAbility<KnowImpostorAbility>()?.CanKnowImpostors() == true,
             SchrodingersCatTeam.Jackal => viewer.IsJackalTeam() ||
                 viewer.GetAbility<JFriendAbility>()?.CanKnowJackal() == true,
