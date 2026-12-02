@@ -80,13 +80,19 @@ public static class EndGamer
                         winners.Remove(player);
                 }
             }
+            if (reason != (GameOverReason)CustomGameOverReason.LoversWin &&
+                reason != (GameOverReason)CustomGameOverReason.Haison)
+            {
+                // 未所属の猫も、ここからラバーズの共勝利で勝者に加われる。
+                winners.RemoveWhere(player => player.GetAbility<SchrodingersCatAbility>()?.CurrentTeam ==
+                    SchrodingersCatTeam.SchrodingersCat);
+            }
             // 独自単独勝利とは同時勝利できない
             UpdateAdditionalWinners(reason, ref winners, out addWinners, ref winText, winType == WinType.SingleNeutral);
         }
-        if (reason != (GameOverReason)CustomGameOverReason.Haison)
+        if (winType == WinType.NoWinner && reason != (GameOverReason)CustomGameOverReason.Haison)
         {
-            winners.RemoveWhere(player => player.GetAbility<SchrodingersCatAbility>() is { } cat &&
-                (winType == WinType.NoWinner || cat.CurrentTeam == SchrodingersCatTeam.SchrodingersCat));
+            winners.RemoveWhere(player => player.GetAbility<SchrodingersCatAbility>() != null);
         }
         Logger.Info("----------- Finished EndGame Start -----------");
         Logger.Info("reason: " + reason);
