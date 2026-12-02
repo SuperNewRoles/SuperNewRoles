@@ -69,19 +69,24 @@ public static class EndGamer
         {
             if (winType != WinType.SingleNeutral && reason != (GameOverReason)CustomGameOverReason.LoversWin)
                 UpdateHijackers(ref reason, ref winners, ref color, ref upperText, ref winText, ref winType);
+            if (SchrodingersCatAbility.GetWinningFaction(reason) is { } winningFaction)
+            {
+                foreach (var player in ExPlayerControl.ExPlayerControls)
+                {
+                    if (player.GetAbility<SchrodingersCatAbility>() is not { } cat) continue;
+                    if (cat.WinsWith(winningFaction))
+                        winners.Add(player);
+                    else
+                        winners.Remove(player);
+                }
+            }
             // 独自単独勝利とは同時勝利できない
             UpdateAdditionalWinners(reason, ref winners, out addWinners, ref winText, winType == WinType.SingleNeutral);
         }
         if (reason != (GameOverReason)CustomGameOverReason.Haison)
         {
-            foreach (var player in ExPlayerControl.ExPlayerControls)
-            {
-                if (player.GetAbility<SchrodingersCatAbility>() is not { } cat) continue;
-                if (winType != WinType.NoWinner && cat.WinsWith(reason))
-                    winners.Add(player);
-                else
-                    winners.Remove(player);
-            }
+            winners.RemoveWhere(player => player.GetAbility<SchrodingersCatAbility>() is { } cat &&
+                (winType == WinType.NoWinner || cat.CurrentTeam == SchrodingersCatTeam.SchrodingersCat));
         }
         Logger.Info("----------- Finished EndGame Start -----------");
         Logger.Info("reason: " + reason);

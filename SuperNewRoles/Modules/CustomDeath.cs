@@ -319,6 +319,7 @@ public static class CustomDeathExtensions
         SpawnDeadBody(player, player);
         player.Player.Die(DeathReason.Kill, assignGhostRole: true);
         MurderEvent.Invoke(player, player, MurderResultFlags.Succeeded);
+        ModeManager.OnPlayerDeath(player.Player, player.Player);
         FinalStatusManager.SetFinalStatus(player, FinalStatus.Suicide);
     }
 
