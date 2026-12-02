@@ -652,22 +652,17 @@ public class ExPlayerControl
     {
         private readonly RoleId role;
         private readonly IRoleBase savedRoleBase;
-        private readonly RoleTypes aliveRole;
-        private readonly RoleTypes ghostRole;
-        private readonly GhostRoleId customGhostRole;
+        internal readonly MoiraMeetingAbility.SwapRoleState SwapState;
         private readonly List<AbilityBase> parents;
         private readonly List<AbilityBase> abilities;
         private readonly byte[] tasks;
         private readonly uint[] completed;
 
-        internal MoiraRoleState(ExPlayerControl player)
+        internal MoiraRoleState(ExPlayerControl player, MoiraMeetingAbility.SwapRoleState? swapState = null)
         {
             role = player.Role;
             savedRoleBase = player.roleBase;
-            customGhostRole = player.GhostRole;
-            aliveRole = MoiraMeetingAbility.GetAliveRole(player);
-            var vanillaRole = player.Data.Role;
-            ghostRole = RoleManager.IsGhostRole(vanillaRole.Role) ? vanillaRole.Role : vanillaRole.DefaultGhostRole;
+            SwapState = swapState ?? new MoiraMeetingAbility.SwapRoleState(player);
             var normalTasks = player.Player.myTasks.Where(task => task.TryCast<NormalPlayerTask>() != null).ToArray();
             tasks = normalTasks.Select(task => (byte)task.Index).ToArray();
             completed = normalTasks.Where(task => task.IsComplete).Select(task => (uint)task.Id).ToArray();
@@ -677,14 +672,12 @@ public class ExPlayerControl
 
         internal void Restore(ExPlayerControl player)
         {
-            MoiraMeetingAbility.SetVanillaRole(player, aliveRole, ghostRole);
             bool changeRoleTrophies = player.AmOwner && player.Role != role;
             if (changeRoleTrophies)
                 SuperTrophyManager.DetachTrophy(player.Role);
             AddRoleHistoryIfNeeded(player.RoleHistory, player.Role, role, true);
             player.Role = role;
             player.roleBase = savedRoleBase;
-            GhostAssignRole.RestoreAfterMoiraSwap(player, customGhostRole);
             ReattachRoleParentsForSwap(parents, player);
             RestoreRoleChildren(abilities, player);
             if (changeRoleTrophies)

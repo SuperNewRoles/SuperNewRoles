@@ -45,7 +45,8 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     private ExPlayerControl firstTarget;
     private TMPro.TextMeshPro limitText;
     private (byte First, byte Second)? pendingSwap;
-    private (byte First, byte Second)? resolvedSwap;
+    private static readonly List<(MoiraMeetingAbility Owner, byte First, byte Second)> lockedSwaps = new();
+    private long confirmedAt;
     private bool selectionLocked;
     private static readonly List<(MoiraMeetingAbility Owner, byte First, byte Second)> swapHistory = new();
     private static readonly Dictionary<byte, ExPlayerControl.MoiraRoleState> disconnectedRoles = new();
@@ -53,12 +54,17 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     internal static void ResetSwapHistory()
     {
         swapHistory.Clear();
+        lockedSwaps.Clear();
         disconnectedRoles.Clear();
     }
 
     internal static void PreserveDisconnectedRole(ExPlayerControl player)
     {
-        if (swapHistory.Any(swap => swap.First == player.PlayerId || swap.Second == player.PlayerId))
+        if (disconnectedRoles.ContainsKey(player.PlayerId)) return;
+        // 切断通知がホストの選択確定RPCより先に届く場合にも備える。
+        if (swapHistory.Any(swap => swap.First == player.PlayerId || swap.Second == player.PlayerId) ||
+            lockedSwaps.Any(pair => pair.First == player.PlayerId || pair.Second == player.PlayerId) ||
+            (MeetingHud.Instance != null && MeetingAbilities().Any()))
             disconnectedRoles[player.PlayerId] = new ExPlayerControl.MoiraRoleState(player);
     }
     private readonly HashSet<byte> usedTargets = new();
@@ -70,7 +76,7 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
 
     public override Sprite Sprite => AssetManager.GetAsset<Sprite>("MoiraButton.png");
     public override bool HasButtonLocalPlayer => false;
-    internal bool IsPubliclyRevealed => Player.IsAlive() && !HasCount && resolvedSwap == null;
+    internal bool IsPubliclyRevealed => Player.IsAlive() && !HasCount && !lockedSwaps.Any(pair => pair.Owner == this);
 
     public override bool CheckHasButton(ExPlayerControl player)
     {
@@ -114,10 +120,9 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     private void ResetMeetingSelection()
     {
         pendingSwap = null;
-        resolvedSwap = null;
         selectionLocked = false;
         firstTarget = null;
-        if (Moira.MoiraDisallowRepeatTargets && !ExPlayerControl.ExPlayerControls.Any(IsEligibleTarget))
+        if (Moira.MoiraDisallowRepeatTargets && ExPlayerControl.ExPlayerControls.Count(IsEligibleTarget) <= 1)
             usedTargets.Clear();
     }
 
@@ -166,7 +171,8 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     {
         if (!AmongUsClient.Instance.AmHost) return;
 
-        var abilities = MeetingAbilities().Where(ability => !ability.selectionLocked).ToArray();
+        var abilities = MeetingAbilities().Where(ability => !ability.selectionLocked)
+            .OrderBy(ability => ability.confirmedAt).ThenBy(ability => ability.Player.PlayerId).ToArray();
         if (abilities.Length == 0) return;
 
         // 集計したホストと同じ交換を全端末で適用する。
@@ -186,18 +192,17 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     {
         if (meetingCount != MeetingStartEvent.MeetingCount || MeetingHud.Instance == null) return;
 
+        lockedSwaps.Clear();
         foreach (var ability in MeetingAbilities())
         {
             ability.selectionLocked = true;
             ability.pendingSwap = null;
-            ability.resolvedSwap = null;
         }
 
         for (int i = 0; i + 2 < selections.Count; i += 3)
         {
             var ability = ExPlayerControl.ById(selections[i])?.GetAbility<MoiraMeetingAbility>();
-            if (ability != null)
-                ability.resolvedSwap = (selections[i + 1], selections[i + 2]);
+            lockedSwaps.Add((ability, selections[i + 1], selections[i + 2]));
         }
     }
 
@@ -205,9 +210,8 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     {
         if (!Moira.MoiraSwapVoteCount) return target;
 
-        foreach (var ability in MeetingAbilities())
+        foreach (var pair in lockedSwaps)
         {
-            if (ability.resolvedSwap is not { } pair) continue;
             if (target == pair.First)
                 target = pair.Second;
             else if (target == pair.Second)
@@ -218,15 +222,13 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
 
     internal static void ResolveVoting(MeetingHud meeting)
     {
-        var abilities = MeetingAbilities().Where(ability => ability.resolvedSwap != null).ToArray();
-        if (abilities.Length == 0) return;
+        if (lockedSwaps.Count == 0) return;
 
         var areas = meeting.playerStates.Where(area => area != null).ToDictionary(area => (byte)area.PlayerId);
         var destinations = areas.ToDictionary(entry => entry.Key, entry => entry.Value.transform.localPosition);
-        foreach (var ability in abilities)
+        foreach (var pair in lockedSwaps)
         {
-            if (ability.resolvedSwap is not { } pair ||
-                !destinations.ContainsKey(pair.First) || !destinations.ContainsKey(pair.Second))
+            if (!destinations.ContainsKey(pair.First) || !destinations.ContainsKey(pair.Second))
                 continue;
 
             (destinations[pair.First], destinations[pair.Second]) = (destinations[pair.Second], destinations[pair.First]);
@@ -271,20 +273,20 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
 
     internal static void ApplyWrapUp(NetworkedPlayerInfo exiled)
     {
-        var abilities = MeetingAbilities().ToArray();
-        var exiledMoira = abilities.FirstOrDefault(ability => ability.Player.PlayerId == exiled?.PlayerId);
-        var movedPlayers = new HashSet<byte>();
-        foreach (var ability in abilities)
+        var exiledMoira = exiled == null ? null : ExPlayerControl.ById(exiled.PlayerId)?.GetAbility<MoiraMeetingAbility>();
+        var pendingRoles = new Dictionary<byte, SwapRoleState>();
+        foreach (var pair in lockedSwaps)
         {
-            if (ability.resolvedSwap is not { } pair) continue;
-            ability.resolvedSwap = null;
-            if (!SwapRoles(pair, movedPlayers)) continue;
+            if (!ApplySwap(pair.First, pair.Second, pendingRoles)) continue;
 
-            swapHistory.Add((ability, pair.First, pair.Second));
+            swapHistory.Add(pair);
+            var ability = pair.Owner;
+            if (ability == null) continue;
             ability.usedTargets.Add(pair.First);
             ability.usedTargets.Add(pair.Second);
             ability.Count--;
         }
+        lockedSwaps.Clear();
 
         if (exiledMoira != null)
         {
@@ -300,12 +302,15 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
                     first = MoveThroughSwap(first, later.First, later.Second);
                     second = MoveThroughSwap(second, later.First, later.Second);
                 }
-                if (RestoreSwap(first, second, movedPlayers))
+                if (ApplySwap(first, second, pendingRoles))
                     swapHistory.RemoveAt(i);
             }
         }
 
-        if (movedPlayers.Count == 0) return;
+        if (pendingRoles.Count == 0) return;
+        foreach (var (id, state) in pendingRoles)
+            state.Apply(ExPlayerControl.ById(id));
+        var movedPlayers = pendingRoles.Keys.ToHashSet();
         ResolveDependentDeaths(movedPlayers);
         NameText.UpdateAllNameInfo();
     }
@@ -313,11 +318,11 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     private static byte MoveThroughSwap(byte id, byte first, byte second)
         => id == first ? second : id == second ? first : id;
 
-    private static bool RestoreSwap(byte first, byte second, HashSet<byte> movedPlayers)
+    private static bool ApplySwap(byte first, byte second, Dictionary<byte, SwapRoleState> pendingRoles)
     {
         bool firstLeft = disconnectedRoles.TryGetValue(first, out var firstState);
         bool secondLeft = disconnectedRoles.TryGetValue(second, out var secondState);
-        if (!firstLeft && !secondLeft) return SwapRoles((first, second), movedPlayers);
+        if (!firstLeft && !secondLeft) return SwapRoles((first, second), pendingRoles);
         if (firstLeft && secondLeft)
         {
             disconnectedRoles[first] = secondState;
@@ -327,35 +332,41 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
         byte liveId = firstLeft ? second : first;
         var player = ExPlayerControl.ById(liveId);
         if (player?.Player == null) return false;
-        disconnectedRoles[firstLeft ? first : second] = new ExPlayerControl.MoiraRoleState(player);
+        disconnectedRoles[firstLeft ? first : second] = new ExPlayerControl.MoiraRoleState(player, GetPendingRole(player, pendingRoles));
         (firstLeft ? firstState : secondState).Restore(player);
-        movedPlayers.Add(liveId);
+        pendingRoles[liveId] = (firstLeft ? firstState : secondState).SwapState;
         return true;
     }
 
-    private static bool SwapRoles((byte First, byte Second) pair, HashSet<byte> movedPlayers)
+    private static bool SwapRoles((byte First, byte Second) pair, Dictionary<byte, SwapRoleState> pendingRoles)
     {
         var first = ExPlayerControl.ById(pair.First);
         var second = ExPlayerControl.ById(pair.Second);
         if (first?.Player == null || second?.Player == null || first.Data.Disconnected || second.Data.Disconnected)
             return false;
 
-        RoleTypes firstAliveRole = GetAliveRole(first);
-        RoleTypes secondAliveRole = GetAliveRole(second);
-        RoleTypes firstGhostRole = RoleManager.IsGhostRole(first.Data.Role.Role) ? first.Data.Role.Role : first.Data.Role.DefaultGhostRole;
-        RoleTypes secondGhostRole = RoleManager.IsGhostRole(second.Data.Role.Role) ? second.Data.Role.Role : second.Data.Role.DefaultGhostRole;
-
-        SetVanillaRole(first, secondAliveRole, secondGhostRole);
-        SetVanillaRole(second, firstAliveRole, firstGhostRole);
+        var firstState = GetPendingRole(first, pendingRoles);
+        pendingRoles[first.PlayerId] = GetPendingRole(second, pendingRoles);
+        pendingRoles[second.PlayerId] = firstState;
         first.ReverseRole(second, preserveRoleState: true);
-        var firstCustomGhost = first.GhostRole;
-        var secondCustomGhost = second.GhostRole;
-        GhostAssignRole.RestoreAfterMoiraSwap(first, secondCustomGhost);
-        GhostAssignRole.RestoreAfterMoiraSwap(second, firstCustomGhost);
         first.ReverseTask(second);
-        movedPlayers.Add(pair.First);
-        movedPlayers.Add(pair.Second);
         return true;
+    }
+
+    private static SwapRoleState GetPendingRole(ExPlayerControl player, Dictionary<byte, SwapRoleState> pendingRoles)
+        => pendingRoles.TryGetValue(player.PlayerId, out var state) ? state : new SwapRoleState(player);
+
+    internal readonly record struct SwapRoleState(RoleTypes Alive, RoleTypes Ghost, GhostRoleId CustomGhost)
+    {
+        internal SwapRoleState(ExPlayerControl player) : this(GetAliveRole(player),
+            RoleManager.IsGhostRole(player.Data.Role.Role) ? player.Data.Role.Role : player.Data.Role.DefaultGhostRole,
+            player.GhostRole) { }
+
+        internal void Apply(ExPlayerControl player)
+        {
+            SetVanillaRole(player, Alive, Ghost);
+            GhostAssignRole.RestoreAfterMoiraSwap(player, CustomGhost);
+        }
     }
 
     internal static RoleTypes GetAliveRole(ExPlayerControl player)
@@ -413,6 +424,8 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
             return;
 
         pendingSwap = (first.PlayerId, second.PlayerId);
+        if (AmongUsClient.Instance.AmHost)
+            confirmedAt = System.Diagnostics.Stopwatch.GetTimestamp();
     }
 
     private static bool IsSelectionPhase(MeetingHud.MeetingStates state)

@@ -56,7 +56,7 @@ public static class EndGamer
         HashSet<string> addWinners = new();
 
         // サボタージュ勝ちの時はインポスター以外死んだ判定で判定していく
-        if (reason == GameOverReason.ImpostorsBySabotage && FindEligibleMoira() == null)
+        if (reason == GameOverReason.ImpostorsBySabotage)
         {
             foreach (ExPlayerControl player in ExPlayerControl.ExPlayerControls)
             {
