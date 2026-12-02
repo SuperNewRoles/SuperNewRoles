@@ -638,8 +638,49 @@ public class ExPlayerControl
         }
         return false;
     }
+    // 切断後は PlayerControl にアクセスできないため、交換可能な役職状態だけを退避する。
+    internal sealed class MoiraRoleState
+    {
+        private readonly RoleId role;
+        private readonly IRoleBase savedRoleBase;
+        private readonly RoleTypes aliveRole;
+        private readonly RoleTypes ghostRole;
+        private readonly List<AbilityBase> parents;
+        private readonly List<AbilityBase> abilities;
+        private readonly byte[] tasks;
+        private readonly uint[] completed;
+
+        internal MoiraRoleState(ExPlayerControl player)
+        {
+            role = player.Role;
+            savedRoleBase = player.roleBase;
+            aliveRole = MoiraMeetingAbility.GetAliveRole(player);
+            var vanillaRole = player.Data.Role;
+            ghostRole = RoleManager.IsGhostRole(vanillaRole.Role) ? vanillaRole.Role : vanillaRole.DefaultGhostRole;
+            var normalTasks = player.Player.myTasks.Where(task => task.TryCast<NormalPlayerTask>() != null).ToArray();
+            tasks = normalTasks.Select(task => (byte)task.Index).ToArray();
+            completed = normalTasks.Where(task => task.IsComplete).Select(task => (uint)task.Id).ToArray();
+            CollectRoleAbilitiesForSwap(player, out parents, out abilities);
+            DetachRoleAbilitiesForSwap(player, abilities, preserveRoleState: true);
+        }
+
+        internal void Restore(ExPlayerControl player)
+        {
+            MoiraMeetingAbility.SetVanillaRole(player, aliveRole, ghostRole);
+            if (player.AmOwner) SuperTrophyManager.DetachTrophy(player.Role);
+            AddRoleHistoryIfNeeded(player.RoleHistory, player.Role, role, true);
+            player.Role = role;
+            player.roleBase = savedRoleBase;
+            ReattachRoleParentsForSwap(parents, player);
+            RestoreRoleChildren(abilities, player);
+            player.Data.SetTasks(tasks);
+            foreach (uint task in completed) player.Player.CompleteTask(task);
+        }
+    }
+
     public void Disconnected()
     {
+        MoiraMeetingAbility.PreserveDisconnectedRole(this);
         _exPlayerControls.Remove(this);
         _exPlayerControlsArray[PlayerId] = null;
         foreach (var ability in _playerAbilities.ToArray())
@@ -650,6 +691,7 @@ public class ExPlayerControl
     }
     public static void SetUpExPlayers()
     {
+        MoiraMeetingAbility.ResetSwapHistory();
         TargetCustomButtonBase.ClearOutlineOwners();
         _exPlayerControlsArray = new ExPlayerControl[256];
         _exPlayerControls.Clear();
