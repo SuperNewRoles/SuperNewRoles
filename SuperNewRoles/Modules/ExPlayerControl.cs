@@ -218,6 +218,11 @@ public class ExPlayerControl
         var oldGhostRole = GhostRole;
         GhostRole = ghostRoleId;
         Logger.Info($"[GhostRole] {PlayerId}:{Player?.name ?? "??"}({Role}): {oldGhostRole} -> {ghostRoleId}", "SNR.GameState");
+        if (ghostRoleId == GhostRoleId.None)
+        {
+            GhostRoleBase = null;
+            return;
+        }
         if (CustomRoleManager.TryGetGhostRoleById(ghostRoleId, out var role))
         {
             role.OnSetRole(Player);
@@ -495,8 +500,10 @@ public class ExPlayerControl
         DetachRoleAbilitiesForSwap(this, myToDetach, preserveRoleState);
         DetachRoleAbilitiesForSwap(target, targetToDetach, preserveRoleState);
 
-        if (Player.AmOwner)
-            SuperTrophyManager.DetachTrophy(Role);
+        var localParticipant = AmOwner ? this : target.AmOwner ? target : null;
+        bool changeRoleTrophies = localParticipant != null && myRole != targetRole;
+        if (changeRoleTrophies)
+            SuperTrophyManager.DetachTrophy(localParticipant.Role);
 
         AddRoleHistoryIfNeeded(RoleHistory, myRole, targetRole, true);
         AddRoleHistoryIfNeeded(target.RoleHistory, targetRole, myRole, recordTargetHistory);
@@ -523,6 +530,8 @@ public class ExPlayerControl
                     owner.Player = this;
             }
         }
+        if (changeRoleTrophies)
+            SuperTrophyManager.RegisterTrophy(localParticipant.Role);
         NameText.UpdateAllNameInfo();
     }
 
@@ -645,6 +654,7 @@ public class ExPlayerControl
         private readonly IRoleBase savedRoleBase;
         private readonly RoleTypes aliveRole;
         private readonly RoleTypes ghostRole;
+        private readonly GhostRoleId customGhostRole;
         private readonly List<AbilityBase> parents;
         private readonly List<AbilityBase> abilities;
         private readonly byte[] tasks;
@@ -654,6 +664,7 @@ public class ExPlayerControl
         {
             role = player.Role;
             savedRoleBase = player.roleBase;
+            customGhostRole = player.GhostRole;
             aliveRole = MoiraMeetingAbility.GetAliveRole(player);
             var vanillaRole = player.Data.Role;
             ghostRole = RoleManager.IsGhostRole(vanillaRole.Role) ? vanillaRole.Role : vanillaRole.DefaultGhostRole;
@@ -667,12 +678,17 @@ public class ExPlayerControl
         internal void Restore(ExPlayerControl player)
         {
             MoiraMeetingAbility.SetVanillaRole(player, aliveRole, ghostRole);
-            if (player.AmOwner) SuperTrophyManager.DetachTrophy(player.Role);
+            bool changeRoleTrophies = player.AmOwner && player.Role != role;
+            if (changeRoleTrophies)
+                SuperTrophyManager.DetachTrophy(player.Role);
             AddRoleHistoryIfNeeded(player.RoleHistory, player.Role, role, true);
             player.Role = role;
             player.roleBase = savedRoleBase;
+            GhostAssignRole.RestoreAfterMoiraSwap(player, customGhostRole);
             ReattachRoleParentsForSwap(parents, player);
             RestoreRoleChildren(abilities, player);
+            if (changeRoleTrophies)
+                SuperTrophyManager.RegisterTrophy(role);
             player.Data.SetTasks(tasks);
             foreach (uint task in completed) player.Player.CompleteTask(task);
         }

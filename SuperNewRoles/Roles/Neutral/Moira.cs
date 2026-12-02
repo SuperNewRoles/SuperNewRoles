@@ -342,12 +342,16 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
 
         RoleTypes firstAliveRole = GetAliveRole(first);
         RoleTypes secondAliveRole = GetAliveRole(second);
-        RoleTypes firstGhostRole = first.IsDead() ? first.Data.Role.Role : first.Data.Role.DefaultGhostRole;
-        RoleTypes secondGhostRole = second.IsDead() ? second.Data.Role.Role : second.Data.Role.DefaultGhostRole;
+        RoleTypes firstGhostRole = RoleManager.IsGhostRole(first.Data.Role.Role) ? first.Data.Role.Role : first.Data.Role.DefaultGhostRole;
+        RoleTypes secondGhostRole = RoleManager.IsGhostRole(second.Data.Role.Role) ? second.Data.Role.Role : second.Data.Role.DefaultGhostRole;
 
         SetVanillaRole(first, secondAliveRole, secondGhostRole);
         SetVanillaRole(second, firstAliveRole, firstGhostRole);
         first.ReverseRole(second, preserveRoleState: true);
+        var firstCustomGhost = first.GhostRole;
+        var secondCustomGhost = second.GhostRole;
+        GhostAssignRole.RestoreAfterMoiraSwap(first, secondCustomGhost);
+        GhostAssignRole.RestoreAfterMoiraSwap(second, firstCustomGhost);
         first.ReverseTask(second);
         movedPlayers.Add(pair.First);
         movedPlayers.Add(pair.Second);
@@ -356,7 +360,7 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
 
     internal static RoleTypes GetAliveRole(ExPlayerControl player)
     {
-        if (!player.IsDead()) return player.Data.Role.Role;
+        if (!RoleManager.IsGhostRole(player.Data.Role.Role)) return player.Data.Role.Role;
         var previous = player.Data.RoleWhenAlive;
         if (previous.HasValue && !RoleManager.IsGhostRole(previous.Value)) return previous.Value;
         return player.Data.Role.IsImpostor ? RoleTypes.Impostor : RoleTypes.Crewmate;
@@ -395,9 +399,8 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
         }
 
         RpcUsedMoira(MeetingStartEvent.MeetingCount, firstTarget, exPlayer);
-        if (pendingSwap != null)
-            DestroyAllButton();
         firstTarget = null;
+        base.OnMeetingUpdate();
     }
 
     [CustomRPC]

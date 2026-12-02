@@ -33,12 +33,12 @@ public class PavlovsDogAbility : AbilityBase
     {
         _data = data;
         _lastKillTime = 0f;
-        _timer = _data.rampageSuicideTime;
     }
 
     public override void AttachToAlls()
     {
         base.AttachToAlls();
+        _timer = _data.rampageSuicideTime;
         var player = Player.Player;
         _ventAbility = new CustomVentAbility(() => _data.canUseVent);
         _visionAbility = new ImpostorVisionAbility(() => _data.isImpostorVision);
