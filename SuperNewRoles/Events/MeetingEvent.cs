@@ -6,6 +6,7 @@ using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Modules.Events.Bases;
+using SuperNewRoles.Roles.Ability;
 using UnityEngine;
 
 namespace SuperNewRoles.Events;
@@ -59,6 +60,7 @@ public class MeetingStartEvent : EventTargetBase<MeetingStartEvent, MeetingStart
     public static void Invoke()
     {
         MeetingCount++;
+        SafecrackerAbility.ClearGuardedExileNames();
         var data = new MeetingStartEventData(MeetingCount);
         Instance.Awake(data);
     }
@@ -278,6 +280,8 @@ public static class MeetingHudCheckForEndVotingPatch
                     }
                 }
             }
+            if (SafecrackerAbility.TryGuardMeetingExile(exiled))
+                exiled = null;
             __instance.RpcVotingComplete(array.ToArray(), exiled, tie, wasOverruled, overruleNonce);
         }
         return false;

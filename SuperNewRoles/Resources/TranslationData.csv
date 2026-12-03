@@ -1934,6 +1934,7 @@ OrientalShamanCannotUseEmergencyButton,緊急ボタンを使用できない,Cann
 # Safecracker
 SafecrackerKillGuardActivated,キルガード発動,Kill guard activated,击杀保护已启动,擊殺保護已啟動
 SafecrackerExiledGuardActivated,追放ガード発動,Exile guard activated,放逐保护已启动,放逐保護已啟動
+SafecrackerExilePrevented,「{0}」を追放出来なかった,{0} could not be ejected,未能放逐「{0}」,未能放逐「{0}」
 SafecrackerKillGuardTaskSetting,キルガードができるようになるタスク量(全タスク内),Amount of tasks to be able to kill guard (of all tasks),盗贼获得击杀保护需要打开的保险库数,盜賊獲得擊殺保護需要打開的保險箱數目
 SafecrackerMaxKillGuardCountSetting,キルガードできる回数,Kill guard max count,击杀保护次数,擊殺保護次數
 SafecrackerExiledGuardTaskSetting,追放ガードができるようになるタスク量(全タスク内),Amount of tasks to be able to be able to exiled guard (of all tasks),盗贼获得放逐保护需要打开的保险库数,盜賊獲得放逐保護需要打開的保險箱數目
