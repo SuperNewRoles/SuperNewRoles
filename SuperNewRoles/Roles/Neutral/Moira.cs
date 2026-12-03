@@ -50,11 +50,19 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     private bool selectionLocked;
     private static readonly List<(MoiraMeetingAbility Owner, byte First, byte Second)> swapHistory = new();
     private static readonly Dictionary<byte, ExPlayerControl.MoiraRoleState> disconnectedRoles = new();
+    internal static IEnumerable<PromoteOnParentDeathAbility> SavedPromotionAbilities =>
+        disconnectedRoles.Values.SelectMany(state => state.PromotionAbilities);
+    private static int? lockedMeeting;
+    private static int? votingResultMeeting;
+    private static readonly HashSet<byte> rollbackTargets = new();
 
     internal static void ResetSwapHistory()
     {
         swapHistory.Clear();
         lockedSwaps.Clear();
+        lockedMeeting = null;
+        votingResultMeeting = null;
+        rollbackTargets.Clear();
         disconnectedRoles.Clear();
     }
 
@@ -62,12 +70,43 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     {
         if (disconnectedRoles.ContainsKey(player.PlayerId)) return;
         // 切断通知がホストの選択確定RPCより先に届く場合にも備える。
-        if (swapHistory.Any(swap => swap.First == player.PlayerId || swap.Second == player.PlayerId) ||
-            lockedSwaps.Any(pair => pair.First == player.PlayerId || pair.Second == player.PlayerId) ||
-            (MeetingHud.Instance != null && MeetingAbilities().Any()))
+        if (NeedsDisconnectedRole(player.PlayerId) ||
+            (!AmongUsClient.Instance.AmHost && MeetingHud.Instance != null &&
+             lockedMeeting != MeetingStartEvent.MeetingCount && MeetingAbilities().Any()))
             disconnectedRoles[player.PlayerId] = new ExPlayerControl.MoiraRoleState(player);
     }
+
+    private static bool NeedsDisconnectedRole(byte id)
+        => HasSwapHistory(id) ||
+            lockedSwaps.Any(pair => pair.First == id || pair.Second == id);
+
+    private static bool HasSwapHistory(byte id)
+        => swapHistory.Any(pair => pair.First == id || pair.Second == id);
     private readonly HashSet<byte> usedTargets = new();
+
+    internal static bool IsAwaitingParentTransfer(AbilityParentRole owner)
+        => IsAwaitingParentTransfer(state => state.OwnsPromotion(owner));
+
+    internal static bool IsAwaitingParentTransfer(ShermansServantAbility servant)
+        => IsAwaitingParentTransfer(state => state.OwnsServant(servant));
+
+    private static bool IsAwaitingParentTransfer(Func<ExPlayerControl.MoiraRoleState, bool> ownsChild)
+    {
+        int meeting = MeetingStartEvent.MeetingCount;
+        foreach (var (id, state) in disconnectedRoles)
+        {
+            if (!ownsChild(state)) continue;
+            if (rollbackTargets.Contains(id) || lockedSwaps.Any(pair => pair.First == id || pair.Second == id))
+                return true;
+            if (MeetingHud.Instance == null || state.CapturedMeeting != meeting) continue;
+            if (!AmongUsClient.Instance.AmHost && lockedMeeting != meeting)
+                return true;
+            // 交換順が届いても、追放結果が届くまでは過去の交換を戻すか判定できない。
+            if (votingResultMeeting != meeting && HasSwapHistory(id))
+                return true;
+        }
+        return false;
+    }
 
     public MoiraMeetingAbility(int maxUses)
     {
@@ -169,11 +208,10 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
 
     internal static void LockSelections()
     {
-        if (!AmongUsClient.Instance.AmHost) return;
+        if (!AmongUsClient.Instance.AmHost || lockedMeeting == MeetingStartEvent.MeetingCount) return;
 
         var abilities = MeetingAbilities().Where(ability => !ability.selectionLocked)
             .OrderBy(ability => ability.confirmedAt).ThenBy(ability => ability.Player.PlayerId).ToArray();
-        if (abilities.Length == 0) return;
 
         // 集計したホストと同じ交換を全端末で適用する。
         var selections = new List<byte>();
@@ -190,8 +228,9 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     [CustomRPC]
     private static void RpcLockSelections(int meetingCount, List<byte> selections)
     {
-        if (meetingCount != MeetingStartEvent.MeetingCount || MeetingHud.Instance == null) return;
+        if (meetingCount != MeetingStartEvent.MeetingCount || lockedMeeting == meetingCount || MeetingHud.Instance == null) return;
 
+        lockedMeeting = meetingCount;
         lockedSwaps.Clear();
         foreach (var ability in MeetingAbilities())
         {
@@ -204,6 +243,8 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
             var ability = ExPlayerControl.ById(selections[i])?.GetAbility<MoiraMeetingAbility>();
             lockedSwaps.Add((ability, selections[i + 1], selections[i + 2]));
         }
+        foreach (var id in disconnectedRoles.Keys.Where(id => !NeedsDisconnectedRole(id)).ToArray())
+            disconnectedRoles.Remove(id);
     }
 
     internal static byte GetVoteTarget(byte target)
@@ -220,8 +261,23 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
         return target;
     }
 
-    internal static void ResolveVoting(MeetingHud meeting)
+    internal static void ResolveVoting(MeetingHud meeting, NetworkedPlayerInfo exiled)
     {
+        votingResultMeeting = MeetingStartEvent.MeetingCount;
+        rollbackTargets.Clear();
+        var owner = exiled == null ? null : ExPlayerControl.ById(exiled.PlayerId)?.GetAbility<MoiraMeetingAbility>();
+        if (owner != null)
+        {
+            var history = swapHistory.Concat(lockedSwaps).ToList();
+            for (int i = history.Count - 1; i >= 0; i--)
+            {
+                if (history[i].Owner != owner) continue;
+                var (first, second) = GetRollbackTargets(history, i);
+                rollbackTargets.Add(first);
+                rollbackTargets.Add(second);
+                history.RemoveAt(i);
+            }
+        }
         if (lockedSwaps.Count == 0) return;
 
         var areas = meeting.playerStates.Where(area => area != null).ToDictionary(area => (byte)area.PlayerId);
@@ -275,9 +331,10 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     {
         var exiledMoira = exiled == null ? null : ExPlayerControl.ById(exiled.PlayerId)?.GetAbility<MoiraMeetingAbility>();
         var pendingRoles = new Dictionary<byte, SwapRoleState>();
+        var separatedDependents = new HashSet<AbilityBase>();
         foreach (var pair in lockedSwaps)
         {
-            if (!ApplySwap(pair.First, pair.Second, pendingRoles)) continue;
+            if (!ApplySwap(pair.First, pair.Second, pendingRoles, separatedDependents)) continue;
 
             swapHistory.Add(pair);
             var ability = pair.Owner;
@@ -295,30 +352,38 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
                 var swap = swapHistory[i];
                 if (swap.Owner != exiledMoira) continue;
                 // 後続の交換をたどり、この交換で移動した役職の現在位置を求める。
-                byte first = swap.First, second = swap.Second;
-                for (int j = i + 1; j < swapHistory.Count; j++)
-                {
-                    var later = swapHistory[j];
-                    first = MoveThroughSwap(first, later.First, later.Second);
-                    second = MoveThroughSwap(second, later.First, later.Second);
-                }
-                if (ApplySwap(first, second, pendingRoles))
+                var (first, second) = GetRollbackTargets(swapHistory, i);
+                if (ApplySwap(first, second, pendingRoles, separatedDependents))
                     swapHistory.RemoveAt(i);
             }
         }
 
+        rollbackTargets.Clear();
         if (pendingRoles.Count == 0) return;
         foreach (var (id, state) in pendingRoles)
             state.Apply(ExPlayerControl.ById(id));
         var movedPlayers = pendingRoles.Keys.ToHashSet();
-        ResolveDependentDeaths(movedPlayers);
+        ResolveDependentDeaths(movedPlayers, separatedDependents);
         NameText.UpdateAllNameInfo();
     }
 
     private static byte MoveThroughSwap(byte id, byte first, byte second)
         => id == first ? second : id == second ? first : id;
 
-    private static bool ApplySwap(byte first, byte second, Dictionary<byte, SwapRoleState> pendingRoles)
+    private static (byte, byte) GetRollbackTargets(List<(MoiraMeetingAbility Owner, byte First, byte Second)> history, int index)
+    {
+        var (_, first, second) = history[index];
+        for (int j = index + 1; j < history.Count; j++)
+        {
+            var later = history[j];
+            first = MoveThroughSwap(first, later.First, later.Second);
+            second = MoveThroughSwap(second, later.First, later.Second);
+        }
+        return (first, second);
+    }
+
+    private static bool ApplySwap(byte first, byte second, Dictionary<byte, SwapRoleState> pendingRoles,
+        HashSet<AbilityBase> separatedDependents)
     {
         bool firstLeft = disconnectedRoles.TryGetValue(first, out var firstState);
         bool secondLeft = disconnectedRoles.TryGetValue(second, out var secondState);
@@ -332,7 +397,9 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
         byte liveId = firstLeft ? second : first;
         var player = ExPlayerControl.ById(liveId);
         if (player?.Player == null) return false;
-        disconnectedRoles[firstLeft ? first : second] = new ExPlayerControl.MoiraRoleState(player, GetPendingRole(player, pendingRoles));
+        var outgoing = new ExPlayerControl.MoiraRoleState(player, GetPendingRole(player, pendingRoles));
+        outgoing.DetachForTransfer(player, separatedDependents);
+        disconnectedRoles[firstLeft ? first : second] = outgoing;
         (firstLeft ? firstState : secondState).Restore(player);
         pendingRoles[liveId] = (firstLeft ? firstState : secondState).SwapState;
         return true;
@@ -385,13 +452,27 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
         player.Data.RoleWhenAlive = new Il2CppSystem.Nullable<RoleTypes>(aliveRole);
     }
 
-    private static void ResolveDependentDeaths(HashSet<byte> movedPlayers)
+    private static void ResolveDependentDeaths(HashSet<byte> movedPlayers, HashSet<AbilityBase> separatedDependents)
     {
         var player = ExPlayerControl.LocalPlayer;
         if (player == null || !player.IsAlive()) return;
 
-        ExPlayerControl parent = player.GetAbility<VampireDependentAbility>()?.vampire?.Player ??
-            player.GetAbility<ShermansServantAbility>()?.TransformParent;
+        var servant = player.GetAbility<ShermansServantAbility>();
+        var dependent = player.GetAbility<VampireDependentAbility>();
+        if (dependent != null && dependent.vampire == null &&
+            (separatedDependents.Contains(dependent) || (movedPlayers.Contains(player.PlayerId) &&
+             disconnectedRoles.Values.Any(state => state.OwnsDependent(dependent)))))
+        {
+            player.RpcCustomDeath(CustomDeathType.Exile);
+            return;
+        }
+        if (servant != null && servant.TransformParent == null &&
+            (separatedDependents.Contains(servant) || movedPlayers.Contains(player.PlayerId)))
+        {
+            player.RpcCustomDeath(CustomDeathType.Exile);
+            return;
+        }
+        ExPlayerControl parent = dependent?.vampire?.Player ?? servant?.TransformParent;
         if (parent != null && parent.IsDead() &&
             (movedPlayers.Contains(player.PlayerId) || movedPlayers.Contains(parent.PlayerId)))
             player.RpcCustomDeath(CustomDeathType.Exile);

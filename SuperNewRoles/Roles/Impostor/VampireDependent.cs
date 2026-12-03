@@ -118,7 +118,7 @@ public class VampireDependentAbility : AbilityBase
 
     private void OnExile(ExileEventData data)
     {
-        if (data.exiled == vampire?.Player && Player.IsAlive())
+        if (vampire != null && data.exiled == vampire.Player && Player.IsAlive())
             ExPlayerControl.LocalPlayer.RpcCustomDeath(CustomDeathType.VampireWithDeadNonDeadbody);
     }
 

@@ -79,6 +79,7 @@ public class ShermansServantAbility : AbilityBase
         // OrientalShamanが死んだ場合、ShermansServantも死ぬ
         if (Player.IsDead()) return;
         if (_orientalShamanAbility != null && _orientalShamanAbility.Player != null && _orientalShamanAbility.Player.IsAlive()) return;
+        if (MoiraMeetingAbility.IsAwaitingParentTransfer(this)) return;
         Player.RpcCustomDeath(CustomDeathType.Suicide);
     }
 

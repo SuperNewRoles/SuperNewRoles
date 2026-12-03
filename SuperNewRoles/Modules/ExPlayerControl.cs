@@ -10,6 +10,7 @@ using SuperNewRoles.Roles;
 using SuperNewRoles.Roles.Ability;
 using SuperNewRoles.Roles.Ability.CustomButton;
 using SuperNewRoles.Roles.Neutral;
+using SuperNewRoles.Roles.Impostor;
 using SuperNewRoles.SuperTrophies;
 using TMPro;
 using UnityEngine;
@@ -520,9 +521,7 @@ public class ExPlayerControl
         {
             RestoreRoleChildren(myToDetach, target);
             RestoreRoleChildren(targetToDetach, this);
-            var owners = ExPlayerControls.SelectMany(player => player.GetAbilities<PromoteOnParentDeathAbility>())
-                .Select(ability => ability.Owner).Where(owner => owner?.ParentRole != null).Distinct();
-            foreach (var owner in owners)
+            foreach (var owner in GetMoiraPromotionOwners())
             {
                 if (owner.Player == this && owner.ParentRole.Role == myRole)
                     owner.Player = target;
@@ -534,6 +533,11 @@ public class ExPlayerControl
             SuperTrophyManager.RegisterTrophy(localParticipant.Role);
         NameText.UpdateAllNameInfo();
     }
+
+    private static IEnumerable<AbilityParentRole> GetMoiraPromotionOwners()
+        => ExPlayerControls.SelectMany(player => player.GetAbilities<PromoteOnParentDeathAbility>())
+            .Concat(MoiraMeetingAbility.SavedPromotionAbilities)
+            .Select(ability => ability.Owner).Where(owner => owner?.ParentRole != null).Distinct();
 
     private static void CollectRoleAbilitiesForSwap(
         ExPlayerControl player,
@@ -653,8 +657,15 @@ public class ExPlayerControl
         private readonly RoleId role;
         private readonly IRoleBase savedRoleBase;
         internal readonly MoiraMeetingAbility.SwapRoleState SwapState;
+        internal readonly int CapturedMeeting = MeetingStartEvent.MeetingCount;
         private readonly List<AbilityBase> parents;
         private readonly List<AbilityBase> abilities;
+        internal IEnumerable<PromoteOnParentDeathAbility> PromotionAbilities => abilities.OfType<PromoteOnParentDeathAbility>();
+        private readonly AbilityParentRole[] promotionOwners;
+        private readonly OrientalShamanAbility shaman;
+        private readonly ShermansServantAbility servant;
+        private readonly VampireAbility vampire;
+        private readonly VampireDependentAbility dependent;
         private readonly byte[] tasks;
         private readonly uint[] completed;
 
@@ -667,8 +678,34 @@ public class ExPlayerControl
             tasks = normalTasks.Select(task => (byte)task.Index).ToArray();
             completed = normalTasks.Where(task => task.IsComplete).Select(task => (uint)task.Id).ToArray();
             CollectRoleAbilitiesForSwap(player, out parents, out abilities);
-            DetachRoleAbilitiesForSwap(player, abilities, preserveRoleState: true);
+            promotionOwners = GetMoiraPromotionOwners()
+                .Where(owner => owner.Player == player && owner.ParentRole.Role == role).ToArray();
+            shaman = player.GetAbility<OrientalShamanAbility>();
+            servant = shaman?._servant;
+            vampire = player.GetAbility<VampireAbility>();
+            dependent = vampire?.Dependent;
         }
+
+        internal void DetachForTransfer(ExPlayerControl player, HashSet<AbilityBase> separatedDependents)
+        {
+            DetachRoleAbilitiesForSwap(player, abilities, preserveRoleState: true);
+            if (servant != null)
+            {
+                shaman.ClearServant();
+                separatedDependents.Add(servant);
+            }
+            if (dependent != null)
+            {
+                vampire.SetDependent(null);
+                separatedDependents.Add(dependent);
+            }
+            foreach (var owner in promotionOwners)
+                owner.Player = null;
+        }
+
+        internal bool OwnsPromotion(AbilityParentRole owner) => Array.IndexOf(promotionOwners, owner) >= 0;
+        internal bool OwnsServant(ShermansServantAbility child) => servant == child;
+        internal bool OwnsDependent(VampireDependentAbility child) => dependent == child;
 
         internal void Restore(ExPlayerControl player)
         {
@@ -678,7 +715,16 @@ public class ExPlayerControl
             AddRoleHistoryIfNeeded(player.RoleHistory, player.Role, role, true);
             player.Role = role;
             player.roleBase = savedRoleBase;
+            foreach (var owner in promotionOwners)
+                owner.Player = player;
+            if (servant != null)
+            {
+                shaman._servant = servant;
+                servant.SetParent(shaman);
+            }
             ReattachRoleParentsForSwap(parents, player);
+            if (dependent != null)
+                vampire.SetDependent(dependent);
             RestoreRoleChildren(abilities, player);
             if (changeRoleTrophies)
                 SuperTrophyManager.RegisterTrophy(role);

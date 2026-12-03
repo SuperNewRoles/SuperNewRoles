@@ -216,7 +216,7 @@ public static class VotingCompletePatch
         ushort overruleNonce)
     {
         VotingCompleteEvent.Invoke(states, exiled, tie, wasOverruled, overruleNonce);
-        MoiraMeetingAbility.ResolveVoting(__instance);
+        MoiraMeetingAbility.ResolveVoting(__instance, exiled);
     }
 }
 [HarmonyPatch(typeof(MeetingHud), nameof(MeetingHud.RpcVotingComplete))]
