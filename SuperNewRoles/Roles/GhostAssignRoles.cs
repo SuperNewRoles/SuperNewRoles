@@ -104,7 +104,15 @@ public class GhostAssignRole
             return false;
         }
 
-        var assignTeam = player.IsCrewmate() ? AssignedTeamType.Crewmate : player.IsNeutral() ? AssignedTeamType.Neutral : AssignedTeamType.Impostor;
+        AssignedTeamType assignTeam;
+        if (player.IsCrewmate())
+            assignTeam = AssignedTeamType.Crewmate;
+        else if (player.IsNeutral())
+            assignTeam = AssignedTeamType.Neutral;
+        else if (player.IsImpostor() && !player.IsMadRoles())
+            assignTeam = AssignedTeamType.Impostor;
+        else
+            return false;
         List<RoleOptionManager.GhostRoleOption> ghostRoles = new();
         foreach (var opt in RoleOptionManager.GhostRoleOptions)
         {
