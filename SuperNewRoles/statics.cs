@@ -143,9 +143,14 @@ public static class Statics
         ComputeAmongUsBroadcastVersion(2026, 7, 20) + 25, // Steam: Constants 2026.7.20.0
         ComputeAmongUsBroadcastVersion(2026, 7, 21) + 25, // Android: Constants 2026.7.21.0 (versionCode 7492)
 
-        // v19.0.1 (2026.11.3)
-        ComputeAmongUsBroadcastVersion(2026, 9, 11), // Android: Constants 2026.9.11.0 (versionCode 7616)
-        ComputeAmongUsBroadcastVersion(2026, 9, 11) + 25, // Android: Constants 2026.9.11.0 (versionCode 7616)
+        // Android v19.0.1 (2026.11.3, versionCode 7616) / v19.1.0 (2026.12.1, versionCode 7794)
+        // 両ビルドの通信バージョンは 2026.9.11.0。
+        ComputeAmongUsBroadcastVersion(2026, 9, 11),
+        ComputeAmongUsBroadcastVersion(2026, 9, 11) + 25,
+
+        // Steam v19.1.0 (2026.12.2, build 7784): Constants 2026.8.17.0
+        ComputeAmongUsBroadcastVersion(2026, 8, 17),
+        ComputeAmongUsBroadcastVersion(2026, 8, 17) + 25,
 
         // ComputeAmongUsBroadcastVersion(2024, 8, 10, 0),
         // ComputeAmongUsBroadcastVersion(2024, 8, 10, 0) + 25,
