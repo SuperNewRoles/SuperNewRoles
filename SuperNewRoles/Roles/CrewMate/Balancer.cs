@@ -8,6 +8,7 @@ using Hazel;
 using SuperNewRoles.CustomOptions;
 using SuperNewRoles.Events;
 using SuperNewRoles.Modules;
+using SuperNewRoles.Modules.Events.Bases;
 using SuperNewRoles.Patches;
 using SuperNewRoles.Roles.Ability;
 using SuperNewRoles.Roles.Ability.CustomButton;
@@ -85,10 +86,20 @@ class BalancerAbility : AbilityBase, IAbilityCount
     public bool isAbilityUsed = false;
     private PlayerControl targetPlayerLeft;
     private PlayerControl targetPlayerRight;
+    private byte leftCandidateId;
+    private byte rightCandidateId;
+    private static (int Meeting, byte Candidate)? pendingAdditionalExile;
     private bool isDoubleExile = false;
     public bool isOnePlayerDead = false;
     private bool isNoPlayerToExile = false;
     private bool isPlayerStatusHandled = false;
+    private EventListener<WrapUpEventData> pendingWrapUp;
+    private readonly List<(Transform item, Vector3 position, bool active)> meetingLayout = new();
+    private float normalDiscussionTimer;
+    private MeetingHud.MeetingStates normalMeetingState;
+    private string normalTitle;
+    private Vector3 normalTitleScale;
+    private bool normalTitleTranslation;
 
     public static BalancerAbility BalancingAbility { get; private set; }
     public static MeetingHud currentMeetingHud;
@@ -115,6 +126,8 @@ class BalancerAbility : AbilityBase, IAbilityCount
     private static float openTimer;
     public static int PleaseVoteAnimIndex;
     private static ExileController additionalExileController;
+    internal static bool IsAdditionalExileController(ExileController controller)
+        => additionalExileController != null && controller == additionalExileController;
 
     // UI関連
     private TextMeshPro limitText;
@@ -142,6 +155,9 @@ class BalancerAbility : AbilityBase, IAbilityCount
     #region State Management
     private void ClearAndReload()
     {
+        pendingWrapUp?.RemoveListener();
+        pendingWrapUp = null;
+        meetingLayout.Clear();
         targetPlayers.Clear();
         CurrentState = BalancerState.NotBalance;
         isDoubleExile = false;
@@ -168,6 +184,9 @@ class BalancerAbility : AbilityBase, IAbilityCount
     {
         public static void Postfix(MeetingHud __instance)
         {
+            BalancingAbility?.ClearAndReload();
+            pendingAdditionalExile = null;
+            additionalExileController = null;
             BalancingAbility = null;
             currentMeetingHud = null;
         }
@@ -236,7 +255,6 @@ class BalancerAbility : AbilityBase, IAbilityCount
         SubscribeWithAbility(MeetingCloseEvent.Instance, x => OnMeetingClosed());
         SubscribeWithAbility(FixedUpdateEvent.Instance, FixedUpdateAnimation);
         SubscribeWithAbility(VotingCompleteEvent.Instance, OnVotingComplete);
-        SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
 
         balancerButton = new BalancerMeetingButton(this);
         ExPlayerControl exPlayer = Player;
@@ -247,15 +265,13 @@ class BalancerAbility : AbilityBase, IAbilityCount
     {
         base.DetachToAlls();
 
-        if (BalancingAbility == this && AmongUsClient.Instance.AmHost)
+        if (BalancingAbility == this && pendingWrapUp == null)
         {
-            EndBalancing();
-        }
-
-        if (BalancingAbility == this)
-        {
+            if (currentMeetingHud != null && currentMeetingHud == MeetingHud.Instance && IsValidMeetingState())
+                RestoreNormalVoting(currentMeetingHud);
             ClearAndReload();
         }
+        if (limitText != null) GameObject.Destroy(limitText.gameObject);
     }
     #endregion
 
@@ -288,7 +304,8 @@ class BalancerAbility : AbilityBase, IAbilityCount
 
         if (CheckPlayerStatus()) return;
 
-        if (AmongUsClient.Instance.AmHost && (CheckAllPlayersVoted() || IsVoteTimerExpired()))
+        if (AmongUsClient.Instance.AmHost && CurrentState == BalancerState.WaitVote &&
+            (CheckAllPlayersVoted() || IsVoteTimerExpired()))
         {
             EndBalancing();
             return;
@@ -317,8 +334,6 @@ class BalancerAbility : AbilityBase, IAbilityCount
 
             isPlayerStatusHandled = true;
             PlayerControl target = !leftDead ? targetPlayerLeft : !rightDead ? targetPlayerRight : null;
-            isNoPlayerToExile = target == null;
-            isOnePlayerDead = !isNoPlayerToExile;
 
             if (AmongUsClient.Instance.AmHost && MeetingHud.Instance != null)
             {
@@ -348,7 +363,29 @@ class BalancerAbility : AbilityBase, IAbilityCount
     {
         return CurrentState == BalancerState.WaitVote &&
             MeetingHud.Instance != null &&
-            MeetingHud.Instance.discussionTimer <= 0f;
+            MeetingHud.Instance.discussionTimer >= GetVoteDeadline();
+    }
+
+    private static float GetVoteDeadline()
+    {
+        var options = GameOptionsManager.Instance.CurrentGameOptions;
+        return options.GetInt(Int32OptionNames.DiscussionTime) + GetBalancerVotingTime();
+    }
+
+    // Vanilla uses integer seconds and treats zero as unlimited. The initial
+    // discussionTimer offset below preserves the configured fractional or zero duration.
+    private static int GetBalancerVotingTime() => Mathf.Max(1, Mathf.CeilToInt(Balancer.BalancerVoteTime));
+
+    [HarmonyPatch(typeof(LogicOptionsNormal), nameof(LogicOptionsNormal.GetVotingTime))]
+    public static class BalancerVotingTimePatch
+    {
+        public static void Postfix(ref int __result)
+        {
+            if (BalancingAbility != null && currentMeetingHud != null &&
+                currentMeetingHud == MeetingHud.Instance && BalancingAbility.IsValidMeetingState())
+                // バニラでは0秒が無制限。演出中のタイムアウトを防ぐ。
+                __result = BalancingAbility.CurrentState == BalancerState.WaitVote ? GetBalancerVotingTime() : 0;
+        }
     }
 
     private void UpdateAnimationByState()
@@ -462,17 +499,13 @@ class BalancerAbility : AbilityBase, IAbilityCount
 
     public void OnWrapUp(WrapUpEventData data)
     {
-        if (BalancingAbility == this &&
-            BalancingAbility.isDoubleExile &&
-            ExileController.Instance != additionalExileController &&
-            additionalExileController != null)
+        if (BalancingAbility == this && isDoubleExile)
         {
-            if (additionalExileController.initData?.networkedPlayer?.Object != null)
-            {
-                ((ExPlayerControl)additionalExileController.initData.networkedPlayer.Object).CustomDeath(CustomDeathType.Exile);
-            }
-            GameObject.Destroy(additionalExileController.gameObject);
-            additionalExileController = null;
+            if (AmongUsClient.Instance.AmHost)
+                RpcApplyAdditionalExile(MeetingStartEvent.MeetingCount, rightCandidateId);
+            if (additionalExileController != null)
+                GameObject.Destroy(additionalExileController.gameObject);
+            // Destroy はフレーム末尾まで遅延するため、追加演出の識別は次の会議まで保持する。
         }
 
         if (BalancingAbility == this)
@@ -480,22 +513,35 @@ class BalancerAbility : AbilityBase, IAbilityCount
             ClearAndReload();
         }
     }
+    [CustomRPC(HostOnly = true)]
+    public static void RpcApplyAdditionalExile(int meeting, byte candidateId)
+    {
+        if (meeting != MeetingStartEvent.MeetingCount || pendingAdditionalExile != (meeting, candidateId)) return;
+        pendingAdditionalExile = null;
+        if (GameData.Instance == null) return;
+        var candidate = GameData.Instance.GetPlayerById(candidateId);
+        if (candidate != null && !candidate.Disconnected && !candidate.IsDead && candidate.Object != null)
+            ((ExPlayerControl)candidate.Object).CustomDeath(CustomDeathType.Exile);
+    }
+
     public void OnVotingComplete(VotingCompleteEventData data)
     {
-        if (!isAbilityUsed) return;
+        if (BalancingAbility != this || pendingWrapUp != null) return;
 
-        if (data.IsTie)
+        // 確定済みの追放は、発動者の能力が解除された後も最後まで処理する。
+        pendingWrapUp = WrapUpEvent.Instance.AddListener(OnWrapUp);
+
+        isDoubleExile = data.IsTie && !data.WasOverruled;
+        // 候補脱落はホストが空の投票結果で通知する。表示は各端末の切断検知に依存させない。
+        bool endedByCandidateLoss = !data.WasOverruled && !data.IsTie && (data.States == null || data.States.Length == 0);
+        isNoPlayerToExile = endedByCandidateLoss && data.Exiled == null;
+        isOnePlayerDead = endedByCandidateLoss && data.Exiled != null;
+        if (isDoubleExile)
         {
-            isDoubleExile = true;
+            pendingAdditionalExile = (MeetingStartEvent.MeetingCount, rightCandidateId);
         }
-        else if (data.Exiled == null
-            && (data.States == null || data.States.Length == 0)
-            && IsUnavailable(targetPlayerLeft)
-            && IsUnavailable(targetPlayerRight))
+        else if (endedByCandidateLoss)
         {
-            // CheckPlayerStatusが投票状態を空にして終了させた「追放者なし」を全クライアントで共有する
-            isNoPlayerToExile = true;
-            isOnePlayerDead = false;
             isPlayerStatusHandled = true;
         }
     }
@@ -519,32 +565,41 @@ class BalancerAbility : AbilityBase, IAbilityCount
         limitText = null;
     }
     [CustomRPC]
-    public static void RpcStartAbility(ExPlayerControl source, PlayerControl player1, PlayerControl player2, ulong abilityId)
+    public static void RpcRequestStartAbility(int meeting, PlayerControl player1, PlayerControl player2, ulong abilityId)
     {
-        if (source.GetAbility(abilityId) is BalancerAbility ability)
-        {
-            ability.StartAbility(source, player1, player2);
-        }
-        else
-        {
-            Logger.Error($"RpcStartAbility: {source.PlayerId} {player1.PlayerId} {player2.PlayerId} {abilityId}");
-        }
+        if (!AmongUsClient.Instance.AmHost || meeting != MeetingStartEvent.MeetingCount || BalancingAbility != null) return;
+        ExPlayerControl source = CustomRPCManager.RpcPlayer;
+        if (source?.GetAbility(abilityId) is not BalancerAbility ability || !ability.IsValidMeetingState() ||
+            ability.isAbilityUsed || !ability.HasCount || IsUnavailable(source.Player) ||
+            IsUnavailable(player1) || IsUnavailable(player2) || player1.PlayerId == player2.PlayerId) return;
+
+        RpcStartAbility(meeting, source, player1.PlayerId, player2.PlayerId, abilityId, ability.Count - 1);
     }
-    public void StartAbility(PlayerControl source, PlayerControl player1, PlayerControl player2)
+
+    [CustomRPC(HostOnly = true)]
+    public static void RpcStartAbility(int meeting, ExPlayerControl source, byte leftId, byte rightId, ulong abilityId, int remainingCount)
+    {
+        if (meeting != MeetingStartEvent.MeetingCount || MeetingHud.Instance == null || BalancingAbility != null ||
+            source?.GetAbility(abilityId) is not BalancerAbility ability || ability.isAbilityUsed) return;
+
+        ability.Count = remainingCount;
+        ability.isAbilityUsed = true;
+        ability.StartAbility(leftId, rightId);
+    }
+
+    private void StartAbility(byte leftId, byte rightId)
     {
         // 基本設定
-        targetPlayerLeft = player1;
-        targetPlayerRight = player2;
+        leftCandidateId = leftId;
+        rightCandidateId = rightId;
+        targetPlayerLeft = ExPlayerControl.ById(leftId);
+        targetPlayerRight = ExPlayerControl.ById(rightId);
         BalancingAbility = this;
         currentMeetingHud = MeetingHud.Instance;
+        SaveNormalMeeting(currentMeetingHud);
 
         PleaseVoteAnimIndex = 0;
         MeetingHud.Instance.SkipVoteButton.gameObject.SetActive(false);
-        isAbilityUsed = true;
-
-        // 会議時間を変更
-        // 6.5秒は演出の分
-        MeetingHud.Instance.discussionTimer = GameOptionsManager.Instance.CurrentGameOptions.GetInt(Int32OptionNames.VotingTime) - Balancer.BalancerVoteTime - 6.5f;
 
         // 天秤会議の開始処理
         CurrentState = BalancerState.Animation_Chain;
@@ -553,6 +608,8 @@ class BalancerAbility : AbilityBase, IAbilityCount
         {
             area.UnsetVote();
         }
+
+        if (IsUnavailable(targetPlayerLeft) || IsUnavailable(targetPlayerRight)) return;
 
         // プレイヤー配置の設定
         SetupPlayerAreas();
@@ -565,6 +622,47 @@ class BalancerAbility : AbilityBase, IAbilityCount
 
         // 効果音再生
         PlayChainSound();
+    }
+
+    private void SaveNormalMeeting(MeetingHud hud)
+    {
+        meetingLayout.Clear();
+        void Save(Transform item)
+        {
+            if (item != null) meetingLayout.Add((item, item.localPosition, item.gameObject.activeSelf));
+        }
+        foreach (var area in hud.playerStates) Save(area.transform);
+        Save(hud.TitleText.transform);
+        Save(hud.SkipVoteButton.transform);
+        if (hud.SkippedVoting != null) Save(hud.SkippedVoting.transform);
+        Save(hud.TimerText.transform);
+        Save(hud.ProceedButton.transform);
+        Save(hud.transform.FindChild("MeetingContents/PhoneUI/baseGlass"));
+        normalDiscussionTimer = hud.discussionTimer;
+        normalMeetingState = hud.state;
+        normalTitle = hud.TitleText.text;
+        normalTitleScale = hud.TitleText.transform.localScale;
+        normalTitleTranslation = hud.TitleText.GetComponent<TextTranslatorTMP>().enabled;
+    }
+
+    private void RestoreNormalVoting(MeetingHud hud)
+    {
+        hud.ClearVote(PlayerControl.LocalPlayer.PlayerId, true);
+        foreach (var area in hud.playerStates)
+            if (!area.AmDead) area.UnsetVote();
+
+        foreach (var (item, position, active) in meetingLayout)
+        {
+            if (item == null) continue;
+            item.localPosition = position;
+            item.gameObject.SetActive(active);
+        }
+        hud.TitleText.transform.localScale = normalTitleScale;
+        hud.TitleText.text = normalTitle;
+        hud.TitleText.GetComponent<TextTranslatorTMP>().enabled = normalTitleTranslation;
+        hud.discussionTimer = normalDiscussionTimer;
+        hud.state = normalMeetingState == MeetingHud.MeetingStates.Voted ? MeetingHud.MeetingStates.NotVoted : normalMeetingState;
+        if (MeetingPagingManager.IsPagingEnabled) MeetingPagingManager.UpdatePlayerVoteAreas();
     }
 
     private void SetupPlayerAreas()
@@ -856,7 +954,7 @@ class BalancerAbility : AbilityBase, IAbilityCount
         rightPlayerArea.transform.localPosition = new(RIGHT_PLAYER_POS_X, PLAYER_POS_Y, PLAYER_POS_Z);
 
         // タイマー設定
-        MeetingHud.Instance.discussionTimer = GameOptionsManager.Instance.CurrentGameOptions.GetInt(Int32OptionNames.VotingTime) - Balancer.BalancerVoteTime;
+        MeetingHud.Instance.discussionTimer = GetVoteDeadline() - Balancer.BalancerVoteTime;
         MeetingHud.Instance.TimerText.gameObject.SetActive(true);
         MeetingHud.Instance.TimerText.transform.localPosition = new(2.05f, -2, -1);
         MeetingHud.Instance.ProceedButton.transform.localPosition = new(3.5f, -2, -1.05f);
@@ -864,63 +962,56 @@ class BalancerAbility : AbilityBase, IAbilityCount
 
     public void EndBalancing()
     {
-        if (BalancingAbility != this) return;
+        if (BalancingAbility != this || CurrentState != BalancerState.WaitVote || !IsValidMeetingState()) return;
         bool allVoted = MeetingHud.Instance.playerStates.All((PlayerVoteArea ps) => ps.AmDead || ps.DidVote);
         if (!allVoted && !IsVoteTimerExpired()) return;
 
         List<byte> targetIds = [targetPlayerLeft.PlayerId, targetPlayerRight.PlayerId];
-        const byte noVoteId = 254;
+        foreach (PlayerVoteArea area in MeetingHud.Instance.playerStates)
+        {
+            if (area.AmDead || (area.DidVote && targetIds.Contains(area.VotedForId))) continue;
+            if (Balancer.BalancerRandomVoteWhenNoVote)
+                area.SetVote(targetIds[UnityEngine.Random.Range(0, targetIds.Count)]);
+            else
+                area.SetVoteMissed();
+        }
+        var voteCounts = MeetingHud.Instance.CalculateVotes();
+        List<MeetingHud.VoterState> voterStates = new();
+        foreach (PlayerVoteArea area in MeetingHud.Instance.playerStates)
+        {
+            MeetingHud.VoterState vote = new() { VoterId = area.PlayerId, VotedForId = area.VotedForId };
+            voterStates.Add(vote);
+            if (area.AmDead || !area.DidVote || !targetIds.Contains(area.VotedForId) ||
+                !voteCounts.TryGetValue(area.VotedForId, out int baseVotes)) continue;
 
-        // 未投票時ランダムに投票する設定がONの場合のみ、投票先を変更する
-        if (Balancer.BalancerRandomVoteWhenNoVote)
-        {
-            foreach (PlayerVoteArea area in MeetingHud.Instance.playerStates)
-            {
-                if (area.AmDead) continue;
-                if (area.VotedForId == noVoteId || area.VotedForId == byte.MaxValue || !targetIds.Contains(area.VotedForId))
-                {
-                    area.SetVote(targetIds[UnityEngine.Random.Range(0, targetIds.Count)]);
-                }
-            }
+            var voter = ExPlayerControl.ById(area.PlayerId);
+            if (voter?.Data == null || voter.Data.Disconnected || !voter.TryGetAbility<AdditionalVoteAbility>(out var ability)) continue;
+
+            int extraVotes = ability.AdditionalVote();
+            voteCounts[area.VotedForId] = baseVotes + extraVotes;
+            for (int i = 0; i < extraVotes; i++)
+                voterStates.Add(vote);
         }
-        else
-        {
-            // 未投票は未投票として扱う
-            foreach (PlayerVoteArea area in MeetingHud.Instance.playerStates)
-            {
-                if (area.AmDead) continue;
-                if (!targetIds.Contains(area.VotedForId))
-                {
-                    area.SetVoteMissed();
-                }
-            }
-        }
-        bool tie;
-        var max = MeetingHud.Instance.CalculateVotes().MaxPair(out tie);
+        var max = voteCounts.MaxPair(out bool tie);
         PlayerControl exiled = null;
         if (!tie)
         {
             exiled = PlayerControl.AllPlayerControls.ToArray().FirstOrDefault(x => x.PlayerId == max.Key);
         }
-        MeetingHud.VoterState[] array = new MeetingHud.VoterState[MeetingHud.Instance.playerStates.Length];
-        for (int i = 0; i < MeetingHud.Instance.playerStates.Length; i++)
-        {
-            PlayerVoteArea playerVoteArea = MeetingHud.Instance.playerStates[i];
-            MeetingHud.VoterState voterState = default;
-            voterState.VoterId = playerVoteArea.PlayerId;
-            voterState.VotedForId = playerVoteArea.VotedForId;
-            array[i] = voterState;
-        }
         NetworkedPlayerInfo exiledInfo = exiled?.Data;
         bool wasOverruled = MeetingHudCheckForEndVotingPatch.TryApplyJudgeOverrule(MeetingHud.Instance, ref exiledInfo, out ushort overruleNonce);
-        MeetingHud.Instance.RpcVotingComplete(array, exiledInfo, tie, wasOverruled, overruleNonce);
+        MeetingHud.Instance.RpcVotingComplete(voterStates.ToArray(), exiledInfo, tie && !wasOverruled, wasOverruled, overruleNonce);
     }
 
     [HarmonyPatch(typeof(ExileController), nameof(ExileController.Begin))]
     public class BalancerDoubleExilePatch
     {
         static bool IsSec;
-        private static TMPro.TextMeshPro confirmImpostorSecondText;
+        private static NetworkedPlayerInfo GetAvailableCandidate(byte playerId)
+        {
+            var candidate = GameData.Instance.GetPlayerById(playerId);
+            return candidate == null || candidate.Disconnected || candidate.Object == null ? null : candidate;
+        }
         public static bool Prefix(
             ExileController __instance,
             ref ExileController.InitProperties init)
@@ -930,17 +1021,35 @@ class BalancerAbility : AbilityBase, IAbilityCount
 
             __instance.initData = init;
 
-            string printStr = "";
-
             if (BalancingAbility != null && BalancingAbility.isDoubleExile)
             {
                 if (!IsSec)
                 {
-                    IsSec = true;
+                    var left = GetAvailableCandidate(BalancingAbility.leftCandidateId);
+                    var right = GetAvailableCandidate(BalancingAbility.rightCandidateId);
+                    if (right == null)
+                    {
+                        init = ModHelpers.GenerateExileInitProperties(left, false);
+                        return true;
+                    }
                     __instance.initData.networkedPlayer = null;
                     ExileController controller = GameObject.Instantiate(__instance, __instance.transform.parent);
-                    controller.Begin(ModHelpers.GenerateExileInitProperties(BalancingAbility.targetPlayerRight.Data, false));
-                    IsSec = false;
+                    additionalExileController = controller;
+                    IsSec = true;
+                    try
+                    {
+                        controller.Begin(ModHelpers.GenerateExileInitProperties(right, false));
+                    }
+                    catch
+                    {
+                        GameObject.Destroy(controller.gameObject);
+                        throw;
+                    }
+                    finally
+                    {
+                        IsSec = false;
+                        ExileController.Instance = __instance;
+                    }
                     controller.completeString = string.Empty;
 
                     controller.Text.gameObject.SetActive(false);
@@ -948,7 +1057,6 @@ class BalancerAbility : AbilityBase, IAbilityCount
                     controller.Player.ToggleName(active: false);
                     SkinViewData skin = ShipStatus.Instance.CosmeticsCache.GetSkin(controller.initData.outfit.SkinId);
                     controller.Player.FixSkinSprite(skin.EjectFrame);
-                    BalancerAbility.additionalExileController = controller;
                     AudioClip sound = null;
                     if (controller.EjectSound != null)
                     {
@@ -965,8 +1073,7 @@ class BalancerAbility : AbilityBase, IAbilityCount
                         createlate(i);
                     }
                     new LateTask(() => { controller.StopAllCoroutines(); controller.EjectSound = sound; controller.StartCoroutine(controller.Animate()); }, 0.6f, "BalancerEjectAnimateFinish");
-                    ExileController.Instance = __instance;
-                    init = ModHelpers.GenerateExileInitProperties(BalancingAbility.targetPlayerLeft.Data, false);
+                    init = ModHelpers.GenerateExileInitProperties(left, false);
                     if (ModHelpers.IsMap(MapNames.Fungle))
                     {
                         ModHelpers.SetActiveAllObject(controller.gameObject.GetChildren(), "RaftAnimation", false);
@@ -1073,8 +1180,7 @@ class BalancerMeetingButton : CustomMeetingButtonBase
         else
         {
             // 2人目のターゲットを選択し、能力を発動
-            parentAbility.UseAbilityCount();
-            BalancerAbility.RpcStartAbility(PlayerControl.LocalPlayer, firstSelectedTarget, clickedPlayer, parentAbility.AbilityId);
+            BalancerAbility.RpcRequestStartAbility(MeetingStartEvent.MeetingCount, firstSelectedTarget, clickedPlayer, parentAbility.AbilityId);
             firstSelectedTarget = null;
         }
     }

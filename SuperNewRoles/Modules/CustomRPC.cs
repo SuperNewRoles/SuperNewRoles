@@ -21,6 +21,7 @@ namespace SuperNewRoles.Modules;
 public class CustomRPCAttribute : Attribute
 {
     public bool OnlyOtherPlayer { get; }
+    public bool HostOnly { get; set; }
     public CustomRPCAttribute(bool onlyOtherPlayer = false)
     {
         OnlyOtherPlayer = onlyOtherPlayer;
@@ -88,6 +89,7 @@ public static class CustomRPCManager
     /// キャッシュ用：インスタンスメソッドかどうか
     /// </summary>
     private static HashSet<MethodBase> InstanceMethodSet = new();
+    private static readonly HashSet<MethodBase> HostOnlyMethods = new();
 
     private const byte SNRBaseRpcId = byte.MaxValue - 1;
     /// <summary>
@@ -111,6 +113,9 @@ public static class CustomRPCManager
     /// </summary>
     [ThreadStatic]
     private static MethodBase? ReceivedRpcMethod;
+    [ThreadStatic]
+    private static PlayerControl? receivedRpcPlayer;
+    internal static PlayerControl RpcPlayer => receivedRpcPlayer ?? PlayerControl.LocalPlayer;
     private static volatile bool WovenRpcEnabled;
 
     internal static void ActivateWovenRpc() => WovenRpcEnabled = true;
@@ -343,6 +348,7 @@ public static class CustomRPCManager
         // キャッシュにメソッド情報を登録
         RpcIdsByMethod[method] = id;
         OnlyOtherFlagsByMethod[method] = attribute.OnlyOtherPlayer;
+        if (attribute.HostOnly) HostOnlyMethods.Add(method);
         ParamTypesByMethod[method] = paramTypes; // 事前取得したパラメータ型を使用
         if (!method.IsStatic && typeof(AbilityBase).IsAssignableFrom(method.DeclaringType))
         {
@@ -467,7 +473,7 @@ public static class CustomRPCManager
         /// <summary>
         /// RPC受信後に呼び出されるメソッド
         /// </summary>
-        public static void Postfix(byte callId, MessageReader reader)
+        public static void Postfix(PlayerControl __instance, byte callId, MessageReader reader)
         {
             // 移動RPCは出さない。SNR 本体は内側の rpcId だけを残す。
             if (callId != SNRNetworkTransformRpc && callId != SNRRpcId)
@@ -485,6 +491,10 @@ public static class CustomRPCManager
                             Logger.Warning($"Unknown RPC method ID: {id}");
                             return;
                         }
+
+                        if (HostOnlyMethods.Contains(method) && (__instance == null ||
+                            AmongUsClient.Instance == null || __instance.OwnerId != AmongUsClient.Instance.HostId))
+                            return;
 
                         // プレイヤー接続状態をチェック
                         if (PlayerControl.LocalPlayer == null || PlayerControl.AllPlayerControls == null)
@@ -521,6 +531,9 @@ public static class CustomRPCManager
                             }
                         }
 
+                        if (__instance == null) return;
+                        var previousPlayer = receivedRpcPlayer;
+                        receivedRpcPlayer = __instance;
                         ReceivedRpcMethod = method;
                         try
                         {
@@ -532,6 +545,7 @@ public static class CustomRPCManager
                             // Harmony prefix が実行されない経路や、元メソッドが例外を投げる経路でも
                             // 次のローカル RPC に受信状態を持ち越さない。
                             ReceivedRpcMethod = null;
+                            receivedRpcPlayer = previousPlayer;
                         }
                     }
                     catch (Exception ex)

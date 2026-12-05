@@ -6,6 +6,7 @@ using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Modules.Events.Bases;
+using SuperNewRoles.Roles.Crewmate;
 using UnityEngine;
 
 namespace SuperNewRoles.Events;
@@ -244,6 +245,8 @@ public static class MeetingHudCheckForEndVotingPatch
 {
     public static bool Prefix(MeetingHud __instance)
     {
+        if (BalancerAbility.BalancingAbility != null && BalancerAbility.currentMeetingHud == __instance)
+            return false;
         if (__instance.playerStates.All((PlayerVoteArea ps) => ps.AmDead || ps.DidVote))
         {
             (Dictionary<byte, int> self, Dictionary<byte, int> additionalOnly) = CalculateVotesCustom(__instance);
