@@ -12,10 +12,12 @@ namespace SuperNewRoles.Roles.Ability;
 public class BlackHatHackerHackButton : CustomButtonBase, IAbilityCount
 {
     private BlackHatHackerAbility _ability;
+    private bool _hackPending;
 
     public override Sprite Sprite => AssetManager.GetAsset<Sprite>("CrackerButton.png");
     public override string buttonText => ModTranslation.GetString("BlackHatHackerHackButtonName");
     protected override KeyType keytype => KeyType.Ability1;
+    protected override bool ResetTimerOnClick => false;
     public override float DefaultTimer => _ability.Data.HackCooldown;
     public override ShowTextType showTextType => ShowTextType.ShowWithCount;
     public override string showText => string.Format(ModTranslation.GetString("BlackHatHackerHackNumText"), Count);
@@ -28,7 +30,7 @@ public class BlackHatHackerHackButton : CustomButtonBase, IAbilityCount
 
     public override bool CheckIsAvailable()
     {
-        if (Count <= 0) return false;
+        if (Count <= 0 || _hackPending) return false;
 
         PlayerControl target = GetTarget();
         if (!target) return false;
@@ -47,14 +49,21 @@ public class BlackHatHackerHackButton : CustomButtonBase, IAbilityCount
 
     public override void OnClick()
     {
-        if (Count <= 0) return;
+        if (Count <= 0 || _hackPending) return;
 
         PlayerControl target = GetTarget();
         if (!target) return;
 
-        _ability.InfectionTimer[target.PlayerId] = _ability.Data.HackInfectiousTime;
-        this.UseAbilityCount();
-        ResetTimer();
+        _hackPending = true;
+        _ability.RpcHackPlayer(target.PlayerId);
+    }
+
+    internal void CompleteHack(int remainingCount, bool accepted)
+    {
+        Count = remainingCount;
+        _hackPending = false;
+        if (accepted && Player.AmOwner)
+            ResetTimer();
     }
 
     private PlayerControl GetTarget()

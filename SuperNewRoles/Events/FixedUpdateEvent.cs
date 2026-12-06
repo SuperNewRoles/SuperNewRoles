@@ -45,7 +45,10 @@ public static class FixedUpdatePatch
     public static void Postfix(PlayerControl __instance)
     {
         if (PlayerControl.LocalPlayer == __instance)
+        {
+            PostMeetingSpawnTracker.CheckLocalSpawn();
             FixedUpdateEvent.Invoke();
+        }
         FixedUpdateWithInstanceEvent.Invoke(__instance);
     }
 }

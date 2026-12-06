@@ -90,25 +90,24 @@ public class BlackHatHackerAbility : AbilityBase
         Player.AttachAbility(VitalsAbility, parentAbility);
         Player.AttachAbility(TaskPanel, parentAbility);
 
-        // ローカルプレイヤーの場合、静的参照を設定
         if (Player.AmOwner)
-        {
             LocalInstance = this;
-            // 他プレイヤーの感染タイマーを初期化
-            foreach (PlayerControl player in PlayerControl.AllPlayerControls)
-            {
-                if (player.AmOwner) continue;
-                InfectionTimer[player.PlayerId] = 0f;
-            }
-        }
+        foreach (PlayerControl player in PlayerControl.AllPlayerControls)
+            if (player.PlayerId != Player.PlayerId)
+                InfectionTimer.TryAdd(player.PlayerId, 0f);
+        SubscribeWithAbility(FixedUpdateEvent.Instance, OnFixedUpdate);
+        SubscribeWithAbility(VotingCompleteEvent.Instance, OnVotingComplete);
+        SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
+        SubscribeWithAbility(AdditionalMeetingExileEvent.Instance, UpdateAfterExile);
     }
 
-    public override void AttachToLocalPlayer()
+    private bool infectionCompletedByExile;
+    private int exileInfectionMeeting = -1;
+    private int meetingWithUninfectedPlayers = -1;
+
+    private void OnVotingComplete(VotingCompleteEventData data)
     {
-        base.AttachToLocalPlayer();
-        // イベントリスナーの登録
-        SubscribeWithAbility(FixedUpdateEvent.Instance, OnFixedUpdate);
-        SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
+        meetingWithUninfectedPlayers = IsAllInfected() ? -1 : MeetingStartEvent.MeetingCount;
     }
 
     public override void DetachToLocalPlayer()
@@ -122,7 +121,9 @@ public class BlackHatHackerAbility : AbilityBase
 
     private void OnFixedUpdate()
     {
-        if (ExPlayerControl.LocalPlayer == null) return;
+        if (AmongUsClient.Instance == null ||
+            AmongUsClient.Instance.GameState != InnerNet.InnerNetClient.GameStates.Started) return;
+        if (!AmongUsClient.Instance.AmHost) return;
 
         // 共有タイマーの更新
         SharedTimer -= Time.fixedDeltaTime;
@@ -132,22 +133,7 @@ public class BlackHatHackerAbility : AbilityBase
             SharedTimer = 10f;
         }
 
-        // 勝利判定
-        if (IsAllInfected() && (Data.CanDeadWin || !ExPlayerControl.LocalPlayer.IsDead()))
-        {
-            // BlackHatHacker勝利
-            if (BlackHatHacker.Instance == null) return;
-            EndGamer.RpcEndGameWithWinner(
-                CustomGameOverReason.BlackHatHackerWin,
-                WinType.SingleNeutral,
-                [Player],
-                BlackHatHacker.Instance.RoleColor,
-                "BlackHatHacker"
-            );
-            return;
-        }
-
-        if (ExPlayerControl.LocalPlayer.IsDead() && !Data.CanDeadWin) return;
+        if (Player.IsDead() && !Data.CanDeadWin) return;
 
         // 非感染タイマーの更新
         NotInfectiousTimer -= Time.fixedDeltaTime;
@@ -155,13 +141,17 @@ public class BlackHatHackerAbility : AbilityBase
 
         // 会議中は感染進行停止
         if (DestroyableSingleton<HudManager>.Instance.IsIntroDisplayed) return;
-        if (MeetingHud.Instance) return;
+        if (MeetingHud.Instance || ExileController.Instance || !CheckGameEndPatch.CouldCheckEndGame ||
+            Minigame.Instance?.TryCast<SpawnInMinigame>() != null) return;
 
+        if (!IsAllInfected())
+            infectionCompletedByExile = false;
+
+        bool infectionCompleted = false;
         // 自己増殖処理
         foreach (byte id in SelfPropagationPlayerId)
         {
-            if (InfectionTimer.ContainsKey(id))
-                InfectionTimer[id] += Time.fixedDeltaTime / 5;
+            AdvanceInfection(id, Time.fixedDeltaTime / 5);
         }
 
         // 感染拡散処理
@@ -176,24 +166,43 @@ public class BlackHatHackerAbility : AbilityBase
             for (int i = 0; i < allPlayers.Count; i++)
             {
                 PlayerControl target = allPlayers[i];
-                if (target.AmOwner || Vector3.Distance(sourcePosition, target.transform.position) > scope)
+                if (target.PlayerId == Player.PlayerId || Vector3.Distance(sourcePosition, target.transform.position) > scope)
                     continue;
 
-                if (InfectionTimer.TryGetValue(target.PlayerId, out float timer))
-                    InfectionTimer[target.PlayerId] = timer + Time.fixedDeltaTime;
+                AdvanceInfection(target.PlayerId, Time.fixedDeltaTime);
             }
+        }
+        if (infectionCompleted)
+        {
+            RpcSetInfectionTimer(InfectionTimer);
+            SharedTimer = 10f;
+        }
+
+        void AdvanceInfection(byte playerId, float elapsed)
+        {
+            if (!InfectionTimer.TryGetValue(playerId, out float previous)) return;
+            float current = previous + elapsed;
+            InfectionTimer[playerId] = current;
+            if (previous < Data.HackInfectiousTime && current >= Data.HackInfectiousTime)
+                infectionCompleted = true;
         }
     }
 
     private void OnWrapUp(WrapUpEventData data)
     {
         NotInfectiousTimer = this.Data.NotInfectiousTime;
+        UpdateAfterExile(data);
+    }
+
+    private void UpdateAfterExile(WrapUpEventData data)
+    {
+        TrackInfectionCompletedByExile(data);
         DeadPlayers = ExPlayerControl.ExPlayerControls
             .Where(x => x.IsDead() || data?.exiled?.PlayerId == x.PlayerId)
             .Select(x => x.PlayerId).ToList();
 
         // 感染者がいない場合、かつ設定が有効な場合にハック回数を補充
-        if (HackButton != null &&
+        if (AmongUsClient.Instance.AmHost && HackButton != null &&
             Data.IsNotInfectionIncrease &&
             // 感染者がいるかを判定
             InfectionTimer.Any(kvp => kvp.Value >= Data.HackInfectiousTime) &&
@@ -201,9 +210,22 @@ public class BlackHatHackerAbility : AbilityBase
             !InfectionTimer.Any(kvp => kvp.Value >= Data.HackInfectiousTime && !DeadPlayers.Contains(kvp.Key)) &&
             HackButton.Count <= 0)
         {
-            HackButton.Count = 1; // 設定されている最大回数に戻す
+            RpcCompleteHack(1, accepted: false);
         }
     }
+
+    private void TrackInfectionCompletedByExile(WrapUpEventData data)
+    {
+        if (data.exiled is not { IsDead: true } exiled || !IsAllInfected()) return;
+
+        // 投票確定から追放処理完了までの後追い・切断による成立も追放扱いにする。
+        bool uninfectedExiled = exiled.PlayerId != Player.PlayerId && !IsInfected(exiled.PlayerId);
+        if (!uninfectedExiled && meetingWithUninfectedPlayers != MeetingStartEvent.MeetingCount) return;
+        infectionCompletedByExile = true;
+        exileInfectionMeeting = MeetingStartEvent.MeetingCount;
+    }
+
+    private bool IsInfected(byte id) => InfectionTimer.TryGetValue(id, out float timer) && timer >= Data.HackInfectiousTime;
 
     public bool IsSelfPropagation(float timer)
     {
@@ -213,15 +235,40 @@ public class BlackHatHackerAbility : AbilityBase
 
     public bool IsAllInfected()
     {
-        return InfectionTimer.All(x =>
-        {
-            // DeadPlayersリストを使用して生死を判定
-            ExPlayerControl player = ExPlayerControl.ById(x.Key);
-            return player == null || player.AmOwner || player.IsDead() || x.Value >= Data.HackInfectiousTime;
-        });
+        return ExPlayerControl.ExPlayerControls.All(player => player == null || player == Player ||
+            player.Data == null || player.Data.Disconnected || player.IsDead() ||
+            IsInfected(player.PlayerId));
     }
 
+    internal bool CanWin(bool gameContinues)
+        => Player.Data != null && !Player.Data.Disconnected && (Data.CanDeadWin || Player.IsAlive()) &&
+           (!infectionCompletedByExile || (gameContinues && PostMeetingSpawnTracker.HasCompletedSpawnSince(exileInfectionMeeting))) &&
+           IsAllInfected();
+
     [CustomRPC]
+    public void RpcHackPlayer(byte targetId)
+    {
+        if (!AmongUsClient.Instance.AmHost || HackButton == null) return;
+        var target = ExPlayerControl.ById(targetId);
+        bool accepted = HackButton.Count > 0 && Player.IsAlive() && target != null && target != Player &&
+            target.Data != null && !target.IsDead() && !target.Data.Disconnected &&
+            (!InfectionTimer.TryGetValue(targetId, out float timer) || timer < Data.HackInfectiousTime);
+        if (accepted)
+        {
+            InfectionTimer[targetId] = Data.HackInfectiousTime;
+            RpcSetInfectionTimer(InfectionTimer);
+            SharedTimer = 10f;
+        }
+        RpcCompleteHack(HackButton.Count - (accepted ? 1 : 0), accepted);
+    }
+
+    [CustomRPC(HostOnly = true)]
+    public void RpcCompleteHack(int remainingCount, bool accepted)
+    {
+        HackButton?.CompleteHack(remainingCount, accepted);
+    }
+
+    [CustomRPC(HostOnly = true)]
     public void RpcSetInfectionTimer(Dictionary<byte, float> infectionData)
     {
         this.InfectionTimer = infectionData;
