@@ -324,6 +324,8 @@ class BalancerAbility : AbilityBase, IAbilityCount
             {
                 NetworkedPlayerInfo exiled = target?.Data;
                 bool wasOverruled = MeetingHudCheckForEndVotingPatch.TryApplyJudgeOverrule(MeetingHud.Instance, ref exiled, out ushort overruleNonce);
+                if (SafecrackerAbility.TryGuardMeetingExile(exiled))
+                    exiled = null;
                 MeetingHud.Instance.RpcVotingComplete(new List<MeetingHud.VoterState>().ToArray(), exiled, false, wasOverruled, overruleNonce);
             }
             return true;
@@ -913,6 +915,22 @@ class BalancerAbility : AbilityBase, IAbilityCount
         }
         NetworkedPlayerInfo exiledInfo = exiled?.Data;
         bool wasOverruled = MeetingHudCheckForEndVotingPatch.TryApplyJudgeOverrule(MeetingHud.Instance, ref exiledInfo, out ushort overruleNonce);
+        if (tie)
+        {
+            bool leftGuarded = SafecrackerAbility.TryGuardMeetingExile(targetPlayerLeft.Data);
+            bool rightGuarded = SafecrackerAbility.TryGuardMeetingExile(targetPlayerRight.Data);
+            if (leftGuarded || rightGuarded)
+            {
+                tie = false;
+                exiledInfo = leftGuarded
+                    ? (rightGuarded ? null : targetPlayerRight.Data)
+                    : targetPlayerLeft.Data;
+            }
+        }
+        else if (SafecrackerAbility.TryGuardMeetingExile(exiledInfo))
+        {
+            exiledInfo = null;
+        }
         MeetingHud.Instance.RpcVotingComplete(array, exiledInfo, tie, wasOverruled, overruleNonce);
     }
 

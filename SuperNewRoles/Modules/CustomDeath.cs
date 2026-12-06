@@ -30,6 +30,11 @@ public static class CustomDeathExtensions
         switch (deathType)
         {
             case CustomDeathType.Exile:
+                if (!player.Data.IsDead && player.TryGetAbility<SafecrackerAbility>(out var safecracker) && safecracker.CanExiledGuard())
+                {
+                    safecracker.ConsumeExileGuard();
+                    break;
+                }
                 player.Player.Exiled();
                 if (ExileEvent.Invoke(player).RefCanceled)
                     break;
