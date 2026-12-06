@@ -21,6 +21,7 @@ namespace SuperNewRoles.Modules;
 public class CustomRPCAttribute : Attribute
 {
     public bool OnlyOtherPlayer { get; }
+    public bool HostOnly { get; set; }
     public CustomRPCAttribute(bool onlyOtherPlayer = false)
     {
         OnlyOtherPlayer = onlyOtherPlayer;
@@ -88,6 +89,7 @@ public static class CustomRPCManager
     /// キャッシュ用：インスタンスメソッドかどうか
     /// </summary>
     private static HashSet<MethodBase> InstanceMethodSet = new();
+    private static readonly HashSet<MethodBase> HostOnlyMethods = new();
 
     private const byte SNRBaseRpcId = byte.MaxValue - 1;
     /// <summary>
@@ -343,6 +345,7 @@ public static class CustomRPCManager
         // キャッシュにメソッド情報を登録
         RpcIdsByMethod[method] = id;
         OnlyOtherFlagsByMethod[method] = attribute.OnlyOtherPlayer;
+        if (attribute.HostOnly) HostOnlyMethods.Add(method);
         ParamTypesByMethod[method] = paramTypes; // 事前取得したパラメータ型を使用
         if (!method.IsStatic && typeof(AbilityBase).IsAssignableFrom(method.DeclaringType))
         {
@@ -486,6 +489,10 @@ public static class CustomRPCManager
                             return;
                         }
 
+                        if (HostOnlyMethods.Contains(method) && (__instance == null ||
+                            AmongUsClient.Instance == null || __instance.OwnerId != AmongUsClient.Instance.HostId))
+                            return;
+
                         // プレイヤー接続状態をチェック
                         if (PlayerControl.LocalPlayer == null || PlayerControl.AllPlayerControls == null)
                         {
@@ -521,6 +528,7 @@ public static class CustomRPCManager
                             }
                         }
 
+                        if (__instance == null) return;
                         ReceivedRpcMethod = method;
                         try
                         {
