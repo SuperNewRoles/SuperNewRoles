@@ -8,6 +8,8 @@ using System.Collections.Generic;
 using HarmonyLib;
 using SuperNewRoles.Events;
 using SuperNewRoles.Events.PCEvents;
+using SuperNewRoles.CustomOptions.Categories;
+using SuperNewRoles.Patches;
 using SuperNewRoles.Roles;
 
 namespace SuperNewRoles.Roles.Ability;
@@ -591,7 +593,10 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
             }
             MeetingHud.Instance.ClearVote(PlayerControl.LocalPlayer.PlayerId, true);
             if (AmongUsClient.Instance.AmHost)
+            {
+                MeetingTimerSyncPatch.EnsureMinimumRemainingTime(MeetingHud.Instance, GameSettingOptions.GuesserMinimumMeetingTime);
                 MeetingHud.Instance.CheckForEndVoting();
+            }
         }
         if (FastDestroyableSingleton<HudManager>.Instance != null && killer != null)
         {

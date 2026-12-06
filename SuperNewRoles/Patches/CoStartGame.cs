@@ -60,6 +60,7 @@ class AmongUsClientStartPatch
             Garbage.ClearAndReload();
             CursedTasks.Main.ClearAndReload();
             CustomKillAnimationManager.ClearCurrentCustomKillAnimation();
+            KillOverlayPlayerDataPatch.Clear();
             ModeManager.OnGameStart();
 
             // The Fungle マップ初期化フラグをリセット

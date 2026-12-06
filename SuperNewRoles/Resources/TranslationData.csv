@@ -165,6 +165,7 @@ ChangeReportDistance,レポート距離を変更する,Change report distance,�
 ReportDistanceOption,レポート距離,Report distance,报告距离,報告距離
 IsLimitEmergencyMeeting,緊急会議を使用できる回数を制限する,Limit emergency meeting uses,限制紧急会议召开次数,限制緊急會議召集次數
 EmergencyMeetingLimitCount,緊急会議 全体使用可能回数,Emergency meeting total uses,全体紧急会议最大召开次数,緊急會議總使用次數
+GuesserMinimumMeetingTime,推殺時の最低保障会議時間,Minimum meeting time after a Guesser shot,猜杀后的最低会议剩余时间,猜殺後的最低會議剩餘時間
 UnlimitedEmergencyMeetings,緊急会議ボタンを無制限にする,Allow unlimited emergency meeting button uses,允许无限使用紧急会议按钮,允許無限使用緊急會議按鈕
 MeetingStatusPersonalEmergencyCount,クルー {0} が持つ 緊急会議残り {1} 回,Crewmember {0} has {1} emergency meetings left,玩家 {0} 剩余 {1} 次紧急会议,船員 {0} 剩餘 {1} 次緊急會議
 MeetingStatusAllEmergencyCount,クルー全体が持つ 緊急会議残り {0} 回,All crewmembers have {0} emergency meetings left,全体玩家剩余 {0} 次紧急会议,全體船員剩餘 {0} 次緊急會議

@@ -6,6 +6,7 @@ using SuperNewRoles.Ability;
 using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Events;
 using SuperNewRoles.Extensions;
+using SuperNewRoles.Patches;
 using SuperNewRoles.Roles;
 using SuperNewRoles.Roles.Ability;
 using SuperNewRoles.Roles.Ability.CustomButton;
@@ -209,6 +210,7 @@ public class ExPlayerControl
     public void SetGhostRole(GhostRoleId ghostRoleId)
     {
         if (GhostRole == ghostRoleId) return;
+        CloseHauntOnRoleChangePatch.CloseHaunt(Player);
         if (GhostRoleHistory.Count == 0 && GhostRole != GhostRoleId.None)
             GhostRoleHistory.Add(GhostRole);
         GhostRoleHistory.Add(ghostRoleId);
@@ -235,6 +237,7 @@ public class ExPlayerControl
     public void SetRole(RoleId roleId, bool recordHistory = true)
     {
         if (Role == roleId) return;
+        CloseHauntOnRoleChangePatch.CloseHaunt(Player);
         RoleId oldRole = Role;
         DetachOldRole(Role);
         if (AmOwner)
