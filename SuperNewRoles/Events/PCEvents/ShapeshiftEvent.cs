@@ -50,3 +50,11 @@ public static class ShapeshiftEventPatch
         ShapeshiftEvent.Invoke(__instance, targetPlayer, animate);
     }
 }
+
+[HarmonyPatch(typeof(AbilityButton), nameof(AbilityButton.SetFromSettings))]
+internal static class AbilityButtonSetFromSettingsPatch
+{
+    // バニラ能力を持たない役職の変身解除では、本人側だけ null の設定が渡される。
+    // ボタンの更新を省き、Shapeshift が衣装の復元まで進めるようにする。
+    private static bool Prefix([HarmonyArgument(0)] AbilityButtonSettings settings) => settings != null;
+}

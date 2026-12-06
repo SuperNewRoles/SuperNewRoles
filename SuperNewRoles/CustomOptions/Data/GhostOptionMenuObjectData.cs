@@ -51,6 +51,7 @@ namespace SuperNewRoles.CustomOptions.Data
         /// </summary>
         public Transform SettingsInner { get; set; }
         public Scroller SettingsScroller { get; set; }
+        public GameObject RoleDetailButton { get; set; }
         public GameObject CurrentSettingsParent { get; set; }
 
         /// <summary>

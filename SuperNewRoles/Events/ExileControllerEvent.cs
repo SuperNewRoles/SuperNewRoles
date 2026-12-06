@@ -1,4 +1,5 @@
 using HarmonyLib;
+using SuperNewRoles.Roles.Ability;
 using SuperNewRoles.Modules.Events.Bases;
 
 namespace SuperNewRoles.Events;
@@ -22,8 +23,10 @@ public class ExileControllerEvent : EventTargetBase<ExileControllerEvent, ExileC
 [HarmonyPatch(typeof(ExileController), nameof(ExileController.Begin))]
 public static class ExileControllerBeginPatch
 {
+    [HarmonyPriority(Priority.Last)]
     public static void Postfix(ExileController __instance)
     {
+        SafecrackerAbility.ApplyGuardedExileText(__instance);
         ExileControllerEvent.Invoke(__instance);
     }
 }

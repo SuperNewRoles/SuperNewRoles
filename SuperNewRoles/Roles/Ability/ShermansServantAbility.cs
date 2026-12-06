@@ -22,6 +22,7 @@ public class ShermansServantAbility : AbilityBase
     // ShermansServant specific variables
     private bool _isTransformed = false;
     private OrientalShamanAbility _orientalShamanAbility = null;
+    internal ExPlayerControl TransformParent => _orientalShamanAbility?.Player;
 
     public ShermansServantAbility(ShermansServantData data)
     {
@@ -59,7 +60,7 @@ public class ShermansServantAbility : AbilityBase
 
     private void OnWrapUp(WrapUpEventData data)
     {
-        if (_isTransformed)
+        if (Player.AmOwner && _isTransformed)
             EndTransform();
     }
     public void SetParent(OrientalShamanAbility orientalShamanAbility)
@@ -78,25 +79,20 @@ public class ShermansServantAbility : AbilityBase
         // OrientalShamanが死んだ場合、ShermansServantも死ぬ
         if (Player.IsDead()) return;
         if (_orientalShamanAbility != null && _orientalShamanAbility.Player != null && _orientalShamanAbility.Player.IsAlive()) return;
+        if (MoiraMeetingAbility.IsAwaitingParentTransfer(this)) return;
         Player.RpcCustomDeath(CustomDeathType.Suicide);
     }
 
     public void StartTransform()
     {
-        if (_orientalShamanAbility != null && !_isTransformed)
-        {
-            _isTransformed = true;
+        if (!_isTransformed && _orientalShamanAbility?.Player?.Player != null)
             RpcTransform(true);
-        }
     }
 
     public void EndTransform()
     {
         if (_isTransformed)
-        {
-            _isTransformed = false;
             RpcTransform(false);
-        }
     }
 
     public void Suicide()
@@ -107,11 +103,12 @@ public class ShermansServantAbility : AbilityBase
     [CustomRPC]
     public void RpcTransform(bool transform)
     {
-        // 変身処理の実装
-        if (transform && _orientalShamanAbility != null)
+        PlayerControl target = _orientalShamanAbility?.Player?.Player;
+        _isTransformed = transform && target != null;
+        if (_isTransformed)
         {
             // OrientalShamanの外見に変身
-            Player.Player.Shapeshift(_orientalShamanAbility.Player, false);
+            Player.Player.Shapeshift(target, false);
             Logger.Info($"ShermansServant transforms to OrientalShaman");
         }
         else
@@ -148,7 +145,7 @@ public class ShermansServantAbility : AbilityBase
 
         public override bool CheckIsAvailable()
         {
-            return Player.IsAlive() && _ability._orientalShamanAbility != null && _ability._orientalShamanAbility.Player.IsAlive();
+            return Player.IsAlive() && (_ability._isTransformed || _ability._orientalShamanAbility?.Player?.IsAlive() == true);
         }
 
         public override bool CheckHasButton()

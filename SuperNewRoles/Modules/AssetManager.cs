@@ -348,6 +348,12 @@ public static class AssetManager
         return name;
     }
 
+    internal static bool ContainsAsset(string path, AssetBundleType assetBundleType = AssetBundleType.Sprite)
+    {
+        return Bundles.TryGetValue(TypeToByte[assetBundleType], out var bundle) &&
+            bundle != null && bundle.Contains(path);
+    }
+
     /// <summary>
     /// 指定されたパスからアセットを取得します
     /// </summary>

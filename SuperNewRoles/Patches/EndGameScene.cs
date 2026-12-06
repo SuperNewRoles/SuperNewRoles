@@ -785,7 +785,7 @@ public static class OnGameEndPatch
 
     private static void UpdatePlayerStatusForSabotage(NetworkedPlayerInfo player, ExPlayerControl exPlayer, GameOverReason gameOverReason)
     {
-        if (gameOverReason == GameOverReason.ImpostorsBySabotage && !player.IsDead && !player.Role.IsImpostor)
+        if (gameOverReason == GameOverReason.ImpostorsBySabotage && !player.IsDead && !exPlayer.IsImpostorWinTeam())
         {
             player.IsDead = true;
             if (exPlayer.IsAlive())

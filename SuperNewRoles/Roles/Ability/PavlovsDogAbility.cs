@@ -33,12 +33,12 @@ public class PavlovsDogAbility : AbilityBase
     {
         _data = data;
         _lastKillTime = 0f;
-        _timer = 0f;
     }
 
     public override void AttachToAlls()
     {
         base.AttachToAlls();
+        _timer = _data.rampageSuicideTime;
         var player = Player.Player;
         _ventAbility = new CustomVentAbility(() => _data.canUseVent);
         _visionAbility = new ImpostorVisionAbility(() => _data.isImpostorVision);
@@ -64,8 +64,6 @@ public class PavlovsDogAbility : AbilityBase
         exPlayer.AttachAbility(_visionAbility, parentAbility);
         exPlayer.AttachAbility(_killAbility, parentAbility);
         exPlayer.AttachAbility(_knowOtherAbility, parentAbility);
-        _timer = _data.rampageSuicideTime;
-
         if (player.AmOwner)
         {
             timerText = GameObject.Instantiate(FastDestroyableSingleton<HudManager>.Instance.KillButton.cooldownTimerText, _killAbility.actionButton.transform);

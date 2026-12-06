@@ -119,13 +119,20 @@ public class CosmeticDataWrapperHat : CosmeticDataWrapper, ICustomCosmeticHat
 {
     public CosmeticDataWrapperHat(HatData data) : base(data)
     {
-        _options = new(front: data.PreviewCrewmateColor ? HatOptionType.Adaptive : HatOptionType.NoAdaptive,
-        back: data.InFront ? HatOptionType.None : data.PreviewCrewmateColor ? HatOptionType.Adaptive : HatOptionType.NoAdaptive,
-        flip: HatOptionType.None,
-        flip_back: HatOptionType.None,
-        climb: HatOptionType.None,
-        hideBody: false,
-        behind: !data.InFront);
+        _options = CreateOptions(data, null);
+    }
+
+    private static CustomCosmeticsHatOptions CreateOptions(HatData hat, HatViewData view)
+    {
+        var color = hat.PreviewCrewmateColor ? HatOptionType.Adaptive : HatOptionType.NoAdaptive;
+        return new(
+            front: color,
+            back: !hat.InFront || view?.BackImage != null || view?.LeftBackImage != null ? color : HatOptionType.None,
+            flip: view?.LeftMainImage != null ? color : HatOptionType.None,
+            flip_back: view?.LeftBackImage != null ? color : HatOptionType.None,
+            climb: view?.ClimbImage != null || view?.LeftClimbImage != null ? color : HatOptionType.None,
+            hideBody: false,
+            behind: !hat.InFront);
     }
     public void SetDontUnload()
     {
@@ -164,9 +171,8 @@ public class CosmeticDataWrapperHat : CosmeticDataWrapper, ICustomCosmeticHat
             if (hatViewData != null)
                 hatViewData.LoadAsync((Il2CppSystem.Action)(() =>
                 {
+                    _options = CreateOptions(hat, hatViewData.GetAsset());
                     onSuccess();
-                    _options.climb = hatViewData?.GetAsset()?.ClimbImage != null ? hat.PreviewCrewmateColor ? HatOptionType.Adaptive : HatOptionType.NoAdaptive : HatOptionType.None;
-                    _options.behind = !hat.InFront;
                 }));
         }
     }

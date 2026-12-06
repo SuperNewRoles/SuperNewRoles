@@ -29,6 +29,20 @@ public static class IntroCutscenePatch
     {
         public static void Postfix(IntroCutscene __instance)
         {
+            if (AmongUsClient.Instance != null &&
+                AmongUsClient.Instance.NetworkMode is NetworkModes.LocalGame or NetworkModes.OnlineGame &&
+                !ModeManager.IsMode(ModeId.BattleRoyal))
+            {
+                var missingRoles = PlayerControl.AllPlayerControls.ToArray()
+                    .Where(p => p != null && p.Data != null && !p.Data.Disconnected)
+                    .Select(p => (Id: p.PlayerId, Player: ExPlayerControl.ById(p.PlayerId)))
+                    .Where(p => p.Player == null || p.Player.Role == RoleId.None)
+                    .Select(p => $"{p.Id}:{(p.Player == null ? "MissingExPlayer" : "None")}")
+                    .ToArray();
+                if (missingRoles.Length > 0)
+                    Logger.Warning($"[RoleAssignIncomplete] host={AmongUsClient.Instance.AmHost} local={PlayerControl.LocalPlayer?.PlayerId} players={string.Join(",", missingRoles)}", "SNR.GameState");
+            }
+
             // なんかバグるからとりあえず
             if (ModHelpers.IsHnS())
             {

@@ -22,16 +22,18 @@ public class WCSantaHandler : MonoBehaviour
     private bool _friendlyFire;
     private bool _isFlipX;
     private readonly HashSet<byte> _alreadyKilled = new();
+    private HashSet<byte> _observedCatTargets;
 
     /// <summary>
     /// サンタが撃ち終わり後も死亡判定を継続するために、発射者情報を保持する。
     /// </summary>
-    public void Init(WaveCannonAbility ability, bool isFlipX)
+    internal void Init(WaveCannonAbility ability, bool isFlipX, HashSet<byte> observedCatTargets)
     {
         _ability = ability;
         _source = ability?.Player;
         _friendlyFire = ability?.friendlyFire ?? true;
         _isFlipX = isFlipX;
+        _observedCatTargets = observedCatTargets;
         EnsureComponents();
     }
 
@@ -80,13 +82,17 @@ public class WCSantaHandler : MonoBehaviour
             if (target == null) continue;
             if (!target.IsAlive()) continue;
             if (target.PlayerId == _source.PlayerId) continue;
-            if (_alreadyKilled.Contains(target.PlayerId)) continue;
+            if (_alreadyKilled.Contains(target.PlayerId) || _observedCatTargets.Contains(target.PlayerId)) continue;
 
             if (!KillCollider.IsTouching(target.Player.Collider)) continue;
             if (!IsValidTargetByFriendlyFire(target)) continue;
 
             // WaveCannon系のTryKillEvent(賢者等)はRpcCustomDeath内部で処理される
+            var cat = target.GetAbility<SchrodingersCatAbility>();
+            bool wasUnobserved = cat?.CurrentTeam == SchrodingersCatTeam.SchrodingersCat;
             _source.RpcCustomDeath(target, CustomDeathType.WaveCannonSanta);
+            if (wasUnobserved && target.IsAlive() && cat.CurrentTeam != SchrodingersCatTeam.SchrodingersCat)
+                _observedCatTargets.Add(target.PlayerId);
             _alreadyKilled.Add(target.PlayerId);
         }
     }

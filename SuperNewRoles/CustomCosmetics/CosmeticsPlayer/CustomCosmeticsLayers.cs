@@ -237,6 +237,16 @@ public class CustomCosmeticsLayer
     public CustomVisorLayer visor2;
     public (bool hat1, bool hat2) HideBody = (false, false);
 
+    internal void SetMaterialColor(int color)
+    {
+        if ((uint)color >= Palette.PlayerColors.Length) return;
+
+        hat1?.SetMaterialColor(color);
+        hat2?.SetMaterialColor(color);
+        visor1?.SetMaterialColor(color);
+        visor2?.SetMaterialColor(color);
+    }
+
     public CustomCosmeticsLayer(CosmeticsLayer cosmeticsLayer)
     {
         cosmeticsLayer.transform.parent.gameObject.AddComponent<SortingGroup>();

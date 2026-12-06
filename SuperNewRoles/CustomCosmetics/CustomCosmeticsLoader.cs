@@ -180,7 +180,7 @@ public partial class CustomCosmeticsLoader
         if (HasLoadedCosmetics)
         {
             Logger.Info("ロード済みのカスタムコスメティックをランタイム設定で再表示します。");
-            ReapplyLocalLayeredCosmetics();
+            PlayerControlRpcExtensions.SyncLocalLayeredCosmetics();
             CustomCosmeticsUIStart.RefreshCurrentMenu();
             return;
         }
@@ -238,7 +238,7 @@ public partial class CustomCosmeticsLoader
         IsRuntimeLoadInProgress = false;
         SetRuntimeCosmeticsVisible(IsRuntimeEnabled);
         if (IsRuntimeEnabled)
-            ReapplyLocalLayeredCosmetics();
+            PlayerControlRpcExtensions.SyncLocalLayeredCosmetics();
 
         CustomCosmeticsUIStart.RefreshCurrentMenu();
     }
@@ -261,21 +261,10 @@ public partial class CustomCosmeticsLoader
                 if (outfit.VisorId?.StartsWith(ModdedPrefix, StringComparison.Ordinal) == true)
                     player.cosmetics.SetVisor(outfit.VisorId, outfit.ColorId);
             }
-            ReapplyLocalLayeredCosmetics();
+            PlayerControlRpcExtensions.SyncLocalLayeredCosmetics();
         }
 
         CustomCosmeticsUIStart.RefreshCurrentMenu();
-    }
-
-    private static void ReapplyLocalLayeredCosmetics()
-    {
-        var localPlayer = PlayerControl.LocalPlayer;
-        if (localPlayer == null)
-            return;
-
-        int colorId = (localPlayer.Data?.DefaultOutfit?.ColorId).GetValueOrDefault();
-        PlayerControlRpcExtensions.RpcCustomSetCosmetics(localPlayer.PlayerId, CostumeTabType.Hat2, CustomCosmeticsSaver.CurrentHat2Id, colorId);
-        PlayerControlRpcExtensions.RpcCustomSetCosmetics(localPlayer.PlayerId, CostumeTabType.Visor2, CustomCosmeticsSaver.CurrentVisor2Id, colorId);
     }
 
     public static IEnumerator LoadAsync(Func<IEnumerator, Coroutine> startCoroutine, bool notifySplash = true)

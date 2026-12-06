@@ -74,7 +74,12 @@ public static class PlayerIdentityStore
         lock (Gate)
             key = TryGetUnlocked();
         if (key == null) return null;
-        long timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        var eosManager = DestroyableSingleton<EOSManager>.InstanceExists ? EOSManager.Instance : null;
+        DateTimeOffset now = eosManager != null && eosManager.HasServerTimestamp
+            ? new DateTimeOffset(eosManager.ApproximateServerTime.Ticks, TimeSpan.Zero)
+            : DateTimeOffset.UtcNow;
+        long timestamp = now.ToUnixTimeSeconds();
         string nonce = PlayerIdentityCrypto.NewNonce();
         byte[] signature = PlayerIdentityCrypto.Sign(key, action, timestamp, nonce, body ?? Array.Empty<byte>());
         return new PlayerIdentityProof(

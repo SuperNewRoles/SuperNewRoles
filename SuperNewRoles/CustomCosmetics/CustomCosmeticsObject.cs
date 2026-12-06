@@ -464,7 +464,7 @@ public class CustomCosmeticsHatOptions
         climb = GetOption(optionsJson, "climb", adaptive: adaptive, bounce: bounce, behind: behind);
         HideBody = GetBool(optionsJson["hideBody"]);
         blockVisors = GetBool(optionsJson["block_visors"]);
-        behind = GetBool(optionsJson["behind"]);
+        this.behind = behind;
     }
     public CustomCosmeticsHatOptions(HatOptionType front, HatOptionType back, HatOptionType flip, HatOptionType flip_back, HatOptionType climb, bool hideBody, bool blockVisors = false, bool behind = false)
     {

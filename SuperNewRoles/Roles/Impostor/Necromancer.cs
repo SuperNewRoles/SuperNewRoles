@@ -87,12 +87,10 @@ public class NecromancerCurseButtonAbility : TargetCustomButtonBase, IAbilityCou
     {
         RevenantAbility.ClearHauntedStatus(player);
 
-        // 憑依で動けなくなることへの対策
-        if (player.AmOwner)
-        {
-            if (Minigame.Instance != null)
-                Minigame.Instance.Close();
-        }
+        // SetGhostRole handles the haunt menu before the ability button is hidden.
+        var minigame = Minigame.Instance;
+        if (player.AmOwner && minigame != null && minigame.TryCast<HauntMenuMinigame>() == null)
+            minigame.Close();
         bool isImpostorTeam = player.IsImpostor();
         player.SetRole(isImpostorTeam ? RoleId.Impostor : RoleId.Crewmate);
         player.SetGhostRole(GhostRoleId.Revenant);

@@ -30,6 +30,7 @@ public class PromoteOnParentDeathAbility : AbilityBase
     {
         if (_hasPromoted) return;
         if (IsOwnerStillOriginalRole()) return;
+        if (SuperNewRoles.Roles.Neutral.MoiraMeetingAbility.IsAwaitingParentTransfer(Owner)) return;
         Promote();
         _hasPromoted = true;
     }

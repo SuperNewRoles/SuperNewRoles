@@ -61,6 +61,9 @@ public class CustomSidekickButtonAbility : TargetCustomButtonBase
     public Action<float> OnCooldownStarted;
     private bool _sidekickCreated = false;
 
+    internal void CopyCreationState(CustomSidekickButtonAbility previous)
+        => _sidekickCreated = previous._sidekickCreated;
+
     public override Color32 OutlineColor => new(0, 255, 255, 255);
     public override Sprite Sprite => _options.SidekickSprite;
     public override string buttonText => _options.SidekickText;
@@ -88,7 +91,8 @@ public class CustomSidekickButtonAbility : TargetCustomButtonBase
         if (!_options.CanCreateSidekick(_sidekickCreated)) return;
         ExPlayerControl target = Target;
         if (target.IsDead()) return;
-        if (_options.SidekickSuccess == null || _options.SidekickSuccess(target))
+        bool succeeded = _options.SidekickSuccess == null || _options.SidekickSuccess(target);
+        if (succeeded)
         {
             var vanillaRole = _options.SidekickRoleVanilla?.Invoke();
             RpcSidekicked(target, new SidekickData(
@@ -101,10 +105,13 @@ public class CustomSidekickButtonAbility : TargetCustomButtonBase
             ));
         }
         _options.OnSidekickCreated?.Invoke(target);
-        _sidekickCreated = true;
+        if (!succeeded)
+        {
+            _sidekickCreated = true;
+            Count--;
+        }
         ResetTimer();
         OnCooldownStarted?.Invoke(DefaultTimer);
-        Count--;
     }
 
     public override bool CheckIsAvailable()
@@ -123,6 +130,8 @@ public class CustomSidekickButtonAbility : TargetCustomButtonBase
     public void RpcSidekicked(ExPlayerControl player, SidekickData data)
     {
         if (player == null || data == null) return;
+        _sidekickCreated = true;
+        Count--;
         Logger.Info($"RpcSidekicked: {player.PlayerId}, {data.RoleId}, {data.IsVanilla}, {data.IsPromote}, {data.PromoteToRole}, {data.PromoteToRoleVanilla}");
 
         // バニラ役職の初期化は HUD を更新するため、新しい MOD 役職のボタンを作る前に済ませる。

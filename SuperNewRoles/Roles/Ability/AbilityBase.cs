@@ -12,6 +12,7 @@ public abstract class AbilityBase
     public ulong AbilityId { get; protected set; }
     public ExPlayerControl Player => Parent.Player;
     public AbilityParentBase Parent { get; private set; }
+    internal bool IsTransferringRole { get; set; }
 
     public int Count { get; set; }
     public bool HasCount => Count > 0;

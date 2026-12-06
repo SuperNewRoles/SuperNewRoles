@@ -190,10 +190,13 @@ public static class HelpMenuObjectManager
     /// カテゴリ一覧を表示せず、指定した役職の説明をヘルプメニュー全体に表示する。
     /// </summary>
     public static void ShowRoleDetail(RoleId roleId)
+        => ShowRoleDetail(CustomRoleManager.GetRoleById(roleId));
+
+    internal static void ShowRoleDetail(IRoleInformation role)
     {
         try
         {
-            ShowRoleDetailInternal(roleId);
+            ShowRoleDetailInternal(role);
         }
         catch (Exception ex)
         {
@@ -210,7 +213,7 @@ public static class HelpMenuObjectManager
         }
     }
 
-    private static void ShowRoleDetailInternal(RoleId roleId)
+    private static void ShowRoleDetailInternal(IRoleInformation role)
     {
         if (!IsHelpMenuActive && !CanToggleHelpMenu())
             return;
@@ -235,7 +238,7 @@ public static class HelpMenuObjectManager
         isDirectRoleDetailMode = true;
         SetHelpMenuBackdropState(menuOpen: true, dimmed: true);
         directRoleDetailObject = RoleDetailHelper.ShowRoleDetail(
-            roleId,
+            role,
             rightContainer,
             null,
             HideHelpMenu,

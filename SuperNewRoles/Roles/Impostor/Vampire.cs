@@ -96,6 +96,15 @@ public record VampireData(bool vampireInvisibleOnAdmin, bool vampireCannotFixSab
 public class VampireAbility : AbilityBase
 {
     private VampireDependentAbility dependent;
+    internal VampireDependentAbility Dependent => dependent;
+
+    internal void SetDependent(VampireDependentAbility next)
+    {
+        if (dependent?.vampire == this)
+            dependent.SetVampire(null);
+        dependent = next;
+        dependent?.SetVampire(this);
+    }
     private CustomSidekickButtonAbility sidekickButtonAbility;
     private CustomKillButtonAbility killButtonAbility;
     private bool created = false;
@@ -230,8 +239,7 @@ public class VampireAbility : AbilityBase
     [CustomRPC]
     public void RpcSetDependent(ExPlayerControl player)
     {
-        dependent = player.GetAbility<VampireDependentAbility>();
-        dependent.SetVampire(this);
+        SetDependent(player.GetAbility<VampireDependentAbility>());
         this.created = true;
     }
 

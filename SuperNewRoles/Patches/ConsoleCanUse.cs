@@ -13,41 +13,38 @@ public static class ConsoleCanUsePatch
         canUse = couldUse = false;
         __result = 0f;
         if (AmongUsClient.Instance.NetworkMode == NetworkModes.FreePlay) return true;
-        if (__instance.AllowImpostor) return true;
-        if (__instance.TaskTypes == null || __instance.TaskTypes.Length == 0) return true;
+        if (pc?.Object == null) return true;
         ExPlayerControl exPlayer = (ExPlayerControl)pc;
+        if (exPlayer == null) return true;
 
-        if (ShouldBypassRoleCanUse(__instance, pc, exPlayer))
-        {
-            __result = GetTaskConsoleUseDistance(__instance, pc.Object, out canUse, out couldUse);
-            return false;
-        }
+        bool isTaskTriggerRole = exPlayer.IsTaskTriggerRole();
+        bool blockTask = GameSettingOptions.CannotTaskTrigger && !isTaskTriggerRole;
+        bool bypassRole = isTaskTriggerRole && !__instance.AllowImpostor &&
+            !pc.Role.CanUse(__instance.TryCast<IUsable>());
+        if (!blockTask && !bypassRole) return true;
 
-        if (!GameSettingOptions.CannotTaskTrigger) return true;
-        if (exPlayer.IsTaskTriggerRole()) return true;
-        __result = float.MaxValue;
+        // FindTask also resolves ValidTasks entries for multi-step tasks.
+        var task = __instance.FindTask(pc.Object);
+        if (task == null || ModHelpers.IsSabotage(task.TaskType)) return true;
+
+        __result = blockTask
+            ? float.MaxValue
+            : GetTaskConsoleUseDistance(__instance, pc, out canUse, out couldUse);
         return false;
     }
 
-    private static bool ShouldBypassRoleCanUse(Console console, NetworkedPlayerInfo pc, ExPlayerControl exPlayer)
-    {
-        if (console == null || pc?.Object == null || exPlayer == null) return false;
-        if (!exPlayer.IsTaskTriggerRole()) return false;
-
-        return !pc.Object.Data.Role.CanUse(console.TryCast<IUsable>());
-    }
-
-    private static float GetTaskConsoleUseDistance(Console console, PlayerControl player, out bool canUse, out bool couldUse)
+    private static float GetTaskConsoleUseDistance(Console console, NetworkedPlayerInfo playerInfo, out bool canUse, out bool couldUse)
     {
         canUse = couldUse = false;
-        if (console == null || player == null) return float.MaxValue;
+        var player = playerInfo.Object;
+        if (!player.CanMove || (playerInfo.IsDead &&
+            (console.GhostsIgnored || !GameManager.Instance.LogicOptions.GetGhostsDoTasks())))
+            return float.MaxValue;
 
         Vector2 truePosition = player.GetTruePosition();
         Vector3 consolePosition = console.transform.position;
-        PlayerTask task = console.FindTask(player);
 
-        couldUse = task != null
-            && (!console.onlySameRoom || console.InRoom(truePosition))
+        couldUse = (!console.onlySameRoom || console.InRoom(truePosition))
             && (!console.onlyFromBelow || truePosition.y < consolePosition.y);
 
         if (!couldUse) return float.MaxValue;

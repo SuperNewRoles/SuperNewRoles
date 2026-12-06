@@ -17,6 +17,8 @@ class SchrodingersCat : RoleBase<SchrodingersCat>
         () => new SchrodingersCatAbility(new SchrodingersCatData(
             HasKillAbility: SchrodingersCatHasKillAbility,
             KillCooldown: SchrodingersCatKillCooldown,
+            ObservedImpostorVision: SchrodingersCatObservedImpostorVision,
+            ObservedCanVent: SchrodingersCatObservedCanVent,
             KillVictimSuicide: SchrodingersCatKillVictimSuicide,
             SuicideTime: SchrodingersCatSuicideTime,
             BeCrewOnExile: SchrodingersCatBeCrewOnExile,
@@ -43,6 +45,12 @@ class SchrodingersCat : RoleBase<SchrodingersCat>
 
     [CustomOptionFloat("SchrodingersCatKillCooldown", 2.5f, 60f, 2.5f, 45f, parentFieldName: nameof(SchrodingersCatHasKillAbility))]
     public static float SchrodingersCatKillCooldown;
+
+    [CustomOptionBool(nameof(SchrodingersCatObservedImpostorVision), true, parentFieldName: nameof(SchrodingersCatHasKillAbility))]
+    public static bool SchrodingersCatObservedImpostorVision;
+
+    [CustomOptionBool(nameof(SchrodingersCatObservedCanVent), true, parentFieldName: nameof(SchrodingersCatHasKillAbility))]
+    public static bool SchrodingersCatObservedCanVent;
 
     [CustomOptionBool("SchrodingersCatKillVictimSuicide", false, parentFieldName: nameof(SchrodingersCatHasKillAbility))]
     public static bool SchrodingersCatKillVictimSuicide;

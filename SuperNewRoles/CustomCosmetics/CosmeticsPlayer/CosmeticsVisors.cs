@@ -86,79 +86,64 @@ public class CustomVisorLayer : MonoBehaviour
     public void SetVisor(string visorId, int colorId)
     {
         if (DestroyableSingleton<HatManager>.InstanceExists)
-        {
-            ICosmeticData visor;
-            if (visorId.StartsWith(CustomCosmeticsLoader.ModdedPrefix))
-                visor = CustomCosmeticsLoader.GetModdedVisorData(visorId);
-            else
-                visor = new CosmeticDataWrapperVisor(FastDestroyableSingleton<HatManager>.Instance.GetVisorById(visorId));
-            if (visor == null)
-                visor = new CosmeticDataWrapperVisor(FastDestroyableSingleton<HatManager>.Instance.GetVisorById(HatData.EmptyId));
-            SetVisor(visor, colorId);
-        }
+            SetVisor(ResolveVisor(visorId), colorId);
     }
 
     public void SetShapeshiftVisor(string visorId, int colorId)
     {
-        if (DestroyableSingleton<HatManager>.InstanceExists)
-        {
-            ICosmeticData visor;
-            if (visorId.StartsWith(CustomCosmeticsLoader.ModdedPrefix))
-                visor = CustomCosmeticsLoader.GetModdedVisorData(visorId);
-            else
-                visor = new CosmeticDataWrapperVisor(FastDestroyableSingleton<HatManager>.Instance.GetVisorById(visorId));
-            Visors[CustomOutfitType.Shapeshifter] = visor;
-            CurrentVisorType = CustomOutfitType.Shapeshifter;
-            RefreshUpdateState();
-            SetMaterialColor(colorId);
-            // UnloadAsset();
-            Visor.LoadAsync(() =>
-            {
-                PopulateFromViewData();
-            });
-        }
+        if (!DestroyableSingleton<HatManager>.InstanceExists) return;
+
+        CurrentVisorType = CustomOutfitType.Shapeshifter;
+        SetVisor(ResolveVisor(visorId), colorId);
     }
 
     public void StartCamouflage(int colorId)
     {
         CurrentVisorType = CustomOutfitType.Camouflager;
-        Visors[CustomOutfitType.Camouflager] = new CosmeticDataWrapperVisor(FastDestroyableSingleton<HatManager>.Instance.GetVisorById(VisorData.EmptyId));
-        RefreshUpdateState();
-        SetMaterialColor(colorId);
-        // UnloadAsset();
-        Visor.LoadAsync(() =>
-        {
-            PopulateFromViewData();
-        });
+        SetVisor(ResolveVisor(VisorData.EmptyId), colorId);
     }
 
-    public void FinishShapeshift(int colorId)
+    public void FinishShapeshift(int colorId, string defaultVisorId = null)
     {
+        if (IsRendererReady())
+            Image.sprite = null;
         CurrentVisorType = CustomOutfitType.Default;
-        RefreshUpdateState();
-        SetMaterialColor(colorId);
-        // UnloadAsset();
-        if (Visor == null) return;
-        Visor.LoadAsync(() =>
+        var visor = defaultVisorId != null && DestroyableSingleton<HatManager>.InstanceExists
+            ? ResolveVisor(defaultVisorId)
+            : DefaultVisor;
+        SetVisor(visor, colorId);
+    }
+
+    private static ICosmeticData ResolveVisor(string visorId)
+    {
+        if (string.IsNullOrEmpty(visorId))
+            visorId = VisorData.EmptyId;
+
+        if (visorId.StartsWith(CustomCosmeticsLoader.ModdedPrefix))
         {
-            PopulateFromViewData();
-        });
+            var visor = CustomCosmeticsLoader.GetModdedVisorData(visorId);
+            if (visor != null)
+                return visor;
+            visorId = VisorData.EmptyId;
+        }
+
+        return new CosmeticDataWrapperVisor(FastDestroyableSingleton<HatManager>.Instance.GetVisorById(visorId));
     }
 
     public void SetVisor(ICosmeticData data, int color)
     {
-        if (data == null || data != Visor)
-        {
-            if (IsRendererReady())
-                Image.sprite = null;
-        }
+        if (IsRendererReady() && (data != Visor || data == null || data.ProdId == VisorData.EmptyId))
+            Image.sprite = null;
         Visors[CurrentVisorType] = data;
         RefreshUpdateState();
         SetMaterialColor(color);
-        // UnloadAsset();
-        Visor?.LoadAsync(() =>
+        var visor = Visor;
+        if (visor == null || visor.ProdId == VisorData.EmptyId) return;
+
+        visor.LoadAsync(() =>
         {
-            PopulateFromViewData();
+            if (this != null && ReferenceEquals(Visor, visor))
+                PopulateFromViewData();
         });
     }
 

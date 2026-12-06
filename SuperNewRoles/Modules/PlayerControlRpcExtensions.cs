@@ -1,4 +1,5 @@
 using System.Linq;
+using SuperNewRoles.CustomCosmetics;
 using SuperNewRoles.CustomCosmetics.CosmeticsPlayer;
 using SuperNewRoles.CustomCosmetics.UI;
 using SuperNewRoles.Roles;
@@ -59,6 +60,17 @@ public static class PlayerControlRpcExtensions
     [CustomRPC]
     public static void RpcCustomSetCosmetics(byte playerId, CostumeTabType menuType, string cosmeticsId, int colorId)
         => PlayerControl.AllPlayerControls.ToArray().FirstOrDefault(p => p.PlayerId == playerId)?.CustomSetCosmetics(menuType, cosmeticsId, colorId);
+
+    internal static void SyncLocalLayeredCosmetics()
+    {
+        var player = PlayerControl.LocalPlayer;
+        var outfit = player != null ? player.Data?.DefaultOutfit : null;
+        if (outfit == null || AmongUsClient.Instance == null) return;
+
+        RpcCustomSetCosmetics(player.PlayerId, CostumeTabType.Hat2, CustomCosmeticsSaver.CurrentHat2Id, outfit.ColorId);
+        RpcCustomSetCosmetics(player.PlayerId, CostumeTabType.Visor2, CustomCosmeticsSaver.CurrentVisor2Id, outfit.ColorId);
+    }
+
     public static void CustomSetCosmetics(this PlayerControl player, CostumeTabType menuType, string cosmeticsId, int colorId)
     {
         switch (menuType)
@@ -67,13 +79,13 @@ public static class PlayerControlRpcExtensions
                 player.SetHat(cosmeticsId, colorId);
                 break;
             case CostumeTabType.Hat2:
-                CustomCosmeticsLayers.ExistsOrInitialize(player.cosmetics)?.hat2?.SetDefaultHat(cosmeticsId, colorId);
+                CustomCosmeticsLayers.ExistsOrInitialize(player.cosmetics)?.hat2?.SetDefaultHat(cosmeticsId, player.CurrentOutfit?.ColorId ?? colorId);
                 break;
             case CostumeTabType.Visor1:
                 player.SetVisor(cosmeticsId, colorId);
                 break;
             case CostumeTabType.Visor2:
-                CustomCosmeticsLayers.ExistsOrInitialize(player.cosmetics).visor2.SetVisor(cosmeticsId, colorId);
+                CustomCosmeticsLayers.ExistsOrInitialize(player.cosmetics)?.visor2?.SetVisor(cosmeticsId, player.CurrentOutfit?.ColorId ?? colorId);
                 break;
             case CostumeTabType.Skin:
                 player.SetSkin(cosmeticsId, colorId);
