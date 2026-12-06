@@ -171,7 +171,8 @@ public class SheriffAbility : CustomKillButtonAbility, IAbilityCount
         if (canKill || SheriffAbilityData.IsAlwaysKilling) // 殺害処理
         {
             ExPlayerControl.LocalPlayer.RpcCustomDeath(Target, CustomDeathType.Kill);
-            FinalStatusManager.RpcSetFinalStatus(Target, canKill ? FinalStatus.SheriffKill : FinalStatus.SheriffWrongfulMurder);
+            if (Target.IsDead())
+                FinalStatusManager.RpcSetFinalStatus(Target, canKill ? FinalStatus.SheriffKill : FinalStatus.SheriffWrongfulMurder);
         }
 
         if (isSuicide && suicideReason != FinalStatus.Alive) // 自害処理

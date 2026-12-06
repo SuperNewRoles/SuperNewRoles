@@ -27,6 +27,14 @@ public static class RoleDetailHelper
         GameObject menuObjectToHide,
         System.Action onCloseCallback,
         bool useDirectRoleDetailLayout = false)
+        => ShowRoleDetail(CustomRoleManager.GetRoleById(roleId), container, menuObjectToHide, onCloseCallback, useDirectRoleDetailLayout);
+
+    internal static GameObject ShowRoleDetail(
+        IRoleInformation role,
+        GameObject container,
+        GameObject menuObjectToHide,
+        System.Action onCloseCallback,
+        bool useDirectRoleDetailLayout = false)
     {
         var menuWasActive = menuObjectToHide != null && menuObjectToHide.activeSelf;
         var leftButtonsObject = GameObject.Find("HelpMenuObject/LeftButtons");
@@ -35,7 +43,7 @@ public static class RoleDetailHelper
         try
         {
             return ShowRoleDetailCore(
-                roleId,
+                role,
                 container,
                 menuObjectToHide,
                 onCloseCallback,
@@ -56,7 +64,7 @@ public static class RoleDetailHelper
     }
 
     private static GameObject ShowRoleDetailCore(
-        RoleId roleId,
+        IRoleInformation role,
         GameObject container,
         GameObject menuObjectToHide,
         System.Action onCloseCallback,
@@ -115,18 +123,16 @@ public static class RoleDetailHelper
                     UIHelper.DestroyUiObject(child.gameObject);
             }
 
-            // 選択された役職のIRoleBaseを取得
-            IRoleBase roleBase = CustomRoleManager.GetRoleById(roleId);
-            if (roleBase != null)
+            if (role != null)
             {
                 // 役職ボタンを生成
-                var button = CreateDetailRoleButton(roleBase, roleButtonsContainer.transform, Vector3.zero);
+                var button = CreateDetailRoleButton(role, roleButtonsContainer.transform, Vector3.zero);
                 // 役職詳細を表示
-                RoleDetailMenu.OnRoleButtonClicked(roleBase, button);
+                RoleDetailMenu.OnRoleButtonClicked(role, button);
             }
             else
             {
-                Logger.Error($"役職ID {roleId} のIRoleBaseが見つかりませんでした。");
+                Logger.Error("表示する役職情報が見つかりませんでした。");
             }
         }
         else
@@ -144,11 +150,11 @@ public static class RoleDetailHelper
     /// <param name="parent">親オブジェクト</param>
     /// <param name="position">位置</param>
     /// <returns>作成されたボタン</returns>
-    public static GameObject CreateDetailRoleButton(IRoleBase role, Transform parent, Vector3 position)
+    public static GameObject CreateDetailRoleButton(IRoleInformation role, Transform parent, Vector3 position)
     {
         var bulkRoleButtonAsset = AssetManager.GetAsset<GameObject>("BulkRoleButton");
         var bulkRoleButton = GameObject.Instantiate(bulkRoleButtonAsset, parent);
-        bulkRoleButton.name = $"RoleButton_{role.Role}";
+        bulkRoleButton.name = $"RoleButton_{role.RoleName}";
         bulkRoleButton.transform.localPosition = position;
         bulkRoleButton.transform.localScale = Vector3.one * 0.36f;
 
@@ -156,7 +162,7 @@ public static class RoleDetailHelper
         var textComponent = bulkRoleButton.transform.Find("Text")?.GetComponent<TextMeshPro>();
         if (textComponent != null)
         {
-            textComponent.text = ModHelpers.CsWithTranslation(role.RoleColor, role.Role.ToString());
+            textComponent.text = ModHelpers.CsWithTranslation(role.RoleColor, role.RoleName);
         }
 
         UIHelper.ConfigureWhileInactive(bulkRoleButton, () =>

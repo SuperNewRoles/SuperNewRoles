@@ -50,14 +50,30 @@ public class StaticsBroadcastVersionTests
     [InlineData(0, 25)]
     [InlineData(25, 0)]
     [InlineData(25, 25)]
-    public void V19_0_1Android_IsCompatibleWithV19(int existingFlag, int latestFlag)
+    public void AndroidV19_0_1AndV19_1_0_AreCompatibleWithV19(int existingFlag, int androidFlag)
     {
-        int latestAndroid = 50666750 + latestFlag; // Constants: 2026.9.11.0 (versionCode 7616)
+        int android = 50666750 + androidFlag; // Constants: 2026.9.11.0 (versionCode 7616, 7794)
         foreach (int existingVersion in new[] { 50663600, 50663650 })
         {
             int existing = existingVersion + existingFlag;
-            Statics.AreAmongUsBroadcastVersionsCompatible(existing, latestAndroid).Should().BeTrue();
-            Statics.AreAmongUsBroadcastVersionsCompatible(latestAndroid, existing).Should().BeTrue();
+            Statics.AreAmongUsBroadcastVersionsCompatible(existing, android).Should().BeTrue();
+            Statics.AreAmongUsBroadcastVersionsCompatible(android, existing).Should().BeTrue();
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0, 25)]
+    [InlineData(25, 0)]
+    [InlineData(25, 25)]
+    public void SteamV19_1_0_IsCompatibleWithV19(int steamFlag, int otherFlag)
+    {
+        int steam = 50665250 + steamFlag; // Constants: 2026.8.17.0 (build 7784)
+        foreach (int otherBase in new[] { 50663600, 50663650, 50666750 })
+        {
+            int other = otherBase + otherFlag;
+            Statics.AreAmongUsBroadcastVersionsCompatible(steam, other).Should().BeTrue();
+            Statics.AreAmongUsBroadcastVersionsCompatible(other, steam).Should().BeTrue();
         }
     }
 
@@ -72,6 +88,7 @@ public class StaticsBroadcastVersionTests
         {
             Statics.ComputeAmongUsBroadcastVersion(2026, 7, 20),
             Statics.ComputeAmongUsBroadcastVersion(2026, 7, 21),
+            Statics.ComputeAmongUsBroadcastVersion(2026, 8, 17),
             Statics.ComputeAmongUsBroadcastVersion(2026, 9, 11),
         })
         {

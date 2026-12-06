@@ -549,7 +549,7 @@ public static class CustomRPCManager
                     }
                     break;
                 case SNRSyncVersionRpc:
-                    SyncVersion.ReceivedSyncVersion(reader);
+                    SyncVersion.ReceivedSyncVersion(__instance, reader);
                     break;
                 case SNRNetworkTransformRpc:
                     ModdedNetworkTransform.ReceivedNetworkTransform(reader);
