@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using HarmonyLib;
+using SuperNewRoles.HelpMenus;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Roles;
 using TMPro;
@@ -39,6 +40,11 @@ public static class GhostOptionMenu
         // 右側設定エリアのキャッシュ
         data.SettingsScroller = menuObject.transform.Find("SettingsScroller")?.GetComponent<Scroller>();
         data.SettingsInner = menuObject.transform.Find("SettingsScroller/InnerContent");
+        data.RoleDetailButton = RoleOptionSettings.InitializeRoleDetailButton(data.SettingsInner, (UnityAction)(() =>
+        {
+            if (CustomRoleManager.TryGetGhostRoleById(data.CurrentGhostRoleId, out var role))
+                HelpMenuObjectManager.ShowRoleDetail(role);
+        }));
     }
 
     private static (Scroller, GameObject) CreateScrollbar(Transform parent)
@@ -189,6 +195,8 @@ public static class GhostOptionMenu
     private static void ShowRightSettings(SpriteRenderer spriteRenderer, RoleOptionManager.GhostRoleOption ghostRoleOption)
     {
         var data = GhostOptionMenuObjectData.Instance;
+        if (data.RoleDetailButton != null)
+            data.RoleDetailButton.SetActive(true);
         // 既存の設定UIを破棄
         if (data.CurrentSettingsParent != null)
             GameObject.Destroy(data.CurrentSettingsParent);
@@ -234,6 +242,9 @@ public static class GhostOptionMenu
     private static void HideRightSettings()
     {
         var data = GhostOptionMenuObjectData.Instance;
+        data.CurrentGhostRoleId = GhostRoleId.None;
+        if (data.RoleDetailButton != null)
+            data.RoleDetailButton.SetActive(false);
         if (data.CurrentSettingsParent != null)
             GameObject.Destroy(data.CurrentSettingsParent);
         data.CurrentOptionDisplays.Clear();
