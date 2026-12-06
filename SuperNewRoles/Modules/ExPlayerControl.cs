@@ -497,6 +497,19 @@ public class ExPlayerControl
         IRoleBase myRoleBase = roleBase;
         IRoleBase targetRoleBase = target.roleBase;
 
+        // 親能力の再装着で所有者が変わる前に、交換元ごとの昇格先を記録する。
+        var promotionTransfers = new List<(AbilityParentRole Owner, ExPlayerControl Destination)>();
+        if (preserveRoleState)
+        {
+            foreach (var owner in GetMoiraPromotionOwners())
+            {
+                if (owner.Player == this && owner.ParentRole.Role == myRole)
+                    promotionTransfers.Add((owner, target));
+                else if (owner.Player == target && owner.ParentRole.Role == targetRole)
+                    promotionTransfers.Add((owner, this));
+            }
+        }
+
         // 子を先に外し、親の AttachToAlls が古い子インスタンスを付け直さないようにする。
         DetachRoleAbilitiesForSwap(this, myToDetach, preserveRoleState);
         DetachRoleAbilitiesForSwap(target, targetToDetach, preserveRoleState);
@@ -521,13 +534,8 @@ public class ExPlayerControl
         {
             RestoreRoleChildren(myToDetach, target);
             RestoreRoleChildren(targetToDetach, this);
-            foreach (var owner in GetMoiraPromotionOwners())
-            {
-                if (owner.Player == this && owner.ParentRole.Role == myRole)
-                    owner.Player = target;
-                else if (owner.Player == target && owner.ParentRole.Role == targetRole)
-                    owner.Player = this;
-            }
+            foreach (var (owner, destination) in promotionTransfers)
+                owner.Player = destination;
         }
         if (changeRoleTrophies)
             SuperTrophyManager.RegisterTrophy(localParticipant.Role);
@@ -577,20 +585,38 @@ public class ExPlayerControl
     private static void RestoreRoleChildren(List<AbilityBase> previousAbilities, ExPlayerControl destination)
     {
         var replacements = new Dictionary<AbilityBase, AbilityBase>();
-        var matched = new HashSet<AbilityBase>();
+        var originalSlots = previousAbilities
+            .Where(ability => ability.Parent is AbilityParentAbility)
+            .GroupBy(ability => (((AbilityParentAbility)ability.Parent).ParentAbility, ability.GetType()))
+            .SelectMany(group => group.OrderBy(AbilityOrdinal).Select((ability, index) => (ability, index)))
+            .ToDictionary(entry => entry.ability, entry => entry.index);
+        var regeneratedChildren = new Dictionary<(AbilityBase Parent, Type Type), AbilityBase[]>();
         foreach (var oldAbility in previousAbilities)
+            Restore(oldAbility);
+
+        AbilityBase Restore(AbilityBase oldAbility)
         {
+            if (replacements.TryGetValue(oldAbility, out var existing))
+                return existing;
             if (oldAbility.Parent is not AbilityParentAbility oldParent)
             {
                 replacements[oldAbility] = oldAbility;
-                continue;
+                return oldAbility;
             }
 
+            // 一覧の順序に関係なく、親の移動先を先に確定する。
+            var parent = Restore(oldParent.ParentAbility);
             // 子スキルは親の初期化で再生成される。後付けされた子だけ元のインスタンスを移す。
-            var parent = replacements[oldParent.ParentAbility];
-            var replacement = destination._playerAbilities.FirstOrDefault(ability =>
-                ability.Parent is AbilityParentAbility currentParent && currentParent.ParentAbility == parent &&
-                ability.GetType() == oldAbility.GetType() && !matched.Contains(ability));
+            var key = (Parent: parent, Type: oldAbility.GetType());
+            if (!regeneratedChildren.TryGetValue(key, out var siblings))
+            {
+                siblings = destination._playerAbilities.Where(ability =>
+                        ability.Parent is AbilityParentAbility currentParent && currentParent.ParentAbility == parent &&
+                        ability.GetType() == key.Type)
+                    .OrderBy(AbilityOrdinal).ToArray();
+                regeneratedChildren.Add(key, siblings);
+            }
+            var replacement = siblings.ElementAtOrDefault(originalSlots[oldAbility]);
             if (replacement == null)
             {
                 replacement = oldAbility;
@@ -600,8 +626,11 @@ public class ExPlayerControl
             if (replacement is CustomSidekickButtonAbility sidekick && oldAbility is CustomSidekickButtonAbility oldSidekick)
                 sidekick.CopyCreationState(oldSidekick);
             replacements[oldAbility] = replacement;
-            matched.Add(replacement);
+            return replacement;
         }
+
+        // AbilityId の下位12ビットは同じ親・型内での発行順。
+        static ulong AbilityOrdinal(AbilityBase ability) => ability.AbilityId & 0xFFFUL;
     }
 
     private static void ReattachRoleParentsForSwap(List<AbilityBase> parentsToAttach, ExPlayerControl destination)
