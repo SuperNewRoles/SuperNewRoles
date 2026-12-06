@@ -6,6 +6,7 @@ using SuperNewRoles.Ability;
 using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Events;
 using SuperNewRoles.Extensions;
+using SuperNewRoles.Patches;
 using SuperNewRoles.Roles;
 using SuperNewRoles.Roles.Ability;
 using SuperNewRoles.Roles.Ability.CustomButton;
@@ -210,6 +211,7 @@ public class ExPlayerControl
     public void SetGhostRole(GhostRoleId ghostRoleId)
     {
         if (GhostRole == ghostRoleId) return;
+        CloseHauntOnRoleChangePatch.CloseHaunt(Player);
         if (GhostRoleHistory.Count == 0 && GhostRole != GhostRoleId.None)
             GhostRoleHistory.Add(GhostRole);
         GhostRoleHistory.Add(ghostRoleId);
@@ -241,6 +243,7 @@ public class ExPlayerControl
     public void SetRole(RoleId roleId, bool recordHistory = true)
     {
         if (Role == roleId) return;
+        CloseHauntOnRoleChangePatch.CloseHaunt(Player);
         RoleId oldRole = Role;
         DetachOldRole(Role);
         if (AmOwner)
@@ -844,12 +847,14 @@ public class ExPlayerControl
         => Role == RoleId.PavlovsDog || GetAbility<SchrodingersCatAbility>()?.CurrentTeam == SchrodingersCatTeam.Pavlovs;
     public bool IsMadRoles()
         => HasAbility<MadmateAbility>()
+           || GetAbility<SchrodingersCatAbility>()?.CurrentTeam == SchrodingersCatTeam.Madmate
            || GhostRole == GhostRoleId.Revenant
            || (Role == RoleId.SatsumaAndImo && GetAbility<SatsumaAndImoAbility>()?.IsMadTeam == true)
            || (Role == RoleId.VampireDependent)
            || (Role == RoleId.MadKiller && !IsImpostor());
     public bool IsFriendRoles()
-        => HasAbility<JFriendAbility>() || (Role == RoleId.Bullet && !WaveCannonJackal.WaveCannonJackalCreateBulletToJackal);
+        => HasAbility<JFriendAbility>() || GetAbility<SchrodingersCatAbility>()?.CurrentTeam == SchrodingersCatTeam.Friends
+           || (Role == RoleId.Bullet && !WaveCannonJackal.WaveCannonJackalCreateBulletToJackal);
     public bool IsJackal()
         => HasAbility<JackalAbility>() || GetAbility<SchrodingersCatAbility>()?.CurrentTeam == SchrodingersCatTeam.Jackal;
     public bool IsSidekick()

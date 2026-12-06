@@ -58,6 +58,8 @@ public static class GameSettingOptions
     public static int EmergencyMeetingLimitCount;
     [CustomOptionBool("UnlimitedEmergencyMeetings", false, parentFieldName: nameof(Categories.GameSettings))]
     public static bool UnlimitedEmergencyMeetings;
+    [CustomOptionInt(nameof(GuesserMinimumMeetingTime), 0, 60, 5, 15, parentFieldName: nameof(Categories.GameSettings), suffix: "Seconds")]
+    public static int GuesserMinimumMeetingTime;
 
     [CustomOptionBool("CustomAprilFools", false, parentFieldName: nameof(Categories.GameSettings))]
     public static bool CustomAprilFools;

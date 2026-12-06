@@ -418,12 +418,23 @@ public class RoleOptionSettings
 
     private static void SetupRoleDetailButton(RoleId roleId)
     {
-        var roleDetailButtonObject = RoleOptionMenu.RoleOptionMenuObjectData.SettingsInner?
-            .Find("RoleDetailButton")?.gameObject;
+        var button = InitializeRoleDetailButton(RoleOptionMenu.RoleOptionMenuObjectData.SettingsInner, (UnityAction)(() =>
+        {
+            var currentRoleId = RoleOptionMenu.RoleOptionMenuObjectData.CurrentRoleId;
+            if (currentRoleId != RoleId.None)
+                HelpMenuObjectManager.ShowRoleDetail(currentRoleId);
+        }));
+        if (button != null)
+            button.SetActive(roleId != RoleId.None);
+    }
+
+    internal static GameObject InitializeRoleDetailButton(Transform settingsInner, UnityAction onClick)
+    {
+        var roleDetailButtonObject = settingsInner?.Find("RoleDetailButton")?.gameObject;
         if (roleDetailButtonObject == null)
         {
             Logger.Warning("SettingsScroller/InnerContent/RoleDetailButton が見つかりませんでした。");
-            return;
+            return null;
         }
 
         // 右側の設定欄上部に固定している他の設定要素と、位置・奥行き・縮尺を揃える。
@@ -442,8 +453,6 @@ public class RoleOptionSettings
         if (buttonText != null)
             buttonText.text = ModTranslation.GetString("RoleDetailButton");
 
-        bool hasSelectedRole = roleId != RoleId.None;
-
         var passiveButton = roleDetailButtonObject.GetComponent<PassiveButton>()
             ?? roleDetailButtonObject.AddComponent<PassiveButton>();
         var collider = roleDetailButtonObject.GetComponent<Collider2D>();
@@ -451,12 +460,7 @@ public class RoleOptionSettings
             collider.enabled = true;
         passiveButton.Colliders = collider != null ? new[] { collider } : Array.Empty<Collider2D>();
         passiveButton.OnClick = new();
-        passiveButton.OnClick.AddListener((UnityAction)(() =>
-        {
-            var currentRoleId = RoleOptionMenu.RoleOptionMenuObjectData.CurrentRoleId;
-            if (currentRoleId != RoleId.None)
-                HelpMenuObjectManager.ShowRoleDetail(currentRoleId);
-        }));
+        passiveButton.OnClick.AddListener(onClick);
 
         var selectedObject = roleDetailButtonObject.transform.Find("Selected")?.gameObject;
         if (selectedObject != null)
@@ -475,7 +479,7 @@ public class RoleOptionSettings
                 selectedObject.SetActive(false);
         }));
 
-        roleDetailButtonObject.SetActive(hasSelectedRole);
+        return roleDetailButtonObject;
     }
 
     // スクロール位置をリセットするメソッド
