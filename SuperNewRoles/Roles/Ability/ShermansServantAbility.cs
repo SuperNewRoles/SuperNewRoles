@@ -22,6 +22,7 @@ public class ShermansServantAbility : AbilityBase
     // ShermansServant specific variables
     private bool _isTransformed = false;
     private OrientalShamanAbility _orientalShamanAbility = null;
+    internal ExPlayerControl TransformParent => _orientalShamanAbility?.Player;
 
     public ShermansServantAbility(ShermansServantData data)
     {
@@ -78,6 +79,7 @@ public class ShermansServantAbility : AbilityBase
         // OrientalShamanが死んだ場合、ShermansServantも死ぬ
         if (Player.IsDead()) return;
         if (_orientalShamanAbility != null && _orientalShamanAbility.Player != null && _orientalShamanAbility.Player.IsAlive()) return;
+        if (MoiraMeetingAbility.IsAwaitingParentTransfer(this)) return;
         Player.RpcCustomDeath(CustomDeathType.Suicide);
     }
 

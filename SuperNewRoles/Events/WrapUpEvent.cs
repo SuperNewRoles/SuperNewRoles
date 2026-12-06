@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using HarmonyLib;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Modules.Events.Bases;
+using SuperNewRoles.Roles.Neutral;
 using SuperNewRoles.Roles.Crewmate;
 using UnityEngine;
 
@@ -22,6 +23,7 @@ public class WrapUpEvent : EventTargetBase<WrapUpEvent, WrapUpEventData>
 {
     public static void Invoke(NetworkedPlayerInfo exiled)
     {
+        MoiraMeetingAbility.ApplyWrapUp(exiled);
         var data = new WrapUpEventData(exiled);
         Instance.Awake(data);
     }

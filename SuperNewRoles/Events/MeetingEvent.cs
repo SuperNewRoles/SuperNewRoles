@@ -6,6 +6,7 @@ using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Modules.Events.Bases;
+using SuperNewRoles.Roles.Neutral;
 using SuperNewRoles.Roles.Crewmate;
 using SuperNewRoles.Roles.Ability;
 using UnityEngine;
@@ -210,6 +211,7 @@ public static class MeetingUpdatePatch
 public static class VotingCompletePatch
 {
     public static void Postfix(
+        MeetingHud __instance,
         Il2CppStructArray<MeetingHud.VoterState> states,
         ref NetworkedPlayerInfo exiled,
         bool tie,
@@ -217,8 +219,15 @@ public static class VotingCompletePatch
         ushort overruleNonce)
     {
         VotingCompleteEvent.Invoke(states, exiled, tie, wasOverruled, overruleNonce);
+        MoiraMeetingAbility.ResolveVoting(__instance, exiled);
     }
 }
+[HarmonyPatch(typeof(MeetingHud), nameof(MeetingHud.RpcVotingComplete))]
+public static class MeetingHudRpcVotingCompletePatch
+{
+    public static void Prefix() => MoiraMeetingAbility.LockSelections();
+}
+
 [HarmonyPatch(typeof(MeetingHud), nameof(MeetingHud.OnDestroy))]
 public static class MeetingHudOnDestroyPatch
 {
@@ -251,6 +260,7 @@ public static class MeetingHudCheckForEndVotingPatch
             return false;
         if (__instance.playerStates.All((PlayerVoteArea ps) => ps.AmDead || ps.DidVote))
         {
+            MoiraMeetingAbility.LockSelections();
             (Dictionary<byte, int> self, Dictionary<byte, int> additionalOnly) = CalculateVotesCustom(__instance);
             bool tie;
             KeyValuePair<byte, int> max = self.MaxPair(out tie);
@@ -315,7 +325,7 @@ public static class MeetingHudCheckForEndVotingPatch
         {
             PlayerVoteArea playerVoteArea = __instance.playerStates[i];
             MeetingHudCalculateVotesOnPlayerOnlyHostEventData data = MeetingHudCalculateVotesOnPlayerOnlyHostEvent.Invoke(ExPlayerControl.ById(playerVoteArea.PlayerId), playerVoteArea.PlayerId, playerVoteArea.VotedForId, 1);
-            playerVoteArea.SetVote(data.Target);
+            playerVoteArea.SetVote(MoiraMeetingAbility.GetVoteTarget(data.Target));
             Logger.Info($"playerVoteArea.VotedForId: {playerVoteArea.VotedForId} data.VoteCount: {data.VoteCount} data.SourceId: {data.SourceId} data.Target: {data.Target}");
             if (data.VoteCount <= 0)
                 playerVoteArea.SetVote(byte.MaxValue);

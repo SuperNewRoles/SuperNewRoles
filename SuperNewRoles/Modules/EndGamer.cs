@@ -88,7 +88,8 @@ public static class EndGamer
                     SchrodingersCatTeam.SchrodingersCat);
             }
             // 独自単独勝利とは同時勝利できない
-            UpdateAdditionalWinners(reason, ref winners, out addWinners, ref winText, winType == WinType.SingleNeutral);
+            if (reason != (GameOverReason)CustomGameOverReason.MoiraWin)
+                UpdateAdditionalWinners(reason, ref winners, out addWinners, ref winText, winType == WinType.SingleNeutral);
         }
         if (winType == WinType.NoWinner && reason != (GameOverReason)CustomGameOverReason.Haison)
         {
@@ -146,9 +147,14 @@ public static class EndGamer
         if (!AmongUsClient.Instance.AmHost) return;
         EndGame(GameOverReason.ImpostorsByKill, WinType.Default, ExPlayerControl.ExPlayerControls.Where(x => x.IsImpostorWinTeam()).ToHashSet(), Palette.ImpostorRed, "ImpostorWin");
     }
+    private static ExPlayerControl FindEligibleMoira()
+        => ExPlayerControl.ExPlayerControls.FirstOrDefault(player => player.Role == RoleId.Moira &&
+            player.IsAlive() && player.GetAbility<MoiraMeetingAbility>() is { HasCount: false });
+
     private static void UpdateHijackers(ref GameOverReason reason, ref HashSet<ExPlayerControl> winners, ref Color32 color, ref string upperText, ref string winText, ref WinType winType)
     {
         if (GameSettingOptions.DisableHijackTaskWin && reason == GameOverReason.CrewmatesByTask) return;
+        var moira = FindEligibleMoira();
 
         // 三匹の仔豚勝利（優先度: Hijackers）
         // 旧仕様:
@@ -194,7 +200,7 @@ public static class EndGamer
                 winType = WinType.Hijackers;
             }
         }
-        if (Tuna.EnableTunaSoloWin)
+        if (moira == null && Tuna.EnableTunaSoloWin)
         {
             foreach (ExPlayerControl player in ExPlayerControl.ExPlayerControls)
             {
@@ -230,7 +236,7 @@ public static class EndGamer
             }
         }
         // ラバーズ勝利を優先する
-        if (!Spelunker.SpelunkerIsAdditionalWin)
+        if (moira == null && !Spelunker.SpelunkerIsAdditionalWin)
         {
             foreach (ExPlayerControl player in ExPlayerControl.ExPlayerControls)
             {
@@ -247,21 +253,6 @@ public static class EndGamer
         }
         foreach (ExPlayerControl player in ExPlayerControl.ExPlayerControls)
         {
-            if (player.Role != RoleId.Moira || player.IsDead()) continue;
-            if (!player.TryGetAbility<MoiraMeetingAbility>(out var moiraAbility)) continue;
-            if (moiraAbility.HasCount) continue;
-
-            reason = (GameOverReason)CustomGameOverReason.MoiraWin;
-            winners = [player];
-            color = Moira.Instance.RoleColor;
-            upperText = "Moira";
-            winText = null;
-            winType = WinType.SingleNeutral;
-            return;
-        }
-
-        foreach (ExPlayerControl player in ExPlayerControl.ExPlayerControls)
-        {
             if (player.Role != RoleId.Frankenstein || player.IsDead()) continue;
             if (!player.TryGetAbility<FrankensteinAbility>(out var frankensteinAbility)) continue;
             if (frankensteinAbility.RemainingKillsToWin > 0) continue;
@@ -274,6 +265,17 @@ public static class EndGamer
             winType = WinType.SingleNeutral;
             return;
         }
+
+        if (moira == null || reason == (GameOverReason)CustomGameOverReason.GodWin ||
+            reason == (GameOverReason)CustomGameOverReason.OrientalShamanWin)
+            return;
+
+        reason = (GameOverReason)CustomGameOverReason.MoiraWin;
+        winners = [moira];
+        color = Moira.Instance.RoleColor;
+        upperText = "Moira";
+        winText = null;
+        winType = WinType.SingleNeutral;
     }
     private static void UpdateAdditionalWinners(GameOverReason reason, ref HashSet<ExPlayerControl> winners, out HashSet<string> addWinners, ref string winText, bool cantWinSixAdditionalWinners)
     {

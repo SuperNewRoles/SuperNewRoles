@@ -2118,8 +2118,9 @@ SaunerObservationDeck,展望デッキ,Observation Deck,展望台,展望台
 SaunerWinText,が ととのった！,is Feeling refreshed!,桑拿者胜利！,桑拿者勝利！
 
 # Moira
-MoiraAbilityLimit,運命改変できる回数,Number of destiny swaps,命运改变次数,可改寫命運的次數
+MoiraAbilityLimit,運命改変出来る回数,Number of destiny swaps,命运改变次数,可改寫命運的次數
 MoiraSwapVoteCount,投票数を入れ替える,Swap vote counts,交换票数,交換票數
+MoiraDisallowRepeatTargets,同じ人を交換できない,Prevent swapping the same player again,不能重复交换同一玩家,不能重複交換同一玩家
 MoiraWinText,勝利を横取りした！,Hijacked the victory!,抢夺了胜利！,搶奪了勝利！
 
 # TheThreeLittlePigs

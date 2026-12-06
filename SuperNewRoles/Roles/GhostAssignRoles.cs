@@ -96,6 +96,28 @@ public class GhostAssignRole
                 }*/
     }
 
+    internal static void RestoreAfterMoiraSwap(ExPlayerControl recipient, GhostRoleId incoming)
+    {
+        if (recipient.IsDead())
+        {
+            recipient.SetGhostRole(incoming);
+            return;
+        }
+
+        recipient.SetGhostRole(GhostRoleId.None);
+        if (incoming == GhostRoleId.None || !AmongUsClient.Instance.AmHost ||
+            !GhostRolePlayerNum.TryGetValue(incoming, out int assigned) || assigned <= 0)
+            return;
+
+        GhostRolePlayerNum[incoming] = assigned - 1;
+        switch (CustomRoleManager.GetGhostRoleById(incoming).AssignedTeam)
+        {
+            case AssignedTeamType.Impostor: ImpostorGhostRolePlayerNum++; break;
+            case AssignedTeamType.Neutral: NeutralGhostRolePlayerNum++; break;
+            case AssignedTeamType.Crewmate: CrewmateGhostRolePlayerNum++; break;
+        }
+    }
+
     public static bool HandleAssign(ExPlayerControl player)
     {
         // バスカーの偽装死時は幽霊役職を配布しない
@@ -123,7 +145,6 @@ public class GhostAssignRole
         }
         var assignrole = Assing(ghostRoles);
         if (assignrole == GhostRoleId.None) return false;
-        GhostRolePlayerNum.AddOrUpdate(assignrole, 1);
         switch (assignTeam)
         {
             case AssignedTeamType.Impostor:
@@ -144,6 +165,7 @@ public class GhostAssignRole
 
         }
 
+        GhostRolePlayerNum.AddOrUpdate(assignrole, 1);
         player.RpcCustomSetGhostRoleInGame(assignrole);
         return true;
     }
