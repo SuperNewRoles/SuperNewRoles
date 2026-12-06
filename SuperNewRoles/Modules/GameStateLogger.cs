@@ -157,7 +157,7 @@ public static class GameStateLogger
 
     private static void OnGuesserShot(GuesserShotEventData data)
     {
-        string result = data.TargetSurvived ? "Observed" : data.isMisFire ? "MisFire" : "Hit";
+        string result = data.isMisFire ? "MisFire" : ((ExPlayerControl)data.target).IsAlive() ? "Observed" : "Hit";
         Logger.Info($"[GuesserShot] {FormatPlayer(data.killer)} -> {FormatPlayer(data.target)}, Result: {result}", Source);
     }
 }

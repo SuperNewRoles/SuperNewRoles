@@ -4,7 +4,6 @@ using HarmonyLib;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Modules.Events.Bases;
 using SuperNewRoles.Mode;
-using SuperNewRoles.Roles.Ability;
 using UnityEngine;
 
 namespace SuperNewRoles.Events.PCEvents;
@@ -51,14 +50,16 @@ public class TryKillEvent : EventTargetBase<TryKillEvent, TryKillEventData>
     {
         var data = new TryKillEventData(killer, target, true);
         Instance.Awake(data);
-        if (data.RefSuccess && data.RefTarget?.Player != null &&
-            !data.RefTarget.Player.protectedByGuardianThisRound &&
-            SchrodingersCatAbility.TryObserve(killer, data.RefTarget, inMeeting: false, out _))
-            data.RefSuccess = false;
+        if (data.RefSuccess)
+            FinalizeTryKillEvent.Instance.Awake(data);
         target = data.RefTarget;
         return data;
     }
 }
+
+// 通常のキル試行リスナーが対象変更・取り消しを終えた後に通知する。
+public class FinalizeTryKillEvent : EventTargetBase<FinalizeTryKillEvent, TryKillEventData> { }
+
 [HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.RpcMurderPlayer))]
 public static class TryKillPatch
 {

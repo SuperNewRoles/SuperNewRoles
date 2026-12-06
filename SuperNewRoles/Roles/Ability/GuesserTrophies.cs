@@ -124,7 +124,7 @@ public class GuesserTripleKillTrophy : SuperTrophyAbility<GuesserTripleKillTroph
 
     private void HandleGuesserShotEvent(GuesserShotEventData data)
     {
-        if (data.killer != PlayerControl.LocalPlayer || data.isMisFire || data.TargetSurvived)
+        if (data.killer != PlayerControl.LocalPlayer || data.isMisFire || ((ExPlayerControl)data.target).IsAlive())
             return;
 
         _killsThisMeeting++;
@@ -171,7 +171,7 @@ public class GuesserImpostorHunterTrophy : SuperTrophyAbility<GuesserImpostorHun
 
     private void HandleGuesserShotEvent(GuesserShotEventData data)
     {
-        if (data.killer != PlayerControl.LocalPlayer || data.isMisFire || data.TargetSurvived)
+        if (data.killer != PlayerControl.LocalPlayer || data.isMisFire || ((ExPlayerControl)data.target).IsAlive())
             return;
 
         if (((ExPlayerControl)data.target).IsImpostor())

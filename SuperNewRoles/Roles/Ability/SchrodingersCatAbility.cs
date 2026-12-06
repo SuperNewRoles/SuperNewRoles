@@ -63,6 +63,15 @@ public class SchrodingersCatAbility : AbilityBase
 
         SubscribeWithAbility(NameTextUpdateEvent.Instance, OnNameTextUpdate);
         SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
+        SubscribeWithAbility(FinalizeTryKillEvent.Instance, OnFinalizeTryKill);
+    }
+
+    private void OnFinalizeTryKill(TryKillEventData data)
+    {
+        if (data.RefSuccess && data.RefTarget == Player && data.RefTarget?.Player != null &&
+            !data.RefTarget.Player.protectedByGuardianThisRound &&
+            TryObserve(data.Killer, data.RefTarget, inMeeting: false, out _))
+            data.RefSuccess = false;
     }
 
     private void AttachKillButton(AbilityParentAbility parent)

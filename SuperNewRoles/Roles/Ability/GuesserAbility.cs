@@ -570,7 +570,7 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
         {
             if (!killerDies)
             {
-                Events.GuesserShotEvent.Invoke(killer, dyingTarget.Player, isMisFire: false, targetSurvived: true);
+                Events.GuesserShotEvent.Invoke(killer, dyingTarget.Player, isMisFire: false);
                 return;
             }
             dyingTarget = killer;
