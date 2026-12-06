@@ -1,5 +1,6 @@
 using HarmonyLib;
 using InnerNet;
+using UnityEngine;
 
 namespace SuperNewRoles.Patches;
 
@@ -9,6 +10,8 @@ namespace SuperNewRoles.Patches;
 /// </summary>
 public static class ModRegistrationPatch
 {
+    private static bool IsAndroid => Application.platform == RuntimePlatform.Android;
+
     public static bool ShouldUseModGuid()
     {
         return AmongUsClient.Instance != null
@@ -49,9 +52,23 @@ public static class ModRegistrationPatch
         }
     }
 
+    [HarmonyPatch(typeof(InnerNetClient), nameof(InnerNetClient.Connect))]
+    public static class InnerNetClientAndroidConnectPatch
+    {
+        public static bool Prepare() => IsAndroid;
+
+        public static void Prefix()
+        {
+            ApplyForCurrentNetworkMode();
+        }
+    }
+
     [HarmonyPatch(typeof(InnerNetClient), nameof(InnerNetClient.GetConnectionData))]
     public static class InnerNetClientGetConnectionDataPatch
     {
+        // Android では接続データを返す IL2CPP メソッドへの直接パッチを避ける。
+        public static bool Prepare() => !IsAndroid;
+
         public static void Prefix()
         {
             ApplyForCurrentNetworkMode();
