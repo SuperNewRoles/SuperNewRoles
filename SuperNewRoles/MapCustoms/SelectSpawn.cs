@@ -7,6 +7,7 @@ using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Modules;
+using SuperNewRoles.Roles.Crewmate;
 using TMPro;
 using UnityEngine;
 
@@ -163,6 +164,7 @@ public static class SelectSpawn
     {
         public static void Postfix(ExileController __instance)
         {
+            if (BalancerAbility.IsAdditionalExileController(__instance)) return;
             Logger.Info("ExileController_WrapUp_Patch");
             MapSpawnData currentMapData = GetMapData();
 

@@ -24,6 +24,8 @@ public class SafecrackerAbility : AbilityBase
     public float CheckImpostorTaskRate { get; }
     public bool ChangeTaskPrefab { get; }
 
+    private static readonly List<string> GuardedExileNames = new();
+
     private int _allTaskCount;
     private int _killGuardCount;
     private int _exiledGuardCount;
@@ -83,7 +85,6 @@ public class SafecrackerAbility : AbilityBase
         _exiledGuardCount = 0;
 
         SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
-        SubscribeWithAbility(ExileEvent.Instance, OnExile);
         SubscribeWithAbility(TaskCompleteEvent.Instance, OnTaskComplete);
         Player.AttachAbility(new CustomTaskAbility(
             isTaskTrigger: () => true,
@@ -171,24 +172,42 @@ public class SafecrackerAbility : AbilityBase
         }
     }
 
-    private void OnExile(ExileEventData data)
+    internal static bool TryGuardMeetingExile(NetworkedPlayerInfo candidate)
     {
-        if (data.exiled != Player) return;
+        if (!AmongUsClient.Instance.AmHost || candidate == null || candidate.IsDead || candidate.Disconnected) return false;
+        var player = ExPlayerControl.ById(candidate.PlayerId);
+        if (player == null || !player.TryGetAbility<SafecrackerAbility>(out var ability) ||
+            !ability.CanExiledGuard()) return false;
 
-        if (CanExiledGuard())
-        {
-            Player.Player.Revive();
-            RoleManager.Instance.SetRole(Player, RoleTypes.Crewmate);
-            FinalStatusManager.SetFinalStatus(Player, FinalStatus.Alive);
-            Player.Data.IsDead = false;
-            data.RefCanceled = true;
-            _exiledGuardCount++;
+        RpcConsumeExileGuard(player);
+        return true;
+    }
 
-            if (Player.AmOwner)
-            {
-                HudManager.Instance.ShowPopUp(ModTranslation.GetString("SafecrackerExiledGuardActivated"));
-            }
-        }
+    [CustomRPC]
+    private static void RpcConsumeExileGuard(ExPlayerControl player)
+    {
+        if (player == null || !player.TryGetAbility<SafecrackerAbility>(out var ability)) return;
+
+        GuardedExileNames.Add(player.Data.PlayerName);
+        ability.ConsumeExileGuard();
+    }
+
+    internal static void ClearGuardedExileNames() => GuardedExileNames.Clear();
+
+    internal static void ApplyGuardedExileText(ExileController controller)
+    {
+        if (controller.initData == null || controller.initData.networkedPlayer != null ||
+            GuardedExileNames.Count == 0) return;
+
+        controller.completeString = string.Join("\n", GuardedExileNames.Select(
+            name => ModTranslation.GetString("SafecrackerExilePrevented", name)));
+    }
+
+    internal void ConsumeExileGuard()
+    {
+        _exiledGuardCount++;
+        if (Player.AmOwner)
+            HudManager.Instance.ShowPopUp(ModTranslation.GetString("SafecrackerExiledGuardActivated"));
     }
 
     private void CheckAllAbilities()

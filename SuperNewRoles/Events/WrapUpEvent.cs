@@ -4,6 +4,8 @@ using System.Collections.Concurrent;
 using HarmonyLib;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Modules.Events.Bases;
+using SuperNewRoles.Roles.Neutral;
+using SuperNewRoles.Roles.Crewmate;
 using UnityEngine;
 
 namespace SuperNewRoles.Events;
@@ -21,6 +23,7 @@ public class WrapUpEvent : EventTargetBase<WrapUpEvent, WrapUpEventData>
 {
     public static void Invoke(NetworkedPlayerInfo exiled)
     {
+        MoiraMeetingAbility.ApplyWrapUp(exiled);
         var data = new WrapUpEventData(exiled);
         Instance.Awake(data);
     }
@@ -31,6 +34,7 @@ public static class WrapUpPatch
 {
     public static void Postfix(ExileController __instance)
     {
+        if (BalancerAbility.IsAdditionalExileController(__instance)) return;
         WrapUpEvent.Invoke(__instance.initData.networkedPlayer);
         CheckGameEndPatch.CouldCheckEndGame = false;
         new LateTask(() =>
@@ -53,7 +57,7 @@ public static class AirshipWrapUpPatch
     public static void Postfix(object __instance)
     {
         AirshipExileController airshipExileController = HarmonyCoroutinePatchProcessor.GetParentFromCoroutine<AirshipExileController>(__instance);
-        if (airshipExileController == null) return;
+        if (airshipExileController == null || BalancerAbility.IsAdditionalExileController(airshipExileController)) return;
 
         var instanceId = airshipExileController.GetInstanceID();
 
