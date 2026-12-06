@@ -565,10 +565,10 @@ class BalancerAbility : AbilityBase, IAbilityCount
         limitText = null;
     }
     [CustomRPC]
-    public static void RpcRequestStartAbility(int meeting, PlayerControl player1, PlayerControl player2, ulong abilityId)
+    public static void RpcRequestStartAbility(int meeting, PlayerControl requester, PlayerControl player1, PlayerControl player2, ulong abilityId)
     {
         if (!AmongUsClient.Instance.AmHost || meeting != MeetingStartEvent.MeetingCount || BalancingAbility != null) return;
-        ExPlayerControl source = CustomRPCManager.RpcPlayer;
+        ExPlayerControl source = requester;
         if (source?.GetAbility(abilityId) is not BalancerAbility ability || !ability.IsValidMeetingState() ||
             ability.isAbilityUsed || !ability.HasCount || IsUnavailable(source.Player) ||
             IsUnavailable(player1) || IsUnavailable(player2) || player1.PlayerId == player2.PlayerId) return;
@@ -1180,7 +1180,7 @@ class BalancerMeetingButton : CustomMeetingButtonBase
         else
         {
             // 2人目のターゲットを選択し、能力を発動
-            BalancerAbility.RpcRequestStartAbility(MeetingStartEvent.MeetingCount, firstSelectedTarget, clickedPlayer, parentAbility.AbilityId);
+            BalancerAbility.RpcRequestStartAbility(MeetingStartEvent.MeetingCount, PlayerControl.LocalPlayer, firstSelectedTarget, clickedPlayer, parentAbility.AbilityId);
             firstSelectedTarget = null;
         }
     }

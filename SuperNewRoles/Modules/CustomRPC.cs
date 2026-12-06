@@ -113,9 +113,6 @@ public static class CustomRPCManager
     /// </summary>
     [ThreadStatic]
     private static MethodBase? ReceivedRpcMethod;
-    [ThreadStatic]
-    private static PlayerControl? receivedRpcPlayer;
-    internal static PlayerControl RpcPlayer => receivedRpcPlayer ?? PlayerControl.LocalPlayer;
     private static volatile bool WovenRpcEnabled;
 
     internal static void ActivateWovenRpc() => WovenRpcEnabled = true;
@@ -532,8 +529,6 @@ public static class CustomRPCManager
                         }
 
                         if (__instance == null) return;
-                        var previousPlayer = receivedRpcPlayer;
-                        receivedRpcPlayer = __instance;
                         ReceivedRpcMethod = method;
                         try
                         {
@@ -545,7 +540,6 @@ public static class CustomRPCManager
                             // Harmony prefix が実行されない経路や、元メソッドが例外を投げる経路でも
                             // 次のローカル RPC に受信状態を持ち越さない。
                             ReceivedRpcMethod = null;
-                            receivedRpcPlayer = previousPlayer;
                         }
                     }
                     catch (Exception ex)
