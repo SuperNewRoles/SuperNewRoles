@@ -3,6 +3,7 @@ using System.Linq;
 using SuperNewRoles.Events;
 using SuperNewRoles.Events.PCEvents;
 using SuperNewRoles.Mode;
+using SuperNewRoles.Roles.Ability;
 using SuperNewRoles.WaveCannonObj;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -128,6 +129,8 @@ public static class CustomDeathExtensions
                 MurderDataManager.AddMurderData(source, player);
                 break;
             case CustomDeathType.SuperWaveCannon:
+                if (SchrodingersCatAbility.TryObserve(source, player, inMeeting: false, out _))
+                    break;
                 player.Player.MurderPlayer(player.Player, MurderResultFlags.Succeeded);
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.WaveCannon);
                 MurderDataManager.AddMurderData(source, player);
@@ -309,6 +312,15 @@ public static class CustomDeathExtensions
     private static bool IsProtectedByGuardianThisRound(ExPlayerControl target)
     {
         return target?.Player != null && target.Player.protectedByGuardianThisRound;
+    }
+
+    internal static void CatObservationSuicide(this ExPlayerControl player)
+    {
+        SpawnDeadBody(player, player);
+        player.Player.Die(DeathReason.Kill, assignGhostRole: true);
+        MurderEvent.Invoke(player, player, MurderResultFlags.Succeeded);
+        ModeManager.OnPlayerDeath(player.Player, player.Player);
+        FinalStatusManager.SetFinalStatus(player, FinalStatus.Suicide);
     }
 
     private static void SpawnDeadBody(ExPlayerControl source, ExPlayerControl target)

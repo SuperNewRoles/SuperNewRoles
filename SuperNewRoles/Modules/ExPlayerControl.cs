@@ -666,12 +666,14 @@ public class ExPlayerControl
         => Role == RoleId.PavlovsDog || GetAbility<SchrodingersCatAbility>()?.CurrentTeam == SchrodingersCatTeam.Pavlovs;
     public bool IsMadRoles()
         => HasAbility<MadmateAbility>()
+           || GetAbility<SchrodingersCatAbility>()?.CurrentTeam == SchrodingersCatTeam.Madmate
            || GhostRole == GhostRoleId.Revenant
            || (Role == RoleId.SatsumaAndImo && GetAbility<SatsumaAndImoAbility>()?.IsMadTeam == true)
            || (Role == RoleId.VampireDependent)
            || (Role == RoleId.MadKiller && !IsImpostor());
     public bool IsFriendRoles()
-        => HasAbility<JFriendAbility>() || (Role == RoleId.Bullet && !WaveCannonJackal.WaveCannonJackalCreateBulletToJackal);
+        => HasAbility<JFriendAbility>() || GetAbility<SchrodingersCatAbility>()?.CurrentTeam == SchrodingersCatTeam.Friends
+           || (Role == RoleId.Bullet && !WaveCannonJackal.WaveCannonJackalCreateBulletToJackal);
     public bool IsJackal()
         => HasAbility<JackalAbility>() || GetAbility<SchrodingersCatAbility>()?.CurrentTeam == SchrodingersCatTeam.Jackal;
     public bool IsSidekick()

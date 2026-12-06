@@ -399,7 +399,9 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
                             dyingTarget = ExPlayerControl.LocalPlayer;
                         }
 
-                        RpcShotGuesser(PlayerControl.LocalPlayer, dyingTarget, madmateSuicide && (dyingTarget.IsMadRoles() || dyingTarget.IsFriendRoles()), PlayerControl.LocalPlayer == exPlayer);
+                        RpcShotGuesser(PlayerControl.LocalPlayer, dyingTarget,
+                            madmateSuicide && (ExPlayerControl.LocalPlayer.IsMadRoles() || ExPlayerControl.LocalPlayer.IsFriendRoles()),
+                            targetRole != rolebase.Role);
                         HideButtons = false;
                         SetActiveAllPlayerVoteArea(true);
                         UnityEngine.Object.Destroy(container.gameObject);
@@ -565,7 +567,18 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
     {
         if (killer == null || dyingTarget == null)
             return;
-        if (dyingTarget == null) return;
+        if (!isMisFire && !isSuicide &&
+            SchrodingersCatAbility.TryObserve(killer, dyingTarget, inMeeting: true, out bool killerDies))
+        {
+            if (!killerDies)
+            {
+                Events.GuesserShotEvent.Invoke(killer, dyingTarget.Player, isMisFire: false);
+                return;
+            }
+            dyingTarget = killer;
+            isMisFire = true;
+        }
+        if (dyingTarget == null || !dyingTarget.IsAlive()) return;
         dyingTarget.Player.Exiled();
 
         if (isMisFire || isSuicide)
