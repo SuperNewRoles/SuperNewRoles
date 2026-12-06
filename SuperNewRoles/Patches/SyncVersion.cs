@@ -54,6 +54,7 @@ public static class SyncVersion
         /// <summary>各プレイヤーが報告した RpcMap ハッシュ（再同期・ホスト比較用）</summary>
         public static Dictionary<byte, string> RpcMapByPlayer { get; } = new();
         internal static Dictionary<byte, int> ReportedClientByPlayer { get; } = new();
+        internal static HashSet<int> RpcMapMismatchClients { get; } = new();
         /// <summary>各プレイヤーが報告した Among Us バニラ GetBroadcastVersion()</summary>
         public static Dictionary<byte, int> AmongUsBroadcastByPlayer { get; } = new();
         /// <summary>各プレイヤーが報告した Among Us 表示バージョン（VersionShower と同様 v + Application.version）</summary>
@@ -75,6 +76,7 @@ public static class SyncVersion
             VersionMap.Clear();
             RpcMapByPlayer.Clear();
             ReportedClientByPlayer.Clear();
+            RpcMapMismatchClients.Clear();
             AmongUsBroadcastByPlayer.Clear();
             AmongUsDisplayVersionByPlayer.Clear();
             HashByPlayer.Clear();
@@ -135,8 +137,13 @@ public static class SyncVersion
         VersionData.IsError[payload.PlayerId] = errorType;
         LogValidationResult(player, errorType, payload);
         var client = AmongUsClient.Instance;
+        bool rpcMapMismatch = payload.RpcMap != VersionData.CurrentRpcMap;
+        if (rpcMapMismatch)
+            VersionData.RpcMapMismatchClients.Add(sender.OwnerId);
+        else
+            VersionData.RpcMapMismatchClients.Remove(sender.OwnerId);
         if (client.AmHost && client.NetworkMode == NetworkModes.LocalGame &&
-            payload.RpcMap != VersionData.CurrentRpcMap && !ModeManager.IsMode(ModeId.BattleRoyal))
+            rpcMapMismatch && !ModeManager.IsMode(ModeId.BattleRoyal))
         {
             var manager = GameStartManager.Instance;
             if (manager != null && manager.startState == GameStartManager.StartingStates.Countdown)
@@ -357,10 +364,19 @@ public static class SyncVersion
     private static bool HasLocalRpcMapMismatch()
     {
         return !ModeManager.IsMode(ModeId.BattleRoyal) && GameData.Instance != null &&
-            PlayerControl.AllPlayerControls.ToArray().Any(p => p != null && p.Data != null && !p.Data.Disconnected &&
-                VersionData.ReportedClientByPlayer.TryGetValue(p.PlayerId, out int clientId) && clientId == p.OwnerId &&
-                VersionData.RpcMapByPlayer.TryGetValue(p.PlayerId, out string rpcMap) &&
-                rpcMap != VersionData.CurrentRpcMap);
+            VersionData.RpcMapMismatchClients.Count != 0;
+    }
+
+    private static bool ShouldBlockHostStart()
+    {
+        var client = AmongUsClient.Instance;
+        if (client == null || !client.AmHost) return false;
+        return client.NetworkMode switch
+        {
+            NetworkModes.LocalGame => HasLocalRpcMapMismatch(),
+            NetworkModes.OnlineGame => !CanHostStartGame(),
+            _ => false
+        };
     }
 
     /// <summary>
@@ -372,20 +388,8 @@ public static class SyncVersion
     {
         public static bool Prefix(GameStartManager __instance)
         {
-            if (!AmongUsClient.Instance.AmHost) return true;
-            switch (AmongUsClient.Instance.NetworkMode)
-            {
-                case NetworkModes.LocalGame:
-                    if (!HasLocalRpcMapMismatch())
-                        return true;
-                    Logger.Warning("Cannot start local game: a connected player has an incompatible RPC map.");
-                    break;
-                case NetworkModes.OnlineGame:
-                    if (CanHostStartGame()) return true;
-                    break;
-                default:
-                    return true;
-            }
+            if (!ShouldBlockHostStart()) return true;
+            Logger.Warning("Cannot start game: version sync requirements are not met.");
             if (GameData.Instance != null && GameData.Instance.PlayerCount >= __instance.MinPlayers)
                 __instance.StartCoroutine(Effects.SwayX(__instance.PlayerCounter.transform));
             return false;
@@ -403,12 +407,9 @@ public static class SyncVersion
 
         public static bool Prefix(GameStartManager __instance)
         {
-            var client = AmongUsClient.Instance;
-            if (client == null || !client.AmHost || client.NetworkMode != NetworkModes.LocalGame ||
-                !HasLocalRpcMapMismatch())
-                return true;
+            if (!ShouldBlockHostStart()) return true;
 
-            Logger.Warning("Cannot start local game: a connected player has an incompatible RPC map.");
+            Logger.Warning("Cannot finalize game start: version sync requirements are not met.");
             __instance.ResetStartState();
             return false;
         }
@@ -426,8 +427,7 @@ public static class SyncVersion
             // Update がカウントダウンを完了し、ロビーを破棄する前に取り消す。
             if (__instance.startState == GameStartManager.StartingStates.Countdown &&
                 __instance.countDownTimer <= Time.deltaTime &&
-                AmongUsClient.Instance.AmHost && AmongUsClient.Instance.NetworkMode == NetworkModes.LocalGame &&
-                HasLocalRpcMapMismatch())
+                ShouldBlockHostStart())
                 __instance.ResetStartState();
         }
 
@@ -500,6 +500,16 @@ public static class SyncVersion
 
         }
     }
+    [HarmonyPatch(typeof(AmongUsClient), nameof(AmongUsClient.OnPlayerLeft))]
+    public static class SyncVersionPlayerLeftPatch
+    {
+        public static void Prefix([HarmonyArgument(0)] ClientData data)
+        {
+            if (data != null)
+                VersionData.RpcMapMismatchClients.Remove(data.Id);
+        }
+    }
+
     [HarmonyPatch(typeof(AmongUsClient), nameof(AmongUsClient.OnPlayerJoined))]
     public static class AmongUsClientOnPlayerJoinedPatch
     {
