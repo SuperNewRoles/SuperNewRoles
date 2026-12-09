@@ -2294,3 +2294,36 @@ HomeSecurityGuardTask9,居眠りする,Doze off,打瞌睡,打瞌睡
 HomeSecurityGuardTask10,スマホをいじる,Fiddle with phone,玩手机,滑手機
 HomeSecurityGuardTask11,ネット巡回をする,Browse the internet,网上冲浪,網路巡邏
 HomeSecurityGuardTask12,配達物を確認する,Check deliveries,检查快递,確認包裹
+AiAssist.Title,AI 編成アシスト,AI Setup Assistant,AI 配置助手,AI 配置助手
+AiAssist.Description,自分の AI を MCP でつなぐと役職の編成や設定をおすすめに変えてもらえます。部屋主が開始前の画面でだけ使えます。,Connect your own AI via MCP and let it tune roles and settings for you. Host only and only before the game starts.,通过 MCP 连接你自己的 AI，让它为你推荐职业配置和设置。仅房主在开始前可用。,透過 MCP 連接你自己的 AI，讓它為你推薦職業配置和設定。僅房主在開始前可用。
+AiAssist.State,状態,Status,状态,狀態
+AiAssist.On,オン,On,开启,開啟
+AiAssist.Off,オフ,Off,关闭,關閉
+AiAssist.ServerFailed,オン（サーバーを開けませんでした）,On (server failed to start),开启（服务器启动失败）,開啟（伺服器啟動失敗）
+AiAssist.Endpoint,接続先,Endpoint,连接地址,連接位址
+AiAssist.LastContact,AI との最後の通信,Last contact from AI,与 AI 的最后通信,與 AI 的最後通訊
+AiAssist.Never,まだ,Not yet,尚无,尚無
+AiAssist.SecondsAgo,{0} 秒前,{0} seconds ago,{0} 秒前,{0} 秒前
+AiAssist.AiMessage,AI のひとこと,Message from AI,AI 的留言,AI 的留言
+AiAssist.ChangeLog,変更の記録,Change log,变更记录,變更紀錄
+AiAssist.Undoable,（「元に戻す」で取り消せます）,(can be reverted with Undo),（可用“撤销”还原）,（可用「復原」還原）
+AiAssist.None,（まだありません）,(none yet),（暂无）,（暫無）
+AiAssist.Error,エラー: {0},Error: {0},错误: {0},錯誤: {0}
+AiAssist.TurnOn,オンにする,Turn on,开启,開啟
+AiAssist.TurnOff,オフにする,Turn off,关闭,關閉
+AiAssist.CopyUrl,URL をコピー,Copy URL,复制 URL,複製 URL
+AiAssist.Undo,元に戻す,Undo,撤销,復原
+AiAssist.Close,閉じる,Close,关闭,關閉
+AiAssist.Copied,接続先をコピーしました。AI に「Among Us の設定をおすすめにして」と頼んでください,Endpoint copied. Ask your AI to set up recommended Among Us settings.,已复制连接地址。请让 AI 帮你推荐 Among Us 的设置,已複製連接位址。請讓 AI 幫你推薦 Among Us 的設定
+AiAssist.CopiedShort,接続先をコピーしました,Endpoint copied,已复制连接地址,已複製連接位址
+AiAssist.TurnOnFirst,先に「オンにする」を押してください,Please turn it on first,请先点击“开启”,請先點擊「開啟」
+AiAssist.TurnedOff,オフにしました,Turned off,已关闭,已關閉
+AiAssist.ServerFailedDetail,サーバーを開けませんでした: {0},Failed to start the server: {0},服务器启动失败: {0},伺服器啟動失敗: {0}
+AiAssist.NoFreePort,空いているポートが見つかりませんでした,No free port was found,找不到可用端口,找不到可用連接埠
+AiAssist.NothingToUndo,戻すものはありません,Nothing to undo,没有可撤销的内容,沒有可復原的內容
+AiAssist.Undone,{0} 件を元に戻しました,Reverted {0} changes,已还原 {0} 项,已還原 {0} 項
+AiAssist.LogRoles,役職を {0} 件変更,Changed {0} roles,修改了 {0} 个职业,修改了 {0} 個職業
+AiAssist.LogDisabled,{0} 件を出なくした,disabled {0},禁用了 {0} 个,停用了 {0} 個
+AiAssist.LogOptions,設定を {0} 件変更,Changed {0} options,修改了 {0} 项设置,修改了 {0} 項設定
+AiAssist.LogVanilla,バニラ設定を {0} 件変更,Changed {0} vanilla settings,修改了 {0} 项原版设置,修改了 {0} 項原版設定
+AiAssist.LogUndo,元に戻した（{0} 件）,Reverted ({0}),已还原（{0} 项）,已還原（{0} 項）
