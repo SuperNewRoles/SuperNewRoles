@@ -250,7 +250,8 @@ public class BlackHatHackerAbility : AbilityBase
     {
         if (!AmongUsClient.Instance.AmHost || HackButton == null) return;
         var target = ExPlayerControl.ById(targetId);
-        bool accepted = HackButton.Count > 0 && Player.IsAlive() && target != null && target != Player &&
+        bool accepted = MeetingHud.Instance == null && ExileController.Instance == null && CheckGameEndPatch.CouldCheckEndGame &&
+            HackButton.Count > 0 && Player.IsAlive() && target != null && target != Player &&
             target.Data != null && !target.IsDead() && !target.Data.Disconnected &&
             (!InfectionTimer.TryGetValue(targetId, out float timer) || timer < Data.HackInfectiousTime);
         if (accepted)
