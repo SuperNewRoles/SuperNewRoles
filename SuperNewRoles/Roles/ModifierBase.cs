@@ -31,6 +31,7 @@ internal abstract class ModifierBase<T> : BaseSingleton<T>, IModifierBase where 
     public virtual RoleId[] RelatedRoleIds { get; } = [];
     public virtual bool HiddenOption { get; } = false;
     public virtual bool AssignFilter { get; } = false;
+    public virtual bool SupportsAssignFilter => AssignFilter;
     public virtual RoleId[] DoNotAssignRoles { get; } = [];
     public virtual bool UseTeamSpecificAssignment { get; } = false;
     public virtual int MaxImpostors => RoleOptionManager.TryGetModifierRoleOption(ModifierRole, out var role) ? role.MaxImpostors : 0;
@@ -60,6 +61,7 @@ public interface IModifierBase : IRoleInformation
     public Func<ExPlayerControl, string> ModifierMark { get; }
     public bool HiddenOption { get; }
     public bool AssignFilter { get; }
+    public bool SupportsAssignFilter => AssignFilter;
     public RoleId[] DoNotAssignRoles { get; }
     public RoleId[] RelatedRoleIds { get; }
     public bool UseTeamSpecificAssignment { get; }

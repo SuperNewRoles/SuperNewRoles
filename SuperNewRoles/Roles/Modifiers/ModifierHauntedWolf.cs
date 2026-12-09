@@ -25,6 +25,7 @@ class ModifierHauntedWolf : ModifierBase<ModifierHauntedWolf>
     public override short IntroNum => 1;
     public override Func<ExPlayerControl, string> ModifierMark => (player) => "{0}" + ModHelpers.Cs(RoleColor, "狼");
     public override bool AssignFilter => ModifierHauntedWolfIsAssignMadAndFriendRoles;
+    public override bool SupportsAssignFilter => true;
 
     public override RoleId[] DoNotAssignRoles => CanNotAssignRoles();
 

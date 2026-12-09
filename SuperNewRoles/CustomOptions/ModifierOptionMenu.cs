@@ -21,7 +21,7 @@ public static class ModifierOptionMenu
         public const float InitialXPosition = -3.614f;
     }
 
-    private static List<GameObject> assignFilterEditMenuLeftButtons = new();
+    private static readonly List<(string RoleType, GameObject Button)> assignFilterEditMenuLeftButtons = new();
     private static readonly string[] ButtonRoleTypes = { "Impostor", "Neutral", "Crewmate" };
 
     public static void ShowModifierOptionMenu()
@@ -162,6 +162,7 @@ public static class ModifierOptionMenu
     private static void UpdateOptionsActive()
     {
         var menuData = ModifierOptionMenuObjectData.Instance;
+        RefreshFilterButton(menuData);
         if (!menuData.CategoryOptionObjects.TryGetValue(menuData.CurrentCategory.Name, out var optionObjects))
             return;
 
@@ -229,9 +230,10 @@ public static class ModifierOptionMenu
         var modifierGameObjects = new List<GameObject>(); // List for modifier-specific GameObjects
 
         // AssignFilterが有効な場合、編集ボタンを生成
-        if (category.AssignFilter) // 型チェックとキャスト
+        if (category.SupportsAssignFilter)
         {
             var assignFilterButton = GenerateAssignFilterEditButton(category, menuTransform);
+            assignFilterButton.SetActive(category.AssignFilter);
             modifierGameObjects.Add(assignFilterButton);
         }
 
@@ -771,38 +773,46 @@ public static class ModifierOptionMenu
             titleText.text = $"{ModTranslation.GetString("AssignFilterEditMenuTitle")}"; // 新しい翻訳キー
         }
 
-        // デフォルトで表示するロールタイプ（例：Impostor）
-        GenerateAssignFilterRoleDetailButtons(menuData.CurrentAssignFilterEditingRoleType ?? "Impostor");
+        GenerateAssignFilterRoleDetailButtons(menuData.CurrentAssignFilterEditingRoleType);
+    }
+
+    internal static void RefreshFilterButton(ModifierOptionMenuObjectData menuData)
+    {
+        var category = menuData.CurrentCategory;
+        if (category == null || !menuData.CategoryModifierOptionGameObjects.TryGetValue(category.Name, out var objects)) return;
+        var button = objects.FirstOrDefault(obj => obj != null && obj.name == "AssignFilterEditButton");
+        if (button == null || button.activeSelf == category.AssignFilter) return;
+        button.SetActive(category.AssignFilter);
+        RecalculateOptionsPosition(button.transform.parent, menuData.RightAreaScroller);
+    }
+
+    internal static void RefreshOpenAssignFilter()
+    {
+        var menuData = ModifierOptionMenuObjectData.Instance;
+        if (menuData?.AssignFilterEditMenu == null || !menuData.AssignFilterEditMenu.activeInHierarchy ||
+            menuData.CurrentEditingModifierForAssignFilter == null) return;
+        if (!menuData.CurrentEditingModifierForAssignFilter.AssignFilter)
+        {
+            CloseAssignFilter(menuData);
+            return;
+        }
+        UpdateAssignFilterEditMenuLeftButtons(menuData);
+        GenerateAssignFilterRoleDetailButtons(menuData.CurrentAssignFilterEditingRoleType);
     }
 
     private static void UpdateAssignFilterEditMenuLeftButtons(ModifierOptionMenuObjectData menuData)
     {
-        if (menuData.CurrentEditingModifierForAssignFilter == null || assignFilterEditMenuLeftButtons == null)
-            return;
-        for (int i = 0; i < assignFilterEditMenuLeftButtons.Count; i++)
+        var teams = menuData.CurrentEditingModifierForAssignFilter.ModifierAssignFilterTeam;
+        string selected = null;
+        foreach (var (roleType, button) in assignFilterEditMenuLeftButtons)
         {
-            var buttonObj = assignFilterEditMenuLeftButtons[i];
-            if (buttonObj == null) continue;
-
-            // InitializeAssignFilterEditMenuLeftButtons と同じロジックで表示状態を決定
-            bool isActive = true;
-            if (menuData.CurrentEditingModifierForAssignFilter.ModifierAssignFilterTeam.Length > 0)
-            {
-                // assignFilterEditMenuLeftButtons のインデックスと ButtonRoleTypes のインデックスが対応している前提
-                if (i < ButtonRoleTypes.Length)
-                {
-                    string buttonType = ButtonRoleTypes[i];
-                    isActive = menuData.CurrentEditingModifierForAssignFilter.ModifierAssignFilterTeam.Any(x => x.ToString() == buttonType);
-                }
-                else
-                {
-                    // ボタンの数が想定と異なる場合はログを出力するか、デフォルトで表示するなど検討
-                    Logger.Warning($"Button index {i} is out of range for buttonRoleTypes.");
-                    isActive = false; // 安全のため非表示
-                }
-            }
-            buttonObj.SetActive(isActive);
+            if (button == null) continue;
+            bool visible = teams.Length == 0 || teams.Any(team => team.ToString() == roleType);
+            button.SetActive(visible);
+            if (visible && (selected == null || roleType == menuData.CurrentAssignFilterEditingRoleType))
+                selected = roleType;
         }
+        menuData.CurrentAssignFilterEditingRoleType = selected;
     }
 
     private static void InitializeAssignFilterEditMenu()
@@ -849,25 +859,21 @@ public static class ModifierOptionMenu
 
             UIHelper.ConfigurePassiveButton(closePassiveButton, (UnityAction)(() =>
             {
-                menuData.AssignFilterEditMenu.SetActive(false);
-
-                // Modifier設定画面メインパネルを再表示
-                if (menuData.StandardOptionMenu != null)
-                    menuData.StandardOptionMenu.SetActive(true);
-
-                // 元のModifierオプションメニュー（特定のカテゴリ）を再表示する必要がある
-                if (menuData.CurrentCategory != null)
-                {
-                    ShowDefaultOptionMenu(menuData.CurrentCategory, menuData.RightAreaInner.transform);
-                }
-                menuData.CurrentEditingModifierForAssignFilter = null;
-                // 必要なら RecalculateOptionsPosition なども呼び出す (ShowDefaultOptionMenu内で呼ばれるはず)
+                CloseAssignFilter(menuData);
             }), sr); // selectedObject の代わりに sr を渡す（アセット構造による）
         }
 
         InitializeAssignFilterEditMenuLeftButtons(menu);
-        // 初期表示のロールタイプを設定
-        menuData.CurrentAssignFilterEditingRoleType = "Impostor";
+    }
+
+    private static void CloseAssignFilter(ModifierOptionMenuObjectData menuData)
+    {
+        menuData.AssignFilterEditMenu.SetActive(false);
+        menuData.CurrentEditingModifierForAssignFilter = null;
+        if (menuData.StandardOptionMenu != null)
+            menuData.StandardOptionMenu.SetActive(true);
+        if (menuData.CurrentCategory != null)
+            ShowDefaultOptionMenu(menuData.CurrentCategory, menuData.RightAreaInner.transform);
     }
 
     private static void InitializeAssignFilterEditMenuLeftButtons(GameObject menu)
@@ -882,13 +888,7 @@ public static class ModifierOptionMenu
         {
             var buttonObj = leftButtonsContainer.transform.Find($"{ButtonRoleTypes[i]}Button")?.gameObject; // "?" を追加
             if (buttonObj == null) continue;
-            assignFilterEditMenuLeftButtons.Add(buttonObj); // ボタンをリストに追加
-
-            foreach (AssignedTeamType teamType in ModifierOptionMenuObjectData.Instance.CurrentEditingModifierForAssignFilter.ModifierAssignFilterTeam)
-            {
-                Logger.Info("TEAMTYPE:" + teamType.ToString());
-                Logger.Info("BUTTONSI:" + ButtonRoleTypes[i]);
-            }
+            assignFilterEditMenuLeftButtons.Add((ButtonRoleTypes[i], buttonObj));
 
             var passiveButton = buttonObj.AddComponent<PassiveButton>();
             passiveButton.Colliders = new Collider2D[] { buttonObj.GetComponent<BoxCollider2D>() };
@@ -908,7 +908,6 @@ public static class ModifierOptionMenu
     private static bool CanShowAssignFilterRole(IRoleBase roleInfo, AssignedTeamType roleType)
     {
         var menuData = ModifierOptionMenuObjectData.Instance;
-        if (menuData.CurrentEditingModifierForAssignFilter.ModifierAssignFilterTeam.Length > 0 && !menuData.CurrentEditingModifierForAssignFilter.ModifierAssignFilterTeam.Contains(roleInfo.AssignedTeam)) return false;
         if (menuData.CurrentEditingModifierForAssignFilter.ModifierDoNotAssignRoles.Length > 0 && menuData.CurrentEditingModifierForAssignFilter.ModifierDoNotAssignRoles.Contains(roleInfo.Role)) return false;
         return roleInfo.AssignedTeam == roleType;
     }
@@ -925,6 +924,8 @@ public static class ModifierOptionMenu
         container.transform.localPosition = Vector3.zero;
         container.transform.localScale = Vector3.one;
         menuData.AssignFilterRoleDetailButtonContainer = container;
+        menuData.CurrentAssignFilterEditingRoleType = roleType;
+        if (roleType == null) return;
 
         AssignedTeamType teamType = roleType switch
         {
@@ -1014,7 +1015,7 @@ public static class ModifierOptionMenu
         passiveButton.OnClick = new UnityEngine.UI.Button.ButtonClickedEvent(); // ButtonClickedEvent型で初期化
         passiveButton.OnClick.AddListener((UnityAction)(() =>
         {
-            if (currentModifier == null) return;
+            if (currentModifier == null || RoleOptionManager.IsRemoteClient()) return;
 
             assignFilterRoles = currentModifier.AssignFilterList();
 
@@ -1032,6 +1033,7 @@ public static class ModifierOptionMenu
             // 変更を保存する処理が必要な場合はここに追加
             // RoleOptionManager.Save(); など
             currentModifier.OnUpdateAssignFilter(assignFilterRoles);
+            RoleOptionManager.SyncAssignFilters();
 
             Logger.Info($"Clicked role {roleId}, selected: {assignFilterRoles.Contains(roleId)}"); // 動作確認用ログ
         }));

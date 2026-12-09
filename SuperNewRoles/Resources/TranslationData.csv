@@ -420,6 +420,8 @@ ModifyGapRoomOneWayShadow,昇降機の影変更,Modify Gap Room Shadow,修改升
 GapRoomShadowIgnoresImpostors,インポスター視界のプレイヤーは下から上を見れる,Impostors Can See Up From Below,伪装者可以从梯子下看到上方,內鬼可以仰視看到梯子上方
 DisableGapRoomShadowForNonImpostor,インポスター視界のプレイヤー以外が上から下を見られなくする,Disable Gap Room Shadow For Non Impostor,禁止非伪装者从梯子下看到上方,禁止非內鬼仰視看到梯子上方
 PresetDefault,プリセット {0},Preset {0},预设 {0},預設 {0}
+PresetDiscardAndLoad,編集を破棄して「{0}」を読み込む,Discard edits and load {0},放弃编辑并载入 {0},放棄編輯並載入 {0}
+PresetConflictPrompt,別のゲームでプリセットが更新されました。手元の編集を破棄する場合は「編集を破棄して読み込む」と表示されたボタンを押してください。,Another game updated the preset. To discard your edits select the button marked Discard edits and load.,预设已在其他游戏中更新。若要放弃编辑请点击标有放弃编辑并载入的按钮。,預設已在其他遊戲中更新。若要放棄編輯請點選標有放棄編輯並載入的按鈕。
 PresetSelected,プリセット {0},Preset {0},预设 {0},預設 {0}
 AddPreset,プリセットを追加,Add Preset,新增预设,新增預設
 PresetImportButton,インポート,Import,导入,匯入

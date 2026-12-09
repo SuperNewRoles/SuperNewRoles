@@ -15,6 +15,795 @@ namespace SuperNewRoles.Tests;
 public class OptionStorageTests
 {
     [Fact]
+    public void TwoFreshEditorsRequireExplicitReloadAfterFirstSave()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var first = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var second = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        int previous = CustomOptionSaver.CurrentPreset;
+        var names = CustomOptionSaver.presetNames;
+        try
+        {
+            CustomOptionSaver.presetNames = new();
+            CustomOptionSaver.CurrentPreset = 0;
+            CustomOptionSaver.SaverLoad(first);
+            CustomOptionSaver.SaverLoad(second);
+            CustomOptionSaver.Save(first).Should().BeTrue();
+            byte[] original = first.LoadPresetRawData(0).data;
+            CustomOptionSaver.TrySwitchPreset(0, second, out _, out bool conflict).Should().BeFalse();
+            conflict.Should().BeTrue();
+            second.LoadPresetRawData(0).data.Should().Equal(original);
+            CustomOptionSaver.SelectPreset(0, second, out _).Should().BeTrue();
+            CustomOptionSaver.Save(second).Should().BeTrue();
+        }
+        finally
+        {
+            CustomOptionSaver.presetNames = names;
+            CustomOptionSaver.CurrentPreset = previous;
+            dir.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void ChangedBodyRejectsStaleEdit()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var editor = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var other = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        editor.SavePresetSnapshot(0, new PresetSnapshot());
+        editor.RememberLoadedSettings(0, Array.Empty<byte>(), editor.LoadPresetSnapshot(0).snapshot.SourceFile);
+        other.SavePresetSnapshot(0, new PresetSnapshot { Options = new() { ["updated"] = 1 } });
+        Action save = () => editor.SavePresetData(0, Array.Empty<CustomOption>());
+        save.Should().Throw<IOException>().WithMessage("*changed on disk*");
+        other.LoadPresetSnapshot(0).snapshot.Options.Should().ContainKey("updated");
+    }
+
+    [Fact]
+    public void StartupWaitsForFirstWriterAndMissingMetadataBlocksNextSave()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var writer = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var reader = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var oldNames = CustomOptionSaver.presetNames;
+        int oldId = CustomOptionSaver.CurrentPreset;
+        try
+        {
+            using var held = writer.AcquirePresetLock();
+            writer.SavePresetSnapshot(1, new PresetSnapshot());
+            var finish = System.Threading.Tasks.Task.Run(() =>
+            {
+                System.Threading.Thread.Sleep(150);
+                writer.SaveOptionData(1, 1, new Dictionary<int, string> { [1] = "First" });
+                held.Dispose();
+            });
+            CustomOptionSaver.SaverLoad(reader);
+            finish.GetAwaiter().GetResult();
+            CustomOptionSaver.PresetNames[1].Should().Be("First");
+            CustomOptionSaver.Save(reader).Should().BeTrue();
+            File.Delete(Path.Combine(dir.FullName, "Options.data"));
+            CustomOptionSaver.Save(reader).Should().BeFalse();
+            File.Exists(Path.Combine(dir.FullName, "Options.data")).Should().BeFalse();
+        }
+        finally
+        {
+            CustomOptionSaver.CurrentPreset = oldId;
+            CustomOptionSaver.presetNames = oldNames;
+            dir.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void ImportAndNormalPresetOperationsShareLockAndKeepImportedEntry()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var editor = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var importer = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var oldNames = CustomOptionSaver.presetNames;
+        int oldId = CustomOptionSaver.CurrentPreset;
+        try
+        {
+            var names = new Dictionary<int, string> { [0] = "Original" };
+            editor.SaveOptionData(1, 0, names);
+            editor.SavePresetSnapshot(0, new PresetSnapshot());
+            CustomOptionSaver.SaverLoad(editor);
+            var archive = CreatePresetArchive(editor.BuildOptionDataBytes(1, 0, names),
+                new Dictionary<int, byte[]> { [0] = CreatePresetRawData(new() { ["imported"] = 1 }) });
+            using (importer.AcquirePresetLock())
+            {
+                CustomOptionSaver.TryCreatePreset(1, "Copy", editor, out _).Should().BeFalse();
+                CustomOptionSaver.Save(editor).Should().BeFalse();
+                editor.PresetDataExists(1).Should().BeFalse();
+            }
+            int imported = PresetImportExportService.ImportPresetsArchive(archive, importer, names, 0, 1).ImportedPresetIds.Single();
+            CustomOptionSaver.Save(editor).Should().BeTrue();
+            editor.ReadPresetNamesForUpdate(1, 0).Should().ContainKey(imported);
+            CustomOptionSaver.TryCreatePreset(imported, "Copy", editor, out _).Should().BeTrue();
+            CustomOptionSaver.CurrentPreset.Should().NotBe(imported);
+            editor.LoadPresetSnapshot(imported).snapshot.Options.Should().ContainKey("imported");
+            editor.ReadPresetNamesForUpdate(1, CustomOptionSaver.CurrentPreset).Should().HaveCount(3);
+        }
+        finally
+        {
+            CustomOptionSaver.presetNames = oldNames;
+            CustomOptionSaver.CurrentPreset = oldId;
+            dir.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(true, 1)]
+    public void FailedFirstMetadataWriteRemovesNewBodies(bool create, int requested)
+    {
+        var inner = new FileOptionStorage(Directory.CreateTempSubdirectory(), "Options.data", "PresetOptions_");
+        var storage = new SaveOptionFailingStorage(inner) { FailCurrentSave = true };
+        var oldNames = CustomOptionSaver.presetNames;
+        int oldId = CustomOptionSaver.CurrentPreset;
+        try
+        {
+            CustomOptionSaver.presetNames = new();
+            CustomOptionSaver.CurrentPreset = 0;
+            CustomOptionSaver.SaverLoad(inner);
+            bool saved = create ? CustomOptionSaver.TryCreatePreset(requested, "First", storage, out _)
+                : CustomOptionSaver.Save(storage);
+            saved.Should().BeFalse();
+            inner.GetExistingPresetDataIds().Should().BeEmpty();
+            inner.LoadOptionData().success.Should().BeFalse();
+            CustomOptionSaver.Save(inner).Should().BeTrue();
+        }
+        finally
+        {
+            CustomOptionSaver.presetNames = oldNames;
+            CustomOptionSaver.CurrentPreset = oldId;
+        }
+    }
+
+    [Fact]
+    public void ImportRejectsConcurrentWriterAndPreservesItsNamesOnRetry()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var first = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var second = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var names = new Dictionary<int, string> { [0] = "First" };
+        var stale = new Dictionary<int, string>(names);
+        first.SaveOptionData(1, 0, names);
+        var archive = CreatePresetArchive(first.BuildOptionDataBytes(1, 0, names),
+            new Dictionary<int, byte[]> { [0] = CreatePresetRawData(new() { ["setting"] = 1 }) });
+        Action retry = () => PresetImportExportService.ImportPresetsArchive(archive, second, stale, 0, 1);
+        using (first.AcquirePresetLock())
+            retry.Should().Throw<PresetImportExportException>();
+        var imported = PresetImportExportService.ImportPresetsArchive(archive, first, names, 0, 1);
+        retry();
+        stale.Should().ContainKey(imported.ImportedPresetIds.Single());
+        second.ReadPresetNamesForUpdate(1, 0).Should().BeEquivalentTo(stale);
+        stale.Should().HaveCount(3);
+    }
+
+    [Fact]
+    public void MissingDirectoryFileProtectsExistingPresetUntilReload()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        storage.LoadOptionData().success.Should().BeFalse();
+        storage.SaveOptionData(1, 0);
+        var metadata = Path.Combine(dir.FullName, "Options.data");
+        var original = File.ReadAllBytes(metadata);
+        storage.SavePresetSnapshot(0, new PresetSnapshot { Options = new() { ["original"] = 1 } });
+        File.Delete(metadata);
+        Action load = () => storage.LoadOptionData();
+        load.Should().Throw<IOException>();
+        Action save = () => storage.SavePresetData(0, Array.Empty<CustomOption>());
+        save.Should().Throw<IOException>();
+        storage.LoadPresetSnapshot(0).snapshot.Options.Should().ContainKey("original");
+        File.WriteAllBytes(metadata, original);
+        storage.LoadOptionData().success.Should().BeTrue();
+        save.Should().NotThrow();
+    }
+
+    [Fact]
+    public void ExcessExclusivitySettingsLeaveReadablePresetIntact()
+    {
+        var storage = new FileOptionStorage(Directory.CreateTempSubdirectory(), "Options.data", "PresetOptions_");
+        var snapshot = new PresetSnapshot { HasExclusivitySettingsSection = true };
+        for (int i = 0; i < PresetRawDataLimits.MaxExclusivitySettings; i++)
+            snapshot.ExclusivitySettings.Add(new ExclusivitySettingSnapshot());
+        storage.SavePresetSnapshot(0, snapshot);
+        snapshot.ExclusivitySettings.Add(new ExclusivitySettingSnapshot());
+        Action save = () => storage.SavePresetSnapshot(0, snapshot);
+        save.Should().Throw<InvalidDataException>();
+        storage.LoadPresetSnapshot(0).snapshot.ExclusivitySettings.Should().HaveCount(PresetRawDataLimits.MaxExclusivitySettings);
+    }
+
+    [Fact]
+    public void RecoveryRequiresEveryFailedOptionalSectionEvenIfItsSavedListIsEmpty()
+    {
+        var sections = new[] { nameof(PresetSnapshot.ExclusivitySettings), nameof(PresetSnapshot.CategoryAssignFilters) };
+        var snapshot = new PresetSnapshot();
+        Action recover = () => CustomOptionSaver.RequireRecoverySections(snapshot, sections);
+        recover.Should().Throw<InvalidDataException>().WithMessage("*ExclusivitySettings*");
+        snapshot.HasExclusivitySettingsSection = true;
+        recover.Should().Throw<InvalidDataException>().WithMessage("*CategoryAssignFilters*");
+        snapshot.HasCategoryAssignFilterSection = true;
+        recover.Should().NotThrow();
+    }
+
+    [Fact]
+    public void RestoreContinuesAfterInvalidExclusivityRow()
+    {
+        var original = RoleOptionManager.LocalExclusivitySettings.ToList();
+        try
+        {
+            var snapshot = new PresetSnapshot
+            {
+                HasExclusivitySettingsSection = true,
+                ExclusivitySettings = new() { null!, new() { MaxAssign = 2, Roles = new() { "Crewmate" } } }
+            };
+            var failures = new List<string>();
+            PresetSnapshotRuntimeApplier.Apply(snapshot, (section, message) => failures.Add(message));
+            failures.Should().ContainSingle().Which.Should().Contain("ExclusivitySettings [1]");
+            RoleOptionManager.LocalExclusivitySettings.Should().ContainSingle().Which.MaxAssign.Should().Be(2);
+        }
+        finally
+        {
+            RoleOptionManager.ClearLocalExclusivitySettings();
+            RoleOptionManager.LocalExclusivitySettings.AddRange(original);
+        }
+    }
+
+    [Fact]
+    public void FailedRestoreContinuesWithLaterOptionsAndBlocksSavingUntilReload()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var oldNames = CustomOptionSaver.presetNames;
+        int oldId = CustomOptionSaver.CurrentPreset;
+        var field = typeof(OptionStorageTests).GetField("_dummyInt",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        var first = new CustomOptionIntAttribute("RestoreFailure", 0, 1, 1, 0);
+        var last = new CustomOptionIntAttribute("RestoreLater", 0, 1, 1, 0);
+        var firstOption = new CustomOption(first, field);
+        var lastOption = new CustomOption(last, field);
+        CustomOptionManager.CustomOptions.Add(firstOption);
+        CustomOptionManager.CustomOptions.Add(lastOption);
+        try
+        {
+            storage.SaveOptionData(1, 1, new Dictionary<int, string> { [1] = "A", [2] = "B" });
+            storage.SavePresetSnapshot(1, new PresetSnapshot());
+            storage.SavePresetSnapshot(2, new PresetSnapshot { Options = new() { [firstOption.Id] = 1 } });
+            CustomOptionSaver.SaverLoad(storage);
+            bool fail = true;
+            int laterCalls = 0;
+            first.ValueChanged += value =>
+            {
+                if (fail) throw new InvalidOperationException(value == 1 ? "target failure" : "original failure");
+            };
+            last.ValueChanged += _ => laterCalls++;
+            var bytes = storage.LoadPresetRawData(1).data;
+            CustomOptionSaver.TrySwitchPreset(2, storage, out string error).Should().BeFalse();
+            error.Should().Contain("target failure").And.Contain("original failure");
+            laterCalls.Should().Be(1);
+            CustomOptionSaver.Save(storage).Should().BeFalse();
+            storage.LoadPresetRawData(1).data.Should().Equal(bytes);
+            fail = false;
+            CustomOptionSaver.TrySwitchPreset(1, storage).Should().BeTrue();
+            CustomOptionSaver.Save(storage).Should().BeTrue();
+        }
+        finally
+        {
+            CustomOptionManager.CustomOptions.Remove(firstOption);
+            CustomOptionManager.CustomOptions.Remove(lastOption);
+            CustomOptionSaver.CurrentPreset = oldId;
+            CustomOptionSaver.presetNames = oldNames;
+            dir.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("checksum")]
+    [InlineData("apply")]
+    [InlineData("directory")]
+    public void SwitchFailureKeepsOriginalSelectionAndReportsTarget(string failure)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var oldNames = CustomOptionSaver.presetNames;
+        int oldId = CustomOptionSaver.CurrentPreset;
+        var groups = RoleOptionManager.LocalExclusivitySettings.ToList();
+        try
+        {
+            storage.SaveOptionData(1, 1, new Dictionary<int, string> { [1] = "A", [2] = "Target B" });
+            storage.SavePresetSnapshot(1, new PresetSnapshot());
+            CustomOptionSaver.SaverLoad(storage);
+            RoleOptionManager.ClearLocalExclusivitySettings();
+            RoleOptionManager.AddLocalExclusivitySetting(7, new[] { "Crewmate" });
+            IOptionStorage target = storage;
+            if (failure == "checksum")
+                storage.SavePresetRawData(2, new byte[] { 1, 0 });
+            if (failure == "apply" || failure == "directory")
+            {
+                var snapshot = new PresetSnapshot { HasExclusivitySettingsSection = true };
+                if (failure == "apply") snapshot.ExclusivitySettings.Add(null!);
+                target = new SaveOptionFailingStorage(storage) { Replacement = snapshot };
+            }
+            CustomOptionSaver.TrySwitchPreset(2, target, out string error).Should().BeFalse();
+            error.Should().Contain("Target B");
+            if (failure == "missing" || failure == "checksum") error.Should().Contain(failure);
+            if (failure == "directory") error.Should().Contain("Options.data save failed");
+            CustomOptionSaver.CurrentPreset.Should().Be(1);
+            RoleOptionManager.LocalExclusivitySettings.Should().ContainSingle().Which.MaxAssign.Should().Be(7);
+            storage.LoadOptionData().preset.Should().Be(1);
+        }
+        finally
+        {
+            CustomOptionSaver.CurrentPreset = oldId;
+            CustomOptionSaver.presetNames = oldNames;
+            RoleOptionManager.ClearLocalExclusivitySettings();
+            RoleOptionManager.LocalExclusivitySettings.AddRange(groups);
+            dir.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void ReplacementApplyFailurePreservesActiveBodyDirectoryAndUnsavedSettings()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var oldNames = CustomOptionSaver.presetNames;
+        int oldId = CustomOptionSaver.CurrentPreset;
+        var groups = RoleOptionManager.LocalExclusivitySettings.ToList();
+        try
+        {
+            var names = new Dictionary<int, string> { [1] = "A", [2] = "B" };
+            storage.SaveOptionData(1, 1, names);
+            storage.SavePresetSnapshot(1, new PresetSnapshot());
+            storage.SavePresetSnapshot(2, new PresetSnapshot());
+            CustomOptionSaver.SaverLoad(storage);
+            RoleOptionManager.ClearLocalExclusivitySettings();
+            RoleOptionManager.AddLocalExclusivitySetting(7, new[] { "Crewmate" });
+            var original = storage.LoadPresetRawData(1).data;
+            var broken = new SaveOptionFailingStorage(storage)
+            {
+                Replacement = new PresetSnapshot { HasExclusivitySettingsSection = true, ExclusivitySettings = new() { null! } }
+            };
+            CustomOptionSaver.RemovePreset(1, broken).Should().NotBeNull();
+            broken.DeletedPresetIds.Should().BeEmpty();
+            CustomOptionSaver.CurrentPreset.Should().Be(1);
+            CustomOptionSaver.presetNames.Should().BeEquivalentTo(names);
+            RoleOptionManager.LocalExclusivitySettings.Should().ContainSingle().Which.MaxAssign.Should().Be(7);
+            storage.LoadPresetRawData(1).data.Should().Equal(original);
+            storage.LoadOptionData().preset.Should().Be(1);
+            CustomOptionSaver.presetNames.Should().BeEquivalentTo(names);
+        }
+        finally
+        {
+            CustomOptionSaver.CurrentPreset = oldId;
+            CustomOptionSaver.presetNames = oldNames;
+            RoleOptionManager.ClearLocalExclusivitySettings();
+            RoleOptionManager.LocalExclusivitySettings.AddRange(groups);
+            dir.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void SwitchingAwayFromReadOnlyPresetPreservesEditsOnFailure()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var path = Path.Combine(dir.FullName, "PresetOptions_1.data");
+        var previousNames = CustomOptionSaver.presetNames;
+        int previousId = CustomOptionSaver.CurrentPreset;
+        var originalGroups = RoleOptionManager.LocalExclusivitySettings.ToList();
+        try
+        {
+            RoleOptionManager.ClearLocalExclusivitySettings();
+            storage.SavePresetSnapshot(1, new PresetSnapshot());
+            storage.SavePresetSnapshot(2, new PresetSnapshot());
+            File.SetAttributes(path, FileAttributes.ReadOnly);
+            storage.SaveOptionData(1, 2, new Dictionary<int, string> { [1] = "A", [2] = "B" });
+            CustomOptionSaver.SaverLoad(storage);
+            var originalBytes = File.ReadAllBytes(path);
+            CustomOptionSaver.RemovePreset(1, storage).Should().NotBeNull();
+            storage.LoadOptionData().preset.Should().Be(2);
+            CustomOptionSaver.presetNames.Should().ContainKey(1);
+            CustomOptionSaver.TrySwitchPreset(1, storage).Should().BeTrue();
+            CustomOptionSaver.RemovePreset(1, storage).Should().NotBeNull();
+            storage.LoadOptionData().preset.Should().Be(1);
+            CustomOptionSaver.presetNames.Should().ContainKey(1);
+            CustomOptionSaver.TryCreatePreset(3, "Copy", new SaveOptionFailingStorage(storage), out var error).Should().BeFalse();
+            error.Should().NotBeNullOrEmpty();
+            storage.PresetDataExists(3).Should().BeFalse();
+            CustomOptionSaver.TrySwitchPreset(2, storage).Should().BeTrue();
+            CustomOptionSaver.TrySwitchPreset(1, storage).Should().BeTrue();
+            RoleOptionManager.AddLocalExclusivitySetting(1, new[] { "Crewmate" });
+            CustomOptionSaver.TrySwitchPreset(2, storage).Should().BeFalse();
+            CustomOptionSaver.CurrentPreset.Should().Be(1);
+            RoleOptionManager.LocalExclusivitySettings.Should().ContainSingle();
+            CustomOptionSaver.presetNames.Remove(1);
+            string defaultName = CustomOptionSaver.GetPresetName(1);
+            CustomOptionSaver.TryCreatePreset(3, "Copy", storage, out error).Should().BeTrue();
+            storage.LoadPresetSnapshot(3).snapshot.ExclusivitySettings.Should().ContainSingle();
+            File.ReadAllBytes(path).Should().Equal(originalBytes);
+            storage.LoadOptionData().preset.Should().Be(3);
+            CustomOptionSaver.presetNames[1].Should().Be(defaultName);
+            CustomOptionSaver.TrySwitchPreset(1, storage).Should().BeTrue();
+        }
+        finally
+        {
+            CustomOptionSaver.CurrentPreset = previousId;
+            CustomOptionSaver.presetNames = previousNames;
+            RoleOptionManager.ClearLocalExclusivitySettings();
+            RoleOptionManager.LocalExclusivitySettings.AddRange(originalGroups);
+            if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal);
+            dir.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void OversizedSnapshotPreservesPreviousFile()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+            storage.SavePresetSnapshot(1, new PresetSnapshot());
+            var original = storage.LoadPresetRawData(1).data;
+            var snapshot = new PresetSnapshot();
+            snapshot.Options.Add(new string('x', PresetImportExportService.MaxPresetEntryBytes), 1);
+            Action save = () => storage.SavePresetSnapshot(1, snapshot);
+            save.Should().Throw<PresetImportExportException>();
+            storage.LoadPresetRawData(1).data.Should().Equal(original);
+            dir.GetFiles("*.tmp").Should().BeEmpty();
+        }
+        finally
+        {
+            dir.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void ReadOnlyPresetLoadsThroughNormalReader()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(dir.FullName, "PresetOptions_7.data");
+        try
+        {
+            var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+            storage.SavePresetSnapshot(7, new PresetSnapshot { Options = new() { ["example"] = 1 } });
+            File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
+            storage.LoadPresetSnapshot(7).snapshot.Options["example"].Should().Be(1);
+        }
+        finally
+        {
+            if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal);
+            dir.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData("2147483647")]
+    [InlineData("-1")]
+    [InlineData("2147483648")]
+    [InlineData("-2147483649")]
+    public void InvalidBodyIdInFirstImportLeavesStorageEmpty(string id)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var previousNames = CustomOptionSaver.presetNames;
+        try
+        {
+            int current = CustomOptionSaver.CurrentPreset;
+            CustomOptionSaver.presetNames = new() { [current] = "Original" };
+            var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+            var archive = CreateArchiveWithEntries(new Dictionary<string, byte[]>
+            {
+                [PresetImportExportService.OptionsArchivePath] = storage.BuildOptionDataBytes(1, 0, new Dictionary<int, string>()),
+                [$"SuperNewRolesNext/SaveData/PresetOptions_{id}.data"] = CreatePresetRawData(new())
+            });
+            Action import = () => CustomOptionSaver.ImportPresetsArchive(archive, storage);
+            import.Should().Throw<PresetImportExportException>().WithMessage("*Invalid preset ID*");
+            dir.GetFiles().Should().BeEmpty();
+            CustomOptionSaver.presetNames.Should().ContainSingle().Which.Value.Should().Be("Original");
+        }
+        finally
+        {
+            CustomOptionSaver.presetNames = previousNames;
+            dir.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData("0000000002000000000000000141000000000142", "Duplicate preset ID")]
+    [InlineData("FFFFFFFF00000000", "Invalid preset ID")]
+    [InlineData("0000000001000000FFFFFF7F0141", "Invalid preset ID")]
+    [InlineData("00000000010000000000000001FF", "invalid UTF-8")]
+    [InlineData("0000000001000000000000008080808010", "length is invalid")]
+    public void CorruptDirectoryIsRejectedBeforeImport(string directoryHex, string reason)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+            var names = new Dictionary<int, string> { [0] = "Original" };
+            var options = Convert.FromHexString("010101" + directoryHex);
+            var archive = CreatePresetArchive(options, new Dictionary<int, byte[]> { [0] = CreatePresetRawData(new()) });
+            Action import = () => PresetImportExportService.ImportPresetsArchive(archive, storage, names, 0, 1);
+            import.Should().Throw<PresetImportExportException>().WithMessage($"*{reason}*");
+            names.Should().ContainSingle().Which.Value.Should().Be("Original");
+            dir.GetFiles().Should().BeEmpty();
+        }
+        finally
+        {
+            dir.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void RawPresetReadAcceptsSizeLimitAndRejectsOneByteMore()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+            var path = Path.Combine(dir.FullName, "PresetOptions_7.data");
+            int limit = PresetImportExportService.MaxPresetEntryBytes;
+            using (var file = File.Create(path))
+            {
+                file.SetLength(limit);
+                file.WriteByte(1);
+                file.WriteByte(0); // Invalid checksum allows checking that the reader reached parsing.
+            }
+            storage.LoadPresetSnapshot(7).success.Should().BeFalse();
+            storage.LoadPresetRawData(7).data.Length.Should().Be(limit);
+            using (var file = File.OpenWrite(path))
+                file.SetLength(limit + 1);
+            Action read = () => storage.LoadPresetRawData(7);
+            read.Should().Throw<PresetImportExportException>();
+            Action load = () => storage.LoadPresetSnapshot(7);
+            load.Should().Throw<PresetImportExportException>();
+        }
+        finally
+        {
+            dir.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void WindowsDialogReportsFailureOnceAfterYield()
+    {
+        System.Collections.IEnumerator FailAfterSelection(Action<PresetFilePickerResult> finish)
+        {
+            yield return null;
+            throw new InvalidOperationException("Could not update export UI");
+        }
+        var results = new List<PresetFilePickerResult>();
+        var dialog = WindowsPresetFilePicker.WatchDialog(FailAfterSelection, results.Add);
+        dialog.MoveNext().Should().BeTrue();
+        dialog.MoveNext().Should().BeFalse();
+        dialog.MoveNext().Should().BeFalse();
+        results.Should().ContainSingle();
+        results[0].Status.Should().Be(PresetFilePickerStatus.Error);
+        results[0].ErrorMessage.Should().Be("Could not update export UI");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PendingPickerBlocksBothOperationsBeforeCreatingArchive(bool importFirst)
+    {
+        var picker = new FakePresetFilePicker { DeferCompletion = true };
+        int archives = 0;
+        void Export() => PresetFilePickerWorkflow.Export(picker, "backup", () =>
+        {
+            archives++;
+            return Array.Empty<byte>();
+        }, () => { }, _ => { }, ex => throw ex);
+        void Import() => PresetFilePickerWorkflow.Import(picker, _ => throw new InvalidOperationException(),
+            _ => { }, _ => { }, ex => throw ex);
+
+        if (importFirst) Import(); else Export();
+        try
+        {
+            Export();
+            Import();
+            archives.Should().Be(importFirst ? 0 : 1);
+            (picker.ImportCalls + picker.ExportCalls).Should().Be(1);
+        }
+        finally
+        {
+            picker.CompletePending(PresetFilePickerResult.Cancelled());
+        }
+        Export();
+        picker.CompletePending(PresetFilePickerResult.Success());
+        archives.Should().Be(importFirst ? 1 : 2);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ImportNeverCombinesDifferentSaveDataFolders(bool secondList)
+    {
+        var storage = new FileOptionStorage(Directory.CreateTempSubdirectory(), "Options.data", "PresetOptions_");
+        var names = new Dictionary<int, string>();
+        var options = storage.BuildOptionDataBytes(1, 0, new Dictionary<int, string> { [0] = "A" });
+        var entries = new Dictionary<string, byte[]>
+        {
+            ["A/SaveData/Options.data"] = options,
+            ["B/SaveData/PresetOptions_0.data"] = CreatePresetRawData(new() { ["wrong"] = 1 })
+        };
+        if (secondList)
+        {
+            entries["B/SaveData/Options.data"] = options;
+            entries["A/SaveData/PresetOptions_0.data"] = CreatePresetRawData(new());
+        }
+        Action import = () => PresetImportExportService.ImportPresetsArchive(CreateArchiveWithEntries(entries), storage, names, 0, 1);
+        import.Should().Throw<PresetImportExportException>().WithMessage(secondList ? "*Multiple*" : "*missing*");
+        names.Should().BeEmpty();
+        storage.GetExistingPresetDataIds().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void InterruptedBackupWriteKeepsExistingArchive()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(dir.FullName, "backup.snrpresets");
+            File.WriteAllBytes(path, new byte[] { 1, 2 });
+            Action export = () => FileOptionStorage.WriteAtomically(path, stream =>
+            {
+                stream.WriteByte(3);
+                throw new IOException("Write interrupted");
+            });
+            export.Should().Throw<IOException>();
+            File.ReadAllBytes(path).Should().Equal(1, 2);
+            dir.GetFiles("*.tmp").Should().BeEmpty();
+        }
+        finally
+        {
+            dir.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(int.MaxValue)]
+    public void InvalidCurrentIdKeepsMetadataWriteProtected(int invalidId)
+    {
+        var storage = new FileOptionStorage(Directory.CreateTempSubdirectory(), "Options.data", "PresetOptions_");
+        storage.SaveOptionData(1, invalidId, new Dictionary<int, string>());
+        Action load = () => storage.LoadOptionData();
+        load.Should().Throw<InvalidDataException>();
+        Action save = () => storage.SaveOptionData(1, 0);
+        save.Should().Throw<IOException>();
+    }
+
+    [Fact]
+    public void FirstImportKeepsOriginalSelectableAndFitsDuplicateNameWithinLimit()
+    {
+        var storage = new FileOptionStorage(Directory.CreateTempSubdirectory(), "Options.data", "PresetOptions_");
+        storage.SavePresetSnapshot(0, new PresetSnapshot { Options = new() { ["original"] = 1 } });
+        var original = new string('a', 128);
+        storage.SaveOptionData(1, 0, new Dictionary<int, string>());
+        var archive = CreatePresetArchive(storage.BuildOptionDataBytes(1, 0, new Dictionary<int, string> { [0] = original }),
+            new Dictionary<int, byte[]> { [0] = CreatePresetRawData(new() { ["new"] = 2 }) });
+        var names = new Dictionary<int, string>();
+        PresetImportExportService.ImportPresetsArchive(archive, storage, names, 0, 1, original);
+        names[0].Should().Be(original);
+        names[1].Should().Be(original[..124] + " (2)");
+        storage.LoadPresetSnapshot(0).snapshot.Options.Should().ContainKey("original");
+    }
+
+    [Fact]
+    public void ImportRejectsUnsupportedArchiveVersionBeforeWriting()
+    {
+        var storage = new FileOptionStorage(Directory.CreateTempSubdirectory(), "Options.data", "PresetOptions_");
+        var names = new Dictionary<int, string>();
+        var archive = CreatePresetArchive(storage.BuildOptionDataBytes(2, 0, names),
+            new Dictionary<int, byte[]> { [0] = CreatePresetRawData(new()) });
+        Action import = () => PresetImportExportService.ImportPresetsArchive(archive, storage, names, 0, 1);
+        import.Should().Throw<PresetImportExportException>().WithMessage("*version*");
+        storage.GetExistingPresetDataIds().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void MissingActivePresetDoesNotOverwriteAnotherBeforeRecovery()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var previousNames = CustomOptionSaver.presetNames;
+        int previousId = CustomOptionSaver.CurrentPreset;
+        try
+        {
+            storage.SavePresetSnapshot(0, new PresetSnapshot { Options = new() { ["original"] = 1 } });
+            storage.SaveOptionData(1, 3, new Dictionary<int, string> { [0] = "Good", [3] = "Missing" });
+            CustomOptionSaver.SaverLoad(storage);
+            CustomOptionSaver.CurrentPreset.Should().Be(3);
+            CustomOptionSaver.Save(storage).Should().BeFalse();
+            var backup = CustomOptionSaver.ExportSelectedPresetsArchive(new[] { 0 }, storage);
+            ReadArchiveEntries(backup).Should().ContainKey("SuperNewRolesNext/SaveData/PresetOptions_0.data");
+            CustomOptionSaver.TrySwitchPreset(3, storage).Should().BeFalse();
+            CustomOptionSaver.TrySwitchPreset(0, storage).Should().BeTrue();
+            storage.LoadPresetSnapshot(0).snapshot.Options.Should().ContainKey("original");
+            storage.PresetDataExists(3).Should().BeFalse();
+            storage.LoadOptionData().preset.Should().Be(0);
+        }
+        finally
+        {
+            CustomOptionSaver.presetNames = previousNames;
+            CustomOptionSaver.CurrentPreset = previousId;
+            dir.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void UnsupportedVersionDoesNotPublishNamesOrAllowSaving()
+    {
+        var storage = new FileOptionStorage(Directory.CreateTempSubdirectory(), "Options.data", "PresetOptions_");
+        var previous = new Dictionary<int, string>(CustomOptionSaver.presetNames);
+        storage.SaveOptionData(2, 3, new Dictionary<int, string> { [3] = "Future" });
+        storage.LoadOptionData().success.Should().BeFalse();
+        CustomOptionSaver.presetNames.Should().BeEquivalentTo(previous);
+        Action save = () => storage.SaveOptionData(1, 0);
+        save.Should().Throw<IOException>();
+    }
+
+    [Fact]
+    public void ExportReportsNameOfCorruptPreset()
+    {
+        var storage = new FileOptionStorage(Directory.CreateTempSubdirectory(), "Options.data", "PresetOptions_");
+        storage.SavePresetRawData(2, new byte[] { 1, 2 });
+        Action export = () => PresetImportExportService.ExportPresetArchive(storage, new[] { 2 }, _ => "Broken", 2, 1);
+        export.Should().Throw<PresetImportExportException>().WithMessage("*Broken*2*");
+    }
+
+    [Fact]
+    public void RemovePresetDeletesBodyOnlyAfterListCommit()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        int active = CustomOptionSaver.CurrentPreset;
+        int removed = active == 1 ? 2 : 1;
+        var previousNames = CustomOptionSaver.presetNames;
+        try
+        {
+            CustomOptionSaver.presetNames = new() { [active] = "Active", [removed] = "Removed" };
+            storage.SavePresetSnapshot(removed, new PresetSnapshot());
+            storage.SaveOptionData(1, active);
+            CustomOptionSaver.RemovePreset(removed, new SaveOptionFailingStorage(storage));
+            CustomOptionSaver.PresetNames.Should().ContainKey(removed);
+            storage.PresetDataExists(removed).Should().BeTrue();
+            CustomOptionSaver.RemovePreset(removed, storage);
+            CustomOptionSaver.PresetNames.Should().NotContainKey(removed);
+            storage.PresetDataExists(removed).Should().BeFalse();
+        }
+        finally
+        {
+            CustomOptionSaver.presetNames = previousNames;
+            dir.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void FailedPresetWritePreservesPreviousFile()
+    {
+        var dir = new DirectoryInfo(Path.Combine(Path.GetTempPath(), "snr-tests-" + Guid.NewGuid().ToString("N")));
+        var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        storage.SavePresetSnapshot(1, new PresetSnapshot { Options = new() { ["previous"] = 1 } });
+        var path = Path.Combine(dir.FullName, "PresetOptions_1.data");
+        var previous = File.ReadAllBytes(path);
+
+        IEnumerable<CustomOption> BrokenOptions()
+        {
+            yield return null!;
+        }
+        Action save = () => storage.SavePresetData(1, BrokenOptions());
+        save.Should().Throw<NullReferenceException>();
+        File.ReadAllBytes(path).Should().Equal(previous);
+        dir.GetFiles("*.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
     public void RoleOptionManager_ExclusivitySettings_SeparatesLocalAndHostStorage()
     {
         RoleOptionManager.ClearLocalExclusivitySettings();
@@ -238,6 +1027,25 @@ public class OptionStorageTests
         snapshot.HasExclusivitySettingsSection.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FileOptionStorage_SavePresetSnapshot_PreservesEmptyOrMissingCategorySection(bool present)
+    {
+        var tempDir = new DirectoryInfo(Path.Combine(Path.GetTempPath(), "snr-tests-" + Guid.NewGuid().ToString("N")));
+        var storage = new FileOptionStorage(tempDir, "Options.data", "PresetOptions_");
+        storage.SavePresetSnapshot(1, new PresetSnapshot
+        {
+            HasExclusivitySettingsSection = true,
+            HasCategoryAssignFilterSection = present
+        });
+
+        var (ok, snapshot) = storage.LoadPresetSnapshot(1);
+        ok.Should().BeTrue();
+        snapshot.HasCategoryAssignFilterSection.Should().Be(present);
+        snapshot.CategoryAssignFilters.Should().BeEmpty();
+    }
+
     [Fact]
     public void FileOptionStorage_LoadPresetData_LegacyPresetWithoutExclusivitySection_PreservesRuntimeExclusivity()
     {
@@ -327,7 +1135,7 @@ public class OptionStorageTests
     }
 
     [Fact]
-    public void PresetImportExportService_ExportPresetArchive_SkipsMissingPresetIds()
+    public void PresetImportExportService_ExportPresetArchive_ReportsMissingSelection()
     {
         var tempDir = new DirectoryInfo(Path.Combine(Path.GetTempPath(), "snr-tests-" + Guid.NewGuid().ToString("N")));
         var storage = new FileOptionStorage(tempDir, "Options.data", "PresetOptions_");
@@ -336,19 +1144,13 @@ public class OptionStorageTests
 
         storage.SavePresetSnapshot(0, new PresetSnapshot { Options = new Dictionary<string, byte> { ["a"] = 1 } });
 
-        byte[] archiveBytes = PresetImportExportService.ExportPresetArchive(
+        Action export = () => PresetImportExportService.ExportPresetArchive(
             storage,
             new[] { 0, 5 },
             id => names[id],
             currentPreset: 5,
             currentVersion: 1);
-        var entries = ReadArchiveEntries(archiveBytes);
-        var optionsData = ReadOptionsDataForTest(entries[PresetImportExportService.OptionsArchivePath]);
-
-        entries.Should().ContainKey("SuperNewRolesNext/SaveData/PresetOptions_0.data");
-        entries.Should().NotContainKey("SuperNewRolesNext/SaveData/PresetOptions_5.data");
-        optionsData.CurrentPreset.Should().Be(0);
-        optionsData.Names.Should().ContainSingle().Which.Should().Be(new KeyValuePair<int, string>(0, "Default"));
+        export.Should().Throw<PresetImportExportException>().WithMessage("*Missing*5*");
     }
 
     [Fact]
@@ -406,6 +1208,7 @@ public class OptionStorageTests
         var storage = new FileOptionStorage(tempDir, "Options.data", "PresetOptions_");
         storage.EnsureStorageExists();
         var names = new Dictionary<int, string> { [0] = "Imported" };
+        storage.SaveOptionData(1, 0, names);
         storage.SavePresetSnapshot(0, new PresetSnapshot { Options = new Dictionary<string, byte> { ["existing"] = 1 } });
         byte[] archiveBytes = CreatePresetArchive(
             storage.BuildOptionDataBytes(1, 4, new Dictionary<int, string> { [4] = "Imported" }),
@@ -425,6 +1228,7 @@ public class OptionStorageTests
         var storage = new FileOptionStorage(tempDir, "Options.data", "PresetOptions_");
         storage.EnsureStorageExists();
         var names = new Dictionary<int, string> { [CustomOptionSaver.MaxPresetCount - 1] = "Last" };
+        storage.SaveOptionData(1, 0, names);
         storage.SavePresetSnapshot(CustomOptionSaver.MaxPresetCount - 1, new PresetSnapshot { Options = new Dictionary<string, byte> { ["last"] = 1 } });
         byte[] archiveBytes = CreatePresetArchive(
             storage.BuildOptionDataBytes(1, 3, new Dictionary<int, string> { [3] = "Imported" }),
@@ -433,7 +1237,7 @@ public class OptionStorageTests
         var result = PresetImportExportService.ImportPresetsArchive(archiveBytes, storage, names, currentPreset: 0, currentVersion: 1);
 
         int importedId = result.ImportedPresetIds.Single();
-        importedId.Should().Be(0);
+        importedId.Should().Be(1);
         importedId.Should().BeLessThan(CustomOptionSaver.MaxPresetCount);
         names.Should().NotContainKey(CustomOptionSaver.MaxPresetCount);
         names.Should().ContainKey(importedId).WhoseValue.Should().Be("Imported");
@@ -456,7 +1260,8 @@ public class OptionStorageTests
         var result = PresetImportExportService.ImportPresetsArchive(archiveBytes, storage, names, currentPreset: 0, currentVersion: 1);
 
         int importedId = result.ImportedPresetIds.Single();
-        importedId.Should().Be(0);
+        importedId.Should().Be(1);
+        storage.SavePresetSnapshot(0, new PresetSnapshot());
         names.Should().ContainKey(importedId).WhoseValue.Should().Be("Preset 1");
         storage.LoadPresetSnapshot(importedId).snapshot.Options.Should().ContainKey("unnamed").WhoseValue.Should().Be(4);
     }
@@ -811,11 +1616,34 @@ public class OptionStorageTests
             bw.Write((byte)6); // チェックサム不一致(random^2 と異なる) => 失敗になる
         }
 
+        var previousNames = new Dictionary<int, string>(CustomOptionSaver.presetNames);
         var (ok, _, _) = storage.LoadOptionData();
-        // 目的: チェックサム不一致で読み込みが失敗すること
         ok.Should().BeFalse(); // チェックサム不一致で失敗
-        // 目的: 読込失敗時にプリセット名がクリアされること
-        CustomOptionSaver.presetNames.Should().BeEmpty(); // 読込失敗時はプリセット名がクリアされる
+        CustomOptionSaver.presetNames.Should().BeEquivalentTo(previousNames);
+        Action save = () => storage.SaveOptionData(1, 0);
+        save.Should().Throw<IOException>();
+    }
+
+    [Fact]
+    public void TruncatedPresetListPreservesNamesAndBlocksWritesUntilReload()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var names = new Dictionary<int, string> { [0] = "First", [1] = "Second" };
+        var complete = storage.BuildOptionDataBytes(1, 0, names);
+        var path = Path.Combine(dir.FullName, "Options.data");
+        var truncated = complete[..^1];
+        File.WriteAllBytes(path, truncated);
+        var previousNames = new Dictionary<int, string>(CustomOptionSaver.presetNames);
+        Action load = () => storage.LoadOptionData();
+        load.Should().Throw<IOException>();
+        CustomOptionSaver.presetNames.Should().BeEquivalentTo(previousNames);
+        Action save = () => storage.SaveOptionData(1, 0);
+        save.Should().Throw<IOException>();
+        File.ReadAllBytes(path).Should().Equal(truncated);
+        File.WriteAllBytes(path, complete);
+        storage.LoadOptionData().success.Should().BeTrue();
+        save.Should().NotThrow();
     }
 
     private static byte[] CreatePresetRawData(Dictionary<string, byte> options)
@@ -1011,6 +1839,8 @@ public class OptionStorageTests
 
     private sealed class FakePresetFilePicker : IPresetFilePicker
     {
+        public bool DeferCompletion { get; init; }
+        public Action<PresetFilePickerResult> CompletePending { get; private set; } = null!;
         public PresetFilePickerResult ExportResult { get; init; } = PresetFilePickerResult.Success();
         public PresetFilePickerResult ImportResult { get; init; } = PresetFilePickerResult.Success();
         public int ExportCalls { get; private set; }
@@ -1024,19 +1854,23 @@ public class OptionStorageTests
             ExportDefaultFileName = defaultFileName;
             ExportContents = contents ?? Array.Empty<byte>();
             onBeforeWrite?.Invoke();
-            onComplete(ExportResult);
+            if (DeferCompletion) CompletePending = onComplete;
+            else onComplete(ExportResult);
         }
 
         public void Import(Action<PresetFilePickerResult> onComplete)
         {
             ImportCalls++;
-            onComplete(ImportResult);
+            if (DeferCompletion) CompletePending = onComplete;
+            else onComplete(ImportResult);
         }
     }
 
     private sealed class SaveOptionFailingStorage : IOptionStorage
     {
         private readonly FileOptionStorage _inner;
+        public PresetSnapshot? Replacement { get; init; }
+        public bool FailCurrentSave { get; init; }
         public List<int> DeletedPresetIds { get; } = new();
 
         public SaveOptionFailingStorage(FileOptionStorage inner)
@@ -1047,13 +1881,17 @@ public class OptionStorageTests
         public void EnsureStorageExists() => _inner.EnsureStorageExists();
         public (bool success, byte version, int preset) LoadOptionData() => _inner.LoadOptionData();
         public (bool success, Dictionary<string, byte> options) LoadPresetData(int preset) => _inner.LoadPresetData(preset);
-        public (bool success, PresetSnapshot snapshot) LoadPresetSnapshot(int preset) => _inner.LoadPresetSnapshot(preset);
+        public (bool success, PresetSnapshot snapshot) LoadPresetSnapshot(int preset)
+            => Replacement == null ? _inner.LoadPresetSnapshot(preset) : (true, Replacement);
         public (bool success, byte[] data) LoadPresetRawData(int preset) => _inner.LoadPresetRawData(preset);
         public (bool success, Dictionary<int, string> names) LoadPresetNames() => _inner.LoadPresetNames();
         public byte[] BuildOptionDataBytes(byte version, int preset, IReadOnlyDictionary<int, string> presetNames)
             => _inner.BuildOptionDataBytes(version, preset, presetNames);
         public void SaveOptionData(byte version, int preset)
-            => throw new IOException("Options.data save failed.");
+        {
+            if (FailCurrentSave) throw new IOException("Options.data save failed.");
+            _inner.SaveOptionData(version, preset);
+        }
         public void SaveOptionData(byte version, int preset, IReadOnlyDictionary<int, string> presetNames)
             => throw new IOException("Options.data save failed.");
         public void SavePresetData(int preset, IEnumerable<CustomOption> options) => _inner.SavePresetData(preset, options);
@@ -1066,6 +1904,7 @@ public class OptionStorageTests
             _inner.DeletePresetRawData(preset);
         }
 
+        public bool IsPresetReadOnly(int preset) => _inner.IsPresetReadOnly(preset);
         public bool PresetDataExists(int preset) => _inner.PresetDataExists(preset);
         public IReadOnlyCollection<int> GetExistingPresetDataIds() => _inner.GetExistingPresetDataIds();
     }

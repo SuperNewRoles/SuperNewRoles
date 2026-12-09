@@ -52,12 +52,10 @@ public class CustomOptionTests
         // 目的: バッキングフィールドも 6 に更新
         DummyOptions.Level.Should().Be(6);
 
-        // 範囲外のインデックス指定は0(最小)にフォールバックすること
+        // 範囲外のインデックスは定義された既定値に戻す。
         option.UpdateSelection(200);
-        // 目的: 範囲外指定は 0 にフォールバック
-        option.Selection.Should().Be(0);
-        // 目的: バッキングフィールドも 0 に更新
-        DummyOptions.Level.Should().Be(0);
+        option.Selection.Should().Be(option.DefaultSelection);
+        DummyOptions.Level.Should().Be(4);
     }
 
     // 目的: 親の特定値（false）時のみ子が表示される指定が機能することを検証

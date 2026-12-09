@@ -1,3 +1,4 @@
+using BepInEx.Unity.IL2CPP.Utils.Collections;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -49,6 +50,8 @@ public interface IPresetFilePicker
 
 public static class PresetFilePickerWorkflow
 {
+    // Both entry points and picker callbacks run on the game thread.
+    private static bool operationPending;
     public static void Export(
         IPresetFilePicker filePicker,
         string defaultFileName,
@@ -67,11 +70,14 @@ public static class PresetFilePickerWorkflow
         Action<string> onNotCompleted,
         Action<Exception> onFailed)
     {
+        if (operationPending) return;
+        operationPending = true;
         try
         {
             byte[] contents = createContents();
             filePicker.Export(defaultFileName, contents, result =>
             {
+                operationPending = false;
                 if (result.Status == PresetFilePickerStatus.Cancelled)
                 {
                     onNotCompleted(string.Empty);
@@ -88,6 +94,7 @@ public static class PresetFilePickerWorkflow
         }
         catch (Exception ex)
         {
+            operationPending = false;
             onFailed(ex);
         }
     }
@@ -99,10 +106,13 @@ public static class PresetFilePickerWorkflow
         Action<string> onNotCompleted,
         Action<Exception> onFailed)
     {
+        if (operationPending) return;
+        operationPending = true;
         try
         {
             filePicker.Import(result =>
             {
+                operationPending = false;
                 if (result.Status == PresetFilePickerStatus.Cancelled)
                     return;
                 if (result.Status == PresetFilePickerStatus.Error)
@@ -123,6 +133,7 @@ public static class PresetFilePickerWorkflow
         }
         catch (Exception ex)
         {
+            operationPending = false;
             onFailed(ex);
         }
     }
@@ -156,66 +167,88 @@ internal sealed class WindowsPresetFilePicker : IPresetFilePicker
     // 対話的なファイル選択を想定し、無期限待ちは避けつつ十分な猶予を確保する。
     private const int DialogTimeoutMilliseconds = 30 * 60 * 1000;
 
-    public void Export(string defaultFileName, byte[] contents, Action<PresetFilePickerResult> onComplete, Action onBeforeWrite = null)
-    {
-        try
-        {
-            if (!TryGetSavePath(defaultFileName, out string path, out string dialogError))
-            {
-                onComplete(string.IsNullOrEmpty(dialogError)
-                    ? PresetFilePickerResult.Cancelled()
-                    : PresetFilePickerResult.Error(dialogError));
-                return;
-            }
+    private static bool dialogOpen;
 
+    public void Export(string defaultFileName, byte[] contents, Action<PresetFilePickerResult> onComplete, Action onBeforeWrite = null)
+        => OpenDialog(BuildSaveDialogScript(defaultFileName), path =>
+        {
             if (string.IsNullOrWhiteSpace(Path.GetExtension(path)))
                 path += ".snrpresets";
+            FileOptionStorage.WriteAtomically(path, stream => stream.Write(contents));
+            return PresetFilePickerResult.Success();
+        }, onComplete, onBeforeWrite);
 
-            onBeforeWrite?.Invoke();
-            new LateTask(() =>
+    public void Import(Action<PresetFilePickerResult> onComplete)
+        => OpenDialog(BuildOpenDialogScript(), path =>
+            PresetFilePickerResult.Success(PresetImportExportService.ReadArchiveFileBytes(path)), onComplete);
+
+    private static void OpenDialog(string script, Func<string, PresetFilePickerResult> handlePath,
+        Action<PresetFilePickerResult> onComplete, Action onBeforeWrite = null)
+    {
+        if (dialogOpen)
+        {
+            onComplete(PresetFilePickerResult.Error("A preset file dialog is already open."));
+            return;
+        }
+        dialogOpen = true;
+        try
+        {
+            ModManager.Instance.StartCoroutine(WatchDialog(RunDialog, onComplete).WrapToIl2Cpp());
+        }
+        catch
+        {
+            dialogOpen = false;
+            throw;
+        }
+
+        System.Collections.IEnumerator RunDialog(Action<PresetFilePickerResult> finish)
+        {
+            var dialog = System.Threading.Tasks.Task.Run(() =>
+            {
+                bool selected = TryRunDialog(script, out var path, out var error);
+                return (selected, path, error);
+            });
+            while (!dialog.IsCompleted) yield return null;
+            var (selected, path, error) = dialog.GetAwaiter().GetResult();
+            if (selected)
+            {
+                onBeforeWrite?.Invoke();
+                var fileTask = System.Threading.Tasks.Task.Run(() => handlePath(path));
+                while (!fileTask.IsCompleted) yield return null;
+                finish(fileTask.GetAwaiter().GetResult());
+            }
+            else
+                finish(string.IsNullOrEmpty(error) ? PresetFilePickerResult.Cancelled() : PresetFilePickerResult.Error(error));
+        }
+    }
+
+    internal static System.Collections.IEnumerator WatchDialog(
+        Func<Action<PresetFilePickerResult>, System.Collections.IEnumerator> runDialog, Action<PresetFilePickerResult> onComplete)
+    {
+        PresetFilePickerResult result = PresetFilePickerResult.Error("File dialog interrupted.");
+        var steps = runDialog(value => result = value);
+        try
+        {
+            while (true)
             {
                 try
                 {
-                    File.WriteAllBytes(path, contents ?? Array.Empty<byte>());
-                    onComplete(PresetFilePickerResult.Success());
+                    if (!steps.MoveNext()) break;
                 }
                 catch (Exception ex)
                 {
-                    onComplete(PresetFilePickerResult.Error(ex.Message));
+                    result = PresetFilePickerResult.Error(ex.Message);
+                    break;
                 }
-            }, 0.05f, "WritePresetExportFile", false);
-        }
-        catch (Exception ex)
-        {
-            onComplete(PresetFilePickerResult.Error(ex.Message));
-        }
-    }
-
-    public void Import(Action<PresetFilePickerResult> onComplete)
-    {
-        try
-        {
-            if (!TryGetOpenPath(out string path, out string dialogError))
-            {
-                onComplete(string.IsNullOrEmpty(dialogError)
-                    ? PresetFilePickerResult.Cancelled()
-                    : PresetFilePickerResult.Error(dialogError));
-                return;
+                yield return null;
             }
-
-            onComplete(PresetFilePickerResult.Success(PresetImportExportService.ReadArchiveFileBytes(path)));
         }
-        catch (Exception ex)
+        finally
         {
-            onComplete(PresetFilePickerResult.Error(ex.Message));
+            dialogOpen = false;
+            onComplete(result);
         }
     }
-
-    private static bool TryGetSavePath(string defaultFileName, out string path, out string errorMessage)
-        => TryRunDialog(BuildSaveDialogScript(defaultFileName), out path, out errorMessage);
-
-    private static bool TryGetOpenPath(out string path, out string errorMessage)
-        => TryRunDialog(BuildOpenDialogScript(), out path, out errorMessage);
 
     private static string BuildSaveDialogScript(string defaultFileName)
     {
@@ -411,7 +444,6 @@ internal sealed class AndroidPresetFilePicker : IPresetFilePicker
         () => Application.runInBackground,
         value => Application.runInBackground = value,
         message => Logger.Warning(message));
-    private static IntPtr _dexClassLoader;
     private static IntPtr _bridgeClass;
 
     public void Export(string defaultFileName, byte[] contents, Action<PresetFilePickerResult> onComplete, Action onBeforeWrite = null)
@@ -423,6 +455,7 @@ internal sealed class AndroidPresetFilePicker : IPresetFilePicker
         {
             requestId = Guid.NewGuid().ToString("N");
             sourcePath = Path.Combine(Application.temporaryCachePath, $"snr-preset-export-{requestId}.snrpresets");
+            onBeforeWrite?.Invoke();
             Directory.CreateDirectory(Path.GetDirectoryName(sourcePath));
             File.WriteAllBytes(sourcePath, contents ?? Array.Empty<byte>());
             suspensionScope = BeginAndroidSafSession();
@@ -776,10 +809,14 @@ internal sealed class AndroidPresetFilePicker : IPresetFilePicker
                     AndroidJNI.DeleteLocalRef(dexClassLoaderClass);
             }
 
-            _dexClassLoader = AndroidJNI.NewGlobalRef(dexClassLoaderLocal);
             bridgeClassNameString = AndroidJNI.NewStringUTF(BridgeClassName);
-            bridgeClassLocal = CallObjectMethod(_dexClassLoader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", bridgeClassNameString);
+            bridgeClassLocal = CallObjectMethod(dexClassLoaderLocal, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", bridgeClassNameString);
             _bridgeClass = AndroidJNI.NewGlobalRef(bridgeClassLocal);
+            if (_bridgeClass == IntPtr.Zero)
+            {
+                ThrowIfJavaException("NewGlobalRef(bridge class)");
+                throw new InvalidOperationException("Could not retain the Android file picker bridge class.");
+            }
         }
         finally
         {
