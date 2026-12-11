@@ -25,6 +25,9 @@ public class BlackHatHackerAbility : AbilityBase
 
     // 感染タイマー管理
     public Dictionary<byte, float> InfectionTimer { get; private set; }
+    private readonly Dictionary<byte, float> estimatedTimers = new();
+    public IReadOnlyDictionary<byte, float> DisplayInfectionTimers =>
+        AmongUsClient.Instance.AmHost ? InfectionTimer : estimatedTimers;
     public float NotInfectiousTimer { get; private set; }
     public float SharedTimer { get; private set; } = 1f;
     public List<byte> DeadPlayers { get; private set; }
@@ -95,6 +98,8 @@ public class BlackHatHackerAbility : AbilityBase
         foreach (PlayerControl player in PlayerControl.AllPlayerControls)
             if (player.PlayerId != Player.PlayerId)
                 InfectionTimer.TryAdd(player.PlayerId, 0f);
+        foreach (var timer in InfectionTimer)
+            estimatedTimers[timer.Key] = timer.Value;
         SubscribeWithAbility(FixedUpdateEvent.Instance, OnFixedUpdate);
         SubscribeWithAbility(VotingCompleteEvent.Instance, OnVotingComplete);
         SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
@@ -123,11 +128,11 @@ public class BlackHatHackerAbility : AbilityBase
     {
         if (AmongUsClient.Instance == null ||
             AmongUsClient.Instance.GameState != InnerNet.InnerNetClient.GameStates.Started) return;
-        if (!AmongUsClient.Instance.AmHost) return;
+        bool host = AmongUsClient.Instance.AmHost;
 
         // 共有タイマーの更新
-        SharedTimer -= Time.fixedDeltaTime;
-        if (SharedTimer <= 0)
+        if (host) SharedTimer -= Time.fixedDeltaTime;
+        if (host && SharedTimer <= 0)
         {
             RpcSetInfectionTimer(InfectionTimer);
             SharedTimer = 10f;
@@ -144,7 +149,7 @@ public class BlackHatHackerAbility : AbilityBase
         if (MeetingHud.Instance || ExileController.Instance || !CheckGameEndPatch.CouldCheckEndGame ||
             Minigame.Instance?.TryCast<SpawnInMinigame>() != null) return;
 
-        if (!IsAllInfected())
+        if (host && !IsAllInfected())
             infectionCompletedByExile = false;
 
         bool infectionCompleted = false;
@@ -172,7 +177,7 @@ public class BlackHatHackerAbility : AbilityBase
                 AdvanceInfection(target.PlayerId, Time.fixedDeltaTime);
             }
         }
-        if (infectionCompleted)
+        if (host && infectionCompleted)
         {
             RpcSetInfectionTimer(InfectionTimer);
             SharedTimer = 10f;
@@ -180,9 +185,12 @@ public class BlackHatHackerAbility : AbilityBase
 
         void AdvanceInfection(byte playerId, float elapsed)
         {
-            if (!InfectionTimer.TryGetValue(playerId, out float previous)) return;
+            var timers = host ? InfectionTimer : estimatedTimers;
+            if (!timers.TryGetValue(playerId, out float previous)) return;
             float current = previous + elapsed;
-            InfectionTimer[playerId] = current;
+            timers[playerId] = !host && !IsInfected(playerId)
+                ? Mathf.Min(current, Data.HackInfectiousTime * 0.999f)
+                : current;
             if (previous < Data.HackInfectiousTime && current >= Data.HackInfectiousTime)
                 infectionCompleted = true;
         }
@@ -273,6 +281,12 @@ public class BlackHatHackerAbility : AbilityBase
     public void RpcSetInfectionTimer(Dictionary<byte, float> infectionData)
     {
         this.InfectionTimer = infectionData;
+        if (!AmongUsClient.Instance.AmHost)
+        {
+            estimatedTimers.Clear();
+            foreach (var timer in infectionData)
+                estimatedTimers[timer.Key] = timer.Value;
+        }
     }
 }
 

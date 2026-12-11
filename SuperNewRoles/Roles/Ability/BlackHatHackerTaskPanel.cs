@@ -160,7 +160,7 @@ public static class BlackHatHackerHudManagerPatch
             }
 
             // 生存中：自分の感染状況表示
-            foreach (var data in ability.InfectionTimer)
+            foreach (var data in ability.DisplayInfectionTimers)
             {
                 double percentage = Math.Floor(data.Value / ability.Data.HackInfectiousTime * 1000) / 1000;
                 var playerInfo = GameData.Instance.GetPlayerById(data.Key);
@@ -191,7 +191,7 @@ public static class BlackHatHackerHudManagerPatch
 
             if (ability != null)
             {
-                foreach (var data in ability.InfectionTimer)
+                foreach (var data in ability.DisplayInfectionTimers)
                 {
                     double percentage = Math.Floor(data.Value / ability.Data.HackInfectiousTime * 1000) / 1000;
                     var playerInfo = GameData.Instance.GetPlayerById(data.Key);

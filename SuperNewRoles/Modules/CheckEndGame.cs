@@ -176,13 +176,14 @@ public static class CheckGameEndPatch
 
     private static VictoryType? DeterminePriorityVictory(GameState state)
     {
-        if (TryGetWinningLoversCouple() != null)
+        bool sabotage = state.IsSabotageActive();
+        if (TryGetWinningLoversCouple(sabotage) != null)
             return VictoryType.LoversSolo;
 
         // サボタージュとタスク完了は他の勝利条件より優先
         // このメソッドは、サボタージュがアクティブであるか、すべてのタスクが完了しているかをチェックします。
         // これらの条件が満たされた場合、他の勝利条件よりも優先されます。
-        if (state.IsSabotageActive())
+        if (sabotage)
             return VictoryType.ImpostorSabotage;
 
         if (IsTaskerWin())
@@ -305,12 +306,19 @@ public static class CheckGameEndPatch
 
     internal static LoversCouple TryGetWinningLoversCouple()
     {
+        using var state = new GameState();
+        return TryGetWinningLoversCouple(state.IsSabotageActive());
+    }
+
+    private static LoversCouple TryGetWinningLoversCouple(bool sabotage)
+    {
         return ExPlayerControl.ExPlayerControls
             .Where(player => player != null && player.IsAlive() && player.IsLovers())
             .Select(player => player.GetAbility<LoversAbility>()?.couple)
             .Where(couple => couple != null)
             .Distinct()
-            .FirstOrDefault(couple => couple.CanSoloWin());
+            .FirstOrDefault(couple => couple.CanSoloWin() &&
+                (!sabotage || couple.lovers.All(lover => lover.Player.IsImpostor())));
     }
 }
 
@@ -410,7 +418,7 @@ public class PlayerStatistics
         var players = ExPlayerControl.ExPlayerControls;
         foreach (var player in players)
         {
-            if (player?.Data == null || player.Data.Disconnected || player.IsDead()) continue;
+            if (player == null || player.IsDead()) continue;
             if (player.Role != RoleId.OrientalShaman)
                 totalAlive++;
 
