@@ -1932,6 +1932,8 @@ public partial class FileOptionStorage : IOptionStorage
         }
     }
 
+    private static readonly string PartTimerDeathTurnId = ComputeMD5Hash.Compute("PartTimerDeathTurn");
+
     private static Dictionary<string, byte> ReadOptions(BinaryReader reader)
     {
         int optionCount = PresetRawDataLimits.ReadCount(reader, PresetRawDataLimits.MaxOptions, "option count");
@@ -1940,7 +1942,9 @@ public partial class FileOptionStorage : IOptionStorage
         for (int i = 0; i < optionCount; i++)
         {
             string id = PresetRawDataLimits.ReadOptionId(reader);
-            options[id] = reader.ReadByte();
+            byte selection = reader.ReadByte();
+            // 無職期限は旧プリセットとの互換性のため、ファイル上ではターン数を保持する。
+            options[id] = id == PartTimerDeathTurnId && selection > 0 ? (byte)(selection - 1) : selection;
         }
 
         return options;
@@ -1952,10 +1956,13 @@ public partial class FileOptionStorage : IOptionStorage
         writer.Write(optionsList.Count);
 
         foreach (var option in optionsList)
-        {
-            writer.Write(option.Id);
-            writer.Write((byte)option.MySelection);
-        }
+            WriteOption(writer, option.Id, option.MySelection);
+    }
+
+    private static void WriteOption(BinaryWriter writer, string id, byte selection)
+    {
+        writer.Write(id);
+        writer.Write(id == PartTimerDeathTurnId ? (byte)(selection + 1) : selection);
     }
 
     private static void WriteChecksum(BinaryWriter writer)
