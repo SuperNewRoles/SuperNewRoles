@@ -1568,13 +1568,16 @@ public static partial class CustomOptionSaver
 
     public static void RemovePreset(int preset) => RemovePreset(preset, Storage);
     public static string TryRemovePreset(int preset) => RemovePreset(preset, Storage);
+    internal static string TryRemovePreset(int preset, string displayedName) => RemovePreset(preset, Storage, displayedName);
 
-    internal static string RemovePreset(int preset, IOptionStorage storage)
+    internal static string RemovePreset(int preset, IOptionStorage storage, string displayedName = null)
     {
         try
         {
             using var presetLock = BeginPresetUpdate(storage);
             if (presetNames.Count <= 1 || !presetNames.ContainsKey(preset)) return "Cannot remove this preset.";
+            if (displayedName != null && presetNames[preset] != displayedName)
+                return "The preset list changed. Check the updated name before deleting.";
             var names = new Dictionary<int, string>(presetNames);
             names.Remove(preset);
             int next = CurrentPreset;
@@ -1583,6 +1586,8 @@ public static partial class CustomOptionSaver
                 throw new IOException($"Preset {preset} is read-only.");
             if (preset == CurrentPreset)
             {
+                if (!currentPresetUnreadable && storage is FileOptionStorage files)
+                    files.CheckPresetUnchanged(preset);
                 next = names.Keys.Where(id => id < preset).DefaultIfEmpty(names.Keys.Min()).Max();
                 var (loaded, snapshot) = storage.LoadPresetSnapshot(next);
                 if (!loaded) throw new IOException($"Could not load replacement preset {next}.");
@@ -1635,7 +1640,7 @@ public static partial class CustomOptionSaver
             preset = PresetImportExportService.GetNextFreePresetId(usedIds, ref candidate);
 
             var names = new Dictionary<int, string>(presetNames);
-            if (readOnly && !names.ContainsKey(CurrentPreset))
+            if (!names.ContainsKey(CurrentPreset))
                 names.Add(CurrentPreset, GetPresetName(CurrentPreset));
             names.Add(preset, name);
             PresetRawDataLimits.ValidatePresetNamesForWrite(names);
@@ -1758,11 +1763,7 @@ public static partial class CustomOptionSaver
 
     internal static bool TrySwitchPreset(int preset, IOptionStorage storage, out string error, out bool conflict)
     {
-        error = null;
-        conflict = false;
-        if (!currentPresetUnreadable && !Save(storage, out error, out conflict))
-            return false;
-        return SelectPreset(preset, storage, out error);
+        return SelectPreset(preset, storage, out error, out conflict, saveCurrent: !currentPresetUnreadable, discardEdits: false);
     }
 
     public static bool TrySwitchPreset(int preset) => TrySwitchPreset(preset, Storage);
@@ -1770,16 +1771,22 @@ public static partial class CustomOptionSaver
     internal static bool TrySwitchPreset(int preset, out string error, out bool conflict)
         => TrySwitchPreset(preset, Storage, out error, out conflict);
     internal static bool ReloadPresetDiscardingEdits(int preset, out string error)
-        => SelectPreset(preset, Storage, out error);
+        => SelectPreset(preset, Storage, out error, discardEdits: true);
 
-    internal static bool SelectPreset(int preset, IOptionStorage storage, out string error)
+    internal static bool SelectPreset(int preset, IOptionStorage storage, out string error, bool discardEdits = false)
+        => SelectPreset(preset, storage, out error, out _, saveCurrent: false, discardEdits);
+
+    private static bool SelectPreset(int preset, IOptionStorage storage, out string error, out bool conflict, bool saveCurrent, bool discardEdits)
     {
         error = null;
+        conflict = false;
         try
         {
-            using var presetLock = BeginPresetUpdate(storage);
             if (preset < 0 || preset >= MaxPresetCount)
                 throw new ArgumentOutOfRangeException(nameof(preset));
+            using var presetLock = BeginPresetUpdate(storage, discardEdits);
+            if (saveCurrent)
+                SaveUnderLock(storage);
             var (success, snapshot) = storage.LoadPresetSnapshot(preset);
             if (!success)
                 throw new IOException(storage.PresetDataExists(preset) ? "Invalid preset checksum." : "Preset file is missing.");
@@ -1788,6 +1795,7 @@ public static partial class CustomOptionSaver
         }
         catch (Exception ex)
         {
+            conflict = ex is PresetConflictException;
             string name = presetNames.TryGetValue(preset, out var savedName) ? savedName : $"Preset {preset}";
             error = $"Could not switch to '{name}' (ID {preset}): {ex.Message}";
             Logger.Error(error);
@@ -1908,18 +1916,20 @@ public static partial class CustomOptionSaver
     internal static bool Save(IOptionStorage storage)
         => Save(storage, out _);
 
-    private static IDisposable BeginPresetUpdate(IOptionStorage storage)
+    private static IDisposable BeginPresetUpdate(IOptionStorage storage, bool discardEdits = false)
     {
         if (storage is not FileOptionStorage files) return null;
         var presetLock = files.AcquirePresetLock();
         try
         {
-            presetNames = files.ReadPresetNamesForUpdate(CurrentVersion, CurrentPreset, presetNames) ?? presetNames;
+            presetNames = files.ReadPresetNamesForUpdate(CurrentVersion, CurrentPreset, presetNames, discardEdits) ?? presetNames;
             return presetLock;
         }
-        catch
+        catch (Exception ex)
         {
             presetLock.Dispose();
+            if (ex is PresetConflictException { LatestNames: not null } conflict)
+                presetNames = conflict.LatestNames;
             throw;
         }
     }
@@ -1937,34 +1947,44 @@ public static partial class CustomOptionSaver
         catch (Exception ex) { Logger.Error($"Could not roll back preset {preset}: {ex.Message}"); }
     }
 
-    private static bool Save(IOptionStorage storage, out string error)
-        => Save(storage, out error, out _);
-
-    private static bool Save(IOptionStorage storage, out string error, out bool conflict)
+    private static void SaveUnderLock(IOptionStorage storage)
     {
-        conflict = false;
-        error = null;
-        if (currentPresetUnreadable) return false;
         int preset = CurrentPreset;
-        bool created = false;
-        IDisposable presetLock = null;
+        bool created = SaveCurrentPresetBody(storage, preset);
         try
         {
-            presetLock = BeginPresetUpdate(storage);
-            created = SaveCurrentPresetBody(storage, preset);
             storage.SaveOptionData(CurrentVersion, preset);
+        }
+        catch
+        {
+            if (created)
+                RemoveUncommittedPreset(storage, preset);
+            throw;
+        }
+    }
+
+    internal static bool Save(out string error) => Save(Storage, out error);
+
+    private static bool Save(IOptionStorage storage, out string error)
+    {
+        error = null;
+        if (currentPresetUnreadable)
+        {
+            error = "Settings could not be saved. Load a readable preset first.";
+            return false;
+        }
+        try
+        {
+            using var presetLock = BeginPresetUpdate(storage);
+            SaveUnderLock(storage);
             return true;
         }
         catch (Exception ex)
         {
-            if (created)
-                RemoveUncommittedPreset(storage, preset);
             error = $"Option saving failed: {ex.Message}";
-            conflict = ex is PresetBodyConflictException;
             Logger.Error(error);
             return false;
         }
-        finally { presetLock?.Dispose(); }
     }
 }
 
@@ -2138,6 +2158,14 @@ public partial class FileOptionStorage : IOptionStorage
     public void SavePresetData(int preset, IEnumerable<CustomOption> options)
         => SavePresetSettings(preset, options);
 
+    internal void CheckPresetUnchanged(int preset)
+    {
+        if (rememberedPreset != preset) return;
+        var (exists, currentFile) = LoadPresetRawData(preset);
+        if (exists != (rememberedFile != null) || exists && !currentFile.AsSpan().SequenceEqual(rememberedFile))
+            throw new PresetConflictException($"Preset {preset} has changed on disk. Reload it before saving changes.");
+    }
+
     internal (byte[] settings, byte[] file) SavePresetSettings(int preset, IEnumerable<CustomOption> options)
     {
         lock (FileLocker)
@@ -2150,9 +2178,7 @@ public partial class FileOptionStorage : IOptionStorage
             {
                 if (rememberedFile != null && File.Exists(fileName) && settings.AsSpan().SequenceEqual(rememberedSettings))
                     return (settings, rememberedFile);
-                var (exists, currentFile) = LoadPresetRawData(preset);
-                if (exists != (rememberedFile != null) || exists && !currentFile.AsSpan().SequenceEqual(rememberedFile))
-                    throw new PresetBodyConflictException(preset);
+                CheckPresetUnchanged(preset);
             }
             if (File.Exists(fileName) && (File.GetAttributes(fileName) & FileAttributes.ReadOnly) != 0)
                 throw new IOException($"Preset {preset} is read-only.");

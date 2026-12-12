@@ -15,6 +15,44 @@ namespace SuperNewRoles.Tests;
 public class OptionStorageTests
 {
     [Fact]
+    public void ExternalSelectionRequiresConfirmationAndKeepsNewEntries()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var editor = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var other = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        var originalNames = CustomOptionSaver.presetNames;
+        int originalId = CustomOptionSaver.CurrentPreset;
+        try
+        {
+            editor.SavePresetSnapshot(0, new PresetSnapshot());
+            editor.SaveOptionData(1, 0, new Dictionary<int, string> { [0] = "A" });
+            CustomOptionSaver.SaverLoad(editor);
+            other.SavePresetSnapshot(1, new PresetSnapshot());
+            other.SaveOptionData(1, 1, new Dictionary<int, string> { [0] = "A", [1] = "B" });
+            CustomOptionSaver.TrySwitchPreset(0, editor, out _, out bool conflict).Should().BeFalse();
+            conflict.Should().BeTrue();
+            other.ReadPresetNamesForUpdate(1, 1).Should().ContainKey(1);
+            CustomOptionSaver.PresetNames.Should().ContainKey(1);
+            CustomOptionSaver.SelectPreset(0, editor, out _, discardEdits: true).Should().BeTrue();
+            CustomOptionSaver.Save(editor).Should().BeTrue();
+            other.ReadPresetNamesForUpdate(1, 0).Should().ContainKey(1);
+            other.SaveOptionData(1, 0, new Dictionary<int, string> { [0] = "A", [1] = "Replacement" });
+            CustomOptionSaver.RemovePreset(1, editor, "B").Should().Contain("updated name");
+            other.PresetDataExists(1).Should().BeTrue();
+            other.SavePresetSnapshot(0, new PresetSnapshot { Options = new() { ["external"] = 1 } });
+            CustomOptionSaver.RemovePreset(0, editor).Should().Contain("changed on disk");
+            editor.LoadPresetSnapshot(0).snapshot.Options.Should().ContainKey("external");
+            other.ReadPresetNamesForUpdate(1, 0).Should().HaveCount(2);
+        }
+        finally
+        {
+            CustomOptionSaver.presetNames = originalNames;
+            CustomOptionSaver.CurrentPreset = originalId;
+            dir.Delete(true);
+        }
+    }
+
+    [Fact]
     public void TwoFreshEditorsRequireExplicitReloadAfterFirstSave()
     {
         var dir = Directory.CreateTempSubdirectory();
@@ -33,7 +71,7 @@ public class OptionStorageTests
             CustomOptionSaver.TrySwitchPreset(0, second, out _, out bool conflict).Should().BeFalse();
             conflict.Should().BeTrue();
             second.LoadPresetRawData(0).data.Should().Equal(original);
-            CustomOptionSaver.SelectPreset(0, second, out _).Should().BeTrue();
+            CustomOptionSaver.SelectPreset(0, second, out _, discardEdits: true).Should().BeTrue();
             CustomOptionSaver.Save(second).Should().BeTrue();
         }
         finally

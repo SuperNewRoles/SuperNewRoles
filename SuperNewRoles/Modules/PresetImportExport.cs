@@ -8,10 +8,14 @@ using SuperNewRoles.Roles;
 
 namespace SuperNewRoles.Modules;
 
-internal sealed class PresetBodyConflictException : IOException
+internal sealed class PresetConflictException : IOException
 {
-    internal PresetBodyConflictException(int preset)
-        : base($"Preset {preset} has changed on disk. Reload it before saving changes.") { }
+    internal Dictionary<int, string> LatestNames { get; }
+
+    internal PresetConflictException(string message, Dictionary<int, string> latestNames = null) : base(message)
+    {
+        LatestNames = latestNames;
+    }
 }
 
 public sealed class PresetSnapshot
@@ -633,8 +637,7 @@ public static partial class CustomOptionSaver
 
     public static byte[] ExportAllPresetsArchive()
     {
-        var presetIds = PresetNames.Keys.Concat(new[] { CurrentPreset });
-        return ExportSelectedPresetsArchive(presetIds);
+        return ExportSelectedPresetsArchive(null, Storage);
     }
 
     public static byte[] ExportSelectedPresetsArchive(IEnumerable<int> presetIds)
@@ -642,9 +645,14 @@ public static partial class CustomOptionSaver
 
     internal static byte[] ExportSelectedPresetsArchive(IEnumerable<int> presetIds, IOptionStorage storage)
     {
-        var selected = presetIds.Distinct().ToArray();
-        if (selected.Contains(CurrentPreset) && !Save(storage))
-            throw new PresetImportExportException("Failed to save the current preset before export.");
+        using var presetLock = BeginPresetUpdate(storage);
+        var selected = (presetIds ?? PresetNames.Keys.Append(CurrentPreset)).Distinct().ToArray();
+        if (selected.Contains(CurrentPreset))
+        {
+            if (currentPresetUnreadable)
+                throw new PresetImportExportException("Failed to save the current preset before export.");
+            SaveUnderLock(storage);
+        }
         return PresetImportExportService.ExportPresetArchive(
             storage,
             selected,
@@ -1069,7 +1077,8 @@ public partial class FileOptionStorage
         }
     }
 
-    internal Dictionary<int, string> ReadPresetNamesForUpdate(byte version, int currentPreset, IDictionary<int, string> localNames = null)
+    internal Dictionary<int, string> ReadPresetNamesForUpdate(byte version, int currentPreset, IDictionary<int, string> localNames = null,
+        bool discardEdits = false)
     {
         EnsureOptionsWritable();
         FileStream stream;
@@ -1084,8 +1093,10 @@ public partial class FileOptionStorage
         if (reader.ReadByte() != version || !ValidateChecksum(reader))
             throw new InvalidDataException("Invalid Options.data.");
         var (selected, names) = PresetRawDataLimits.ReadPresetDirectory(reader);
+        if (discardEdits)
+            return names;
         if (selected != currentPreset)
-            throw new PresetImportExportException("The selected preset has changed. Reload presets before saving changes.");
+            throw new PresetConflictException("The selected preset has changed. Reload presets before saving changes.", names);
         if (localNames != null && lastDirectoryNames != null)
         {
             // Keep pending local edits only if the entry on disk still matches our last read/write.

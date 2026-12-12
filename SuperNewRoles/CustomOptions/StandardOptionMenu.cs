@@ -20,6 +20,16 @@ public static class StandardOptionMenu
     private static int presetExportButtonStateVersion;
     private static int presetSelectionVersion;
     private static bool presetRefreshPending;
+    private static GameObject discardButton;
+    private static int discardSource;
+    private static int discardTarget;
+
+    private static void CancelDiscard()
+    {
+        if (discardButton != null)
+            UIHelper.SetText(discardButton, CustomOptionSaver.GetPresetName(discardTarget));
+        discardButton = null;
+    }
 
     private enum PresetExportButtonState
     {
@@ -445,6 +455,7 @@ public static class StandardOptionMenu
     }
     private static void GeneratePresetButtons(GameObject container)
     {
+        CancelDiscard();
         var menuData = StandardOptionMenuObjectData.Instance;
         PruneMissingPresetExportSelections();
 
@@ -493,13 +504,17 @@ public static class StandardOptionMenu
 
             // ゴミ箱ボタンの生成
             var trashButton = presetButton.transform.Find("TrashButton").gameObject;
-            if (CustomOptionSaver.PresetNames.Count > 1)
-                ConfigureTrashButton(trashButton, preset.Key);
+            bool named = CustomOptionSaver.PresetNames.ContainsKey(preset.Key);
+            if (named && CustomOptionSaver.PresetNames.Count > 1)
+                ConfigureTrashButton(trashButton, preset.Key, preset.Value);
             else
                 trashButton.SetActive(false);
 
             var exportSelectButton = presetButton.transform.Find("ExportSelectButton")?.gameObject;
-            ConfigurePresetExportSelectButton(exportSelectButton, preset.Key);
+            if (named)
+                ConfigurePresetExportSelectButton(exportSelectButton, preset.Key);
+            else
+                exportSelectButton?.SetActive(false);
 
             index++;
         }
@@ -542,6 +557,9 @@ public static class StandardOptionMenu
         private static void Postfix()
         {
             var menuData = StandardOptionMenuObjectData.Instance;
+            if (discardButton != null && (discardSource != CustomOptionSaver.CurrentPreset ||
+                menuData?.PresetButtonsContainer == null || !menuData.PresetButtonsContainer.activeInHierarchy))
+                CancelDiscard();
             if (menuData == null || menuData.CurrentCategory != Categories.Categories.PresetSettings)
                 return;
 
@@ -555,12 +573,11 @@ public static class StandardOptionMenu
         passiveButton.Colliders = new Collider2D[] { buttonObj.GetComponent<BoxCollider2D>() };
         var spriteRenderer = buttonObj.transform.Find("Background").GetComponent<SpriteRenderer>();
 
-        int? discardFrom = null;
         UIHelper.ConfigurePassiveButton(passiveButton, (UnityAction)(() =>
         {
             Logger.Info($"Preset {presetId} selected");
-            bool confirm = discardFrom == CustomOptionSaver.CurrentPreset;
-            discardFrom = null;
+            bool confirm = discardButton == buttonObj && discardSource == CustomOptionSaver.CurrentPreset;
+            CancelDiscard();
             bool conflict = false;
             string error;
             bool loaded = confirm
@@ -568,16 +585,31 @@ public static class StandardOptionMenu
                 : CustomOptionSaver.TrySwitchPreset(presetId, out error, out conflict);
             if (conflict)
             {
-                discardFrom = CustomOptionSaver.CurrentPreset;
+                if (!CustomOptionSaver.PresetNames.ContainsKey(presetId) &&
+                    (presetId != CustomOptionSaver.CurrentPreset || !CustomOptionSaver.CurrentPresetFileExists()))
+                {
+                    RefreshPresetMenuAfterImport();
+                    ShowPresetFileError(error);
+                    return;
+                }
+                discardButton = buttonObj;
+                discardSource = CustomOptionSaver.CurrentPreset;
+                discardTarget = presetId;
                 UIHelper.SetText(buttonObj, ModTranslation.GetString("PresetDiscardAndLoad", CustomOptionSaver.GetPresetName(presetId)));
                 ShowPresetFileError(ModTranslation.GetString("PresetConflictPrompt"));
                 return;
             }
             UIHelper.SetText(buttonObj, CustomOptionSaver.GetPresetName(presetId));
             if (loaded)
+            {
+                RefreshPresetMenuAfterImport();
                 RefreshSelectedPreset();
+            }
             else if (error != null)
+            {
+                RefreshPresetMenuAfterImport();
                 ShowPresetFileError(error);
+            }
         }), spriteRenderer, selectedObject: buttonObj.transform.Find("Selected")?.gameObject);
     }
 
@@ -592,7 +624,7 @@ public static class StandardOptionMenu
         }
     }
 
-    private static void ConfigureTrashButton(GameObject buttonObj, int presetId)
+    private static void ConfigureTrashButton(GameObject buttonObj, int presetId, string displayedName)
     {
         var passiveButton = buttonObj.AddComponent<PassiveButton>();
         passiveButton.Colliders = new Collider2D[] { buttonObj.GetComponent<BoxCollider2D>() };
@@ -602,7 +634,7 @@ public static class StandardOptionMenu
 
         UIHelper.ConfigurePassiveButton(passiveButton, (UnityAction)(() =>
         {
-            HandleDeletePreset(presetId);
+            HandleDeletePreset(presetId, displayedName);
         }));
         passiveButton.OnMouseOver = new();
         passiveButton.OnMouseOver.AddListener((UnityAction)(() =>
@@ -760,15 +792,14 @@ public static class StandardOptionMenu
         }, Constants.PresetExportCompletedDisplaySeconds, "ResetPresetExportButtonText", false);
     }
 
-    private static void HandleDeletePreset(int presetId)
+    private static void HandleDeletePreset(int presetId, string displayedName)
     {
-        if (!CustomOptionSaver.PresetNames.ContainsKey(presetId))
-            return;
-
+        CancelDiscard();
         int previousPreset = CustomOptionSaver.CurrentPreset;
-        string error = CustomOptionSaver.TryRemovePreset(presetId);
+        string error = CustomOptionSaver.TryRemovePreset(presetId, displayedName);
         if (error != null)
         {
+            RefreshPresetMenuAfterImport();
             ShowPresetFileError(error);
             return;
         }
