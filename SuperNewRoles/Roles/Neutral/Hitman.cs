@@ -173,10 +173,11 @@ public class HitmanAbility : AbilityBase
                 _timer = Mathf.Max(0f, _timer - Time.fixedDeltaTime);
             return;
         }
-        if (_currentTarget == null || _currentTarget.IsDead())
+        if (_currentTarget == null || _currentTarget == Player || _currentTarget.IsDead())
         {
+            bool hadTarget = _currentTarget != null;
             reSelect();
-            if (_currentTarget != null) SyncMission();
+            if (hadTarget || _currentTarget != null) SyncMission();
             return;
         }
         _timer -= Time.fixedDeltaTime;

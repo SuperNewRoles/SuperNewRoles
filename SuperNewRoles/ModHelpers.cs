@@ -551,6 +551,8 @@ public static class ModHelpers
     public static void setOutfit(this PlayerControl pc, NetworkedPlayerInfo source)
     {
         var outfit = source.DefaultOutfit;
+        if (pc.PlayerId == source.PlayerId && pc.CurrentOutfitType == PlayerOutfitType.Shapeshifted)
+            pc.CurrentOutfitType = PlayerOutfitType.Default;
         pc.setOutfit(outfit);
 
         var hat2 = CustomCosmeticsLayers.ExistsOrInitialize(pc.cosmetics)?.hat2;
