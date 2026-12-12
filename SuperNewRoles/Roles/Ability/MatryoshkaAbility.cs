@@ -16,6 +16,8 @@ public record MatryoshkaData(bool WearReport, int WearLimit, float WearTime, flo
 public class MatryoshkaAbility : CustomButtonBase, IButtonEffect, IAbilityCount
 {
     public DeadBody currentWearingBody { get; private set; }
+    // Unity 側で死体が破棄されても、着用解除まで管理参照は残る。
+    private bool IsWearing => currentWearingBody is not null;
     private DeadBody targetBody;
 
     public override Sprite Sprite => AssetManager.GetAsset<Sprite>(currentWearingBody != null ? "MatryoshkaTakeOffButton.png" : "MatryoshkaPutOnButton.png");
@@ -70,6 +72,7 @@ public class MatryoshkaAbility : CustomButtonBase, IButtonEffect, IAbilityCount
         SubscribeWithAbility(FixedUpdateEvent.Instance, OnFixedUpdate);
         SubscribeWithAbility(DieEvent.Instance, OnDie);
         SubscribeWithAbility(CalledMeetingEvent.Instance, OnCalledMeeting);
+        SubscribeWithAbility(MeetingStartEvent.Instance, _ => UnlockMatryoshka(this, Vector3.zero));
     }
 
     public override void DetachToAlls()
@@ -88,13 +91,13 @@ public class MatryoshkaAbility : CustomButtonBase, IButtonEffect, IAbilityCount
     private void OnDie(DieEventData data)
     {
         if (!Player.AmOwner || data.player?.PlayerId != Player.PlayerId) return;
-        if (currentWearingBody != null)
+        if (IsWearing)
             RpcSetMatryoshkaDeadBody(this, null, false, Player.transform.position);
     }
 
     private void OnCalledMeeting(CalledMeetingEventData data)
     {
-        if (Player.AmOwner && currentWearingBody != null)
+        if (Player.AmOwner && IsWearing)
             RpcSetMatryoshkaDeadBody(this, null, false, Vector3.zero);
     }
     public override void OnClick()
@@ -166,13 +169,13 @@ public class MatryoshkaAbility : CustomButtonBase, IButtonEffect, IAbilityCount
 
     private static void UnlockMatryoshka(MatryoshkaAbility source, Vector3 position)
     {
+        if (!source.IsWearing) return;
         DeadBody deadBody = source.currentWearingBody;
-        // 着用解除
+        source.currentWearingBody = null;
+        source.Player.Player.setOutfit(source.Player.Data);
+
         if (deadBody != null)
         {
-            // 元の見た目に戻す
-            source.Player.Player.setOutfit(source.Player.Data);
-
             // 報告可能に戻す
             deadBody.Reported = false;
 
@@ -185,7 +188,6 @@ public class MatryoshkaAbility : CustomButtonBase, IButtonEffect, IAbilityCount
             deadBody.myCollider.enabled = true;
             deadBody.transform.position = position;
         }
-        source.currentWearingBody = null;
     }
 
     [CustomRPC]
@@ -232,7 +234,7 @@ public class MatryoshkaAbility : CustomButtonBase, IButtonEffect, IAbilityCount
         base.OnMeetingEnds();
 
         // 会議終了時に自動的に死体を脱ぐ
-        if (currentWearingBody != null)
+        if (IsWearing)
         {
             RpcSetMatryoshkaDeadBody(this, null, false, Vector3.zero);
         }

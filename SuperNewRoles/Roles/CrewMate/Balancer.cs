@@ -523,7 +523,11 @@ class BalancerAbility : AbilityBase, IAbilityCount
         if (GameData.Instance == null) return;
         var candidate = GameData.Instance.GetPlayerById(candidateId);
         if (candidate != null && !candidate.Disconnected && !candidate.IsDead && candidate.Object != null)
+        {
             ((ExPlayerControl)candidate.Object).CustomDeath(CustomDeathType.Exile);
+            if (candidate.IsDead)
+                AdditionalMeetingExileEvent.Instance.Awake(new WrapUpEventData(candidate));
+        }
     }
 
     public void OnVotingComplete(VotingCompleteEventData data)

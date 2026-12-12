@@ -55,10 +55,11 @@ public class ShermansServantAbility : AbilityBase
         Player.AttachAbility(_playerArrowsAbility, new AbilityParentAbility(this));
         Player.AttachAbility(_knowOtherAbility, new AbilityParentAbility(this));
 
-        SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
+        SubscribeWithAbility(MeetingStartEvent.Instance, _ => EndMeetingTransform());
+        SubscribeWithAbility(WrapUpEvent.Instance, _ => EndMeetingTransform());
     }
 
-    private void OnWrapUp(WrapUpEventData data)
+    private void EndMeetingTransform()
     {
         if (Player.AmOwner && _isTransformed)
             EndTransform();

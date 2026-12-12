@@ -19,10 +19,84 @@ public enum WinType
     // 乗っ取り勝利
     Hijackers,
     // ノー勝者
-    NoWinner
+    NoWinner,
+    SpecialImpostor
 }
 public static class EndGamer
-{/*
+{
+    private sealed record PendingWin(CustomGameOverReason Reason, HashSet<ExPlayerControl> Winners, Color32 Color, string Title, string Text);
+    private static PendingWin pendingWin;
+    private static LateTask pendingResolution;
+    private static bool pendingImpostorWin;
+    internal static bool HasPendingWin => pendingWin != null || pendingImpostorWin;
+
+    internal static void ResetPendingWin()
+    {
+        pendingResolution?.Cancel();
+        pendingResolution = null;
+        pendingWin = null;
+        pendingImpostorWin = false;
+    }
+
+    private static int CompetingWinPriority(CustomGameOverReason reason) => reason switch
+    {
+        CustomGameOverReason.TeruteruWin => 1,
+        CustomGameOverReason.FalseChargesWin => 2,
+        CustomGameOverReason.LoversBreakerWin => 4,
+        CustomGameOverReason.HitmanWin => 5,
+        _ => 0
+    };
+
+    private static void QueueCompetingWin(CustomGameOverReason reason, ExPlayerControl[] winners, Color32 color, string title, string text)
+    {
+        if (pendingWin == null || CompetingWinPriority(reason) < CompetingWinPriority(pendingWin.Reason))
+            pendingWin = new PendingWin(reason, winners.ToHashSet(), color, title, text);
+        else if (reason == pendingWin.Reason && reason != CustomGameOverReason.HitmanWin)
+            pendingWin.Winners.UnionWith(winners);
+
+        pendingResolution ??= new LateTask(ResolveCompetingWin, 0f, nameof(ResolveCompetingWin));
+    }
+
+    private static void ResolveCompetingWin()
+    {
+        var candidate = pendingWin;
+        pendingResolution = null;
+        if (!HasPendingWin || AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost ||
+            AmongUsClient.Instance.GameState != InnerNet.InnerNetClient.GameStates.Started)
+        {
+            ResetPendingWin();
+            return;
+        }
+        if (!CheckGameEndPatch.CouldCheckEndGame)
+        {
+            pendingResolution = new LateTask(ResolveCompetingWin, 0.1f, nameof(ResolveCompetingWin), log: false);
+            return;
+        }
+
+        bool specialImpostorWin = pendingImpostorWin;
+        pendingWin = null;
+        pendingImpostorWin = false;
+        if (specialImpostorWin)
+        {
+            if (ShipStatus.Instance != null)
+                ShipStatus.Instance.enabled = false;
+            var impostorWinners = ExPlayerControl.ExPlayerControls.Where(player => player.IsImpostorWinTeam()).ToHashSet();
+            EndGame(GameOverReason.ImpostorsByKill, WinType.SpecialImpostor, impostorWinners, Palette.ImpostorRed, "ImpostorWin");
+            return;
+        }
+        if (CheckGameEndPatch.TryResolveBlackHatHackerVictory(gameContinues: false)) return;
+        if (candidate == null) return;
+        if (CompetingWinPriority(candidate.Reason) > 3 && CheckGameEndPatch.TryGetWinningLoversCouple() != null)
+        {
+            CheckGameEndPatch.EndGame(VictoryType.LoversSolo);
+            return;
+        }
+
+        if (ShipStatus.Instance != null)
+            ShipStatus.Instance.enabled = false;
+        EndGame((GameOverReason)candidate.Reason, WinType.SingleNeutral, candidate.Winners, candidate.Color, candidate.Title, candidate.Text);
+    }
+    /*
     public static void EndGame(GameOverReason reason)
     {
         List<ExPlayerControl> winners = new();
@@ -67,7 +141,8 @@ public static class EndGamer
 
         if (winType != WinType.NoWinner)
         {
-            if (winType != WinType.SingleNeutral && reason != (GameOverReason)CustomGameOverReason.LoversWin)
+            if (winType is not (WinType.SingleNeutral or WinType.SpecialImpostor) &&
+                reason != (GameOverReason)CustomGameOverReason.LoversWin)
                 UpdateHijackers(ref reason, ref winners, ref color, ref upperText, ref winText, ref winType);
             if (SchrodingersCatAbility.GetWinningFaction(reason) is { } winningFaction)
             {
@@ -87,9 +162,9 @@ public static class EndGamer
                 winners.RemoveWhere(player => player.GetAbility<SchrodingersCatAbility>()?.CurrentTeam ==
                     SchrodingersCatTeam.SchrodingersCat);
             }
-            // 独自単独勝利とは同時勝利できない
-            if (reason != (GameOverReason)CustomGameOverReason.MoiraWin)
-                UpdateAdditionalWinners(reason, ref winners, out addWinners, ref winText, winType == WinType.SingleNeutral);
+            UpdateAdditionalWinners(ref winners, out addWinners, ref winText,
+                winType is not (WinType.SingleNeutral or WinType.SpecialImpostor) && reason != GameOverReason.ImpostorsBySabotage,
+                reason == (GameOverReason)CustomGameOverReason.LoversWin);
         }
         if (winType == WinType.NoWinner && reason != (GameOverReason)CustomGameOverReason.Haison)
         {
@@ -106,6 +181,7 @@ public static class EndGamer
         string resolvedWinText = winText;
         // 単独勝利の場合、三人称単数になるので「wins」にする
         if (winType == WinType.SingleNeutral
+            && winners.Count == 1
             && reason != (GameOverReason)CustomGameOverReason.LoversWin
             && (string.IsNullOrEmpty(resolvedWinText) || resolvedWinText == "WinText"))
         {
@@ -132,7 +208,19 @@ public static class EndGamer
     {
         if (CustomOptionManager.DebugMode && CustomOptionManager.DebugModeNoGameEnd)
             return;
-        ShipStatus.Instance.enabled = false;
+        if (winType == WinType.SingleNeutral && reason != CustomGameOverReason.LoversWin)
+        {
+            winners = winners.Where(CanWinWithRole).ToArray();
+            if (winners.Length == 0) return;
+        }
+        if (winType == WinType.SingleNeutral && CompetingWinPriority(reason) != 0)
+        {
+            if (AmongUsClient.Instance.AmHost)
+                QueueCompetingWin(reason, winners, color, upperText, string.IsNullOrEmpty(winText) ? null : winText);
+            return;
+        }
+        if (ShipStatus.Instance != null)
+            ShipStatus.Instance.enabled = false;
         if (!AmongUsClient.Instance.AmHost) return;
         EndGame((GameOverReason)reason, winType, winners.ToHashSet(), color, upperText, string.IsNullOrEmpty(winText) || winText == "" ? null : winText);
     }
@@ -144,234 +232,165 @@ public static class EndGamer
     }
     public static void EndGameImpostorWin()
     {
-        if (!AmongUsClient.Instance.AmHost) return;
-        EndGame(GameOverReason.ImpostorsByKill, WinType.Default, ExPlayerControl.ExPlayerControls.Where(x => x.IsImpostorWinTeam()).ToHashSet(), Palette.ImpostorRed, "ImpostorWin");
+        if (!AmongUsClient.Instance.AmHost || (CustomOptionManager.DebugMode && CustomOptionManager.DebugModeNoGameEnd)) return;
+        pendingImpostorWin = true;
+        pendingResolution ??= new LateTask(ResolveCompetingWin, 0f, nameof(ResolveCompetingWin));
     }
-    private static ExPlayerControl FindEligibleMoira()
-        => ExPlayerControl.ExPlayerControls.FirstOrDefault(player => player.Role == RoleId.Moira &&
-            player.IsAlive() && player.GetAbility<MoiraMeetingAbility>() is { HasCount: false });
+    private static bool IsConnectedAlive(ExPlayerControl player)
+        => player?.Data != null && !player.Data.Disconnected && player.IsAlive();
+
+    internal static bool CanWinWithRole(ExPlayerControl player)
+        => player != null && (Lovers.LoversWinType != LoversWinType.Single || !player.IsLovers());
 
     private static void UpdateHijackers(ref GameOverReason reason, ref HashSet<ExPlayerControl> winners, ref Color32 color, ref string upperText, ref string winText, ref WinType winType)
     {
-        if (GameSettingOptions.DisableHijackTaskWin && reason == GameOverReason.CrewmatesByTask) return;
-        var moira = FindEligibleMoira();
+        if (reason == GameOverReason.ImpostorsBySabotage ||
+            (GameSettingOptions.DisableHijackTaskWin && reason == GameOverReason.CrewmatesByTask))
+            return;
 
-        // 三匹の仔豚勝利（優先度: Hijackers）
-        // 旧仕様:
-        // - チーム全員が生存していれば勝利
-        // - そうでなくても、生存キラー(インポスター/ジャッカル/その他キラー)が全滅していれば勝利
-        // - 同時勝利は禁止
-        foreach (var team in Roles.Neutral.TheThreeLittlePigs.Teams)
+        var alivePlayers = ExPlayerControl.ExPlayerControls.Where(IsConnectedAlive).ToArray();
+        var players = alivePlayers.Where(CanWinWithRole).ToArray();
+        (CustomGameOverReason Reason, Color32 Color, WinType Type, string Text)? result = null;
+        var winningTitles = new List<string>();
+        var candidates = new HashSet<ExPlayerControl>();
+        var frankensteins = players.Where(p => p.Role == RoleId.Frankenstein &&
+            p.GetAbility<FrankensteinAbility>() is { RemainingKillsToWin: <= 0 }).ToArray();
+        var moiras = players.Where(p => p.Role == RoleId.Moira &&
+            p.GetAbility<MoiraMeetingAbility>() is { HasCount: false }).ToArray();
+        var allKillerDead = alivePlayers.All(p => !p.IsNonCrewKiller() && !p.IsJackalTeam());
+        foreach (var team in TheThreeLittlePigs.Teams)
         {
             if (team == null || team.Count != 3) continue;
-            var members = team.Select(id => ExPlayerControl.ById(id)).Where(p => p != null && Roles.Neutral.TheThreeLittlePigs.IsLittlePig(p)).ToList();
-            if (members.Count != 3) continue;
-
-            bool allAlive = members.All(p => p.IsAlive());
-            bool anyAlive = members.Any(p => p.IsAlive());
-            if (!anyAlive) continue;
-
-            bool allKillerDead = ExPlayerControl.ExPlayerControls
-                .Where(p => p != null && p.IsAlive())
-                .All(p => !p.IsNonCrewKiller() && !p.IsJackalTeam());
-
-            if (allAlive || allKillerDead)
-            {
-                reason = (GameOverReason)CustomGameOverReason.TheThreeLittlePigsWin;
-                winners = members.ToHashSet();
-                color = TheThreeLittlePigs.Instance.RoleColor;
-                upperText = "TheThreeLittlePigs";
-                winText = null;
-                winType = WinType.Hijackers;
-                return;
-            }
-        }
-
-        foreach (ExPlayerControl player in ExPlayerControl.ExPlayerControls)
-        {
-            if (player.Role == RoleId.God && player.IsAlive())
-            {
-                if (God.GodNeededTask && !player.IsTaskComplete()) continue;
-                reason = (GameOverReason)CustomGameOverReason.GodWin;
-                winners = [player];
-                color = God.Instance.RoleColor;
-                upperText = "God";
-                winText = "GodDescends";
-                winType = WinType.Hijackers;
-            }
-        }
-        if (moira == null && Tuna.EnableTunaSoloWin)
-        {
-            foreach (ExPlayerControl player in ExPlayerControl.ExPlayerControls)
-            {
-                if (player.Role == RoleId.Tuna && player.IsAlive())
-                {
-                    reason = (GameOverReason)CustomGameOverReason.TunaWin;
-                    winners = [player];
-                    color = Tuna.Instance.RoleColor;
-                    upperText = "Tuna";
-                    winText = null;
-                    winType = WinType.Hijackers;
-                }
-            }
-        }
-        foreach (ExPlayerControl player in ExPlayerControl.ExPlayerControls)
-        {
-            if (player.Role != RoleId.OrientalShaman || player.IsDead()) continue;
-            if (OrientalShaman.OrientalShamanNeededTaskComplete && !player.IsTaskComplete())
+            var members = team.Select(id => ExPlayerControl.ById(id)).ToArray();
+            if (!members.All(p => p != null && p.Data != null && !p.Data.Disconnected && TheThreeLittlePigs.IsLittlePig(p)))
                 continue;
-            if (player.TryGetAbility<OrientalShamanAbility>(out var orientalShamanAbility))
+            if (members.All(IsConnectedAlive) || (allKillerDead && members.Any(IsConnectedAlive)))
+                candidates.UnionWith(members.Where(CanWinWithRole));
+        }
+        bool pigsWin = candidates.Count != 0;
+        if (pigsWin || frankensteins.Length != 0 || moiras.Length != 0)
+        {
+            candidates.UnionWith(frankensteins);
+            candidates.UnionWith(moiras);
+            if (frankensteins.Length != 0)
+                SetResult(CustomGameOverReason.FrankensteinWin, Frankenstein.Instance.RoleColor, "Frankenstein", WinType.SingleNeutral);
+            if (moiras.Length != 0)
+                SetResult(CustomGameOverReason.MoiraWin, Moira.Instance.RoleColor, "Moira", WinType.SingleNeutral);
+            if (pigsWin)
+                SetResult(CustomGameOverReason.TheThreeLittlePigsWin, TheThreeLittlePigs.Instance.RoleColor, "TheThreeLittlePigs", WinType.SingleNeutral);
+        }
+        else
+        {
+
+            if (Tuna.EnableTunaSoloWin)
             {
-                var winnersList = new HashSet<ExPlayerControl> { player };
-                if (orientalShamanAbility._servant?.Player != null
-                    && orientalShamanAbility._servant.Player.Role == RoleId.ShermansServant)
-                    winnersList.Add(orientalShamanAbility._servant.Player);
-                reason = (GameOverReason)CustomGameOverReason.OrientalShamanWin;
-                winners = winnersList;
-                color = OrientalShaman.Instance.RoleColor;
-                upperText = "OrientalShaman";
-                winText = null;
-                winType = WinType.Hijackers;
-                break;
+                candidates.UnionWith(players.Where(p => p.Role == RoleId.Tuna));
+                SetResultIfFirst(RoleId.Tuna, CustomGameOverReason.TunaWin, Tuna.Instance.RoleColor, "Tuna");
+            }
+            if (!Spelunker.SpelunkerIsAdditionalWin)
+            {
+                candidates.UnionWith(players.Where(p => p.Role == RoleId.Spelunker));
+                SetResultIfFirst(RoleId.Spelunker, CustomGameOverReason.SpelunkerWin, Spelunker.Instance.RoleColor, "Spelunker");
+            }
+            foreach (var player in players)
+            {
+                if (player.Role != RoleId.OrientalShaman ||
+                    (OrientalShaman.OrientalShamanNeededTaskComplete && !player.IsTaskComplete()) ||
+                    !player.TryGetAbility<OrientalShamanAbility>(out var ability))
+                    continue;
+                candidates.Add(player);
+                if (ability._servant?.Player is { Role: RoleId.ShermansServant } servant && CanWinWithRole(servant))
+                    candidates.Add(servant);
+                SetResultIfFirst(RoleId.OrientalShaman, CustomGameOverReason.OrientalShamanWin, OrientalShaman.Instance.RoleColor, "OrientalShaman");
+            }
+            if (candidates.Count == 0)
+            {
+                candidates.UnionWith(players.Where(p => p.Role == RoleId.God &&
+                    (!God.GodNeededTask || p.IsTaskComplete())));
+                if (candidates.Count != 0)
+                    SetResult(CustomGameOverReason.GodWin, God.Instance.RoleColor, "God", text: "GodDescends");
             }
         }
-        // ラバーズ勝利を優先する
-        if (moira == null && !Spelunker.SpelunkerIsAdditionalWin)
-        {
-            foreach (ExPlayerControl player in ExPlayerControl.ExPlayerControls)
-            {
-                if (player.Role == RoleId.Spelunker && player.IsAlive())
-                {
-                    reason = (GameOverReason)CustomGameOverReason.SpelunkerWin;
-                    winners = [player];
-                    color = Spelunker.Instance.RoleColor;
-                    upperText = "Spelunker";
-                    winText = null;
-                    winType = WinType.Hijackers;
-                }
-            }
-        }
-        foreach (ExPlayerControl player in ExPlayerControl.ExPlayerControls)
-        {
-            if (player.Role != RoleId.Frankenstein || player.IsDead()) continue;
-            if (!player.TryGetAbility<FrankensteinAbility>(out var frankensteinAbility)) continue;
-            if (frankensteinAbility.RemainingKillsToWin > 0) continue;
 
-            reason = (GameOverReason)CustomGameOverReason.FrankensteinWin;
-            winners = [player];
-            color = Frankenstein.Instance.RoleColor;
-            upperText = "Frankenstein";
-            winText = null;
-            winType = WinType.SingleNeutral;
-            return;
+        if (result is { } resolved)
+        {
+            reason = (GameOverReason)resolved.Reason;
+            winners = candidates;
+            color = resolved.Color;
+            upperText = string.Join("\n", winningTitles);
+            winText = resolved.Text;
+            winType = resolved.Type;
         }
 
-        if (moira == null || reason == (GameOverReason)CustomGameOverReason.GodWin ||
-            reason == (GameOverReason)CustomGameOverReason.OrientalShamanWin)
-            return;
-
-        reason = (GameOverReason)CustomGameOverReason.MoiraWin;
-        winners = [moira];
-        color = Moira.Instance.RoleColor;
-        upperText = "Moira";
-        winText = null;
-        winType = WinType.SingleNeutral;
+        void SetResultIfFirst(RoleId role, CustomGameOverReason winningReason, Color32 winningColor, string title)
+        {
+            if (candidates.Any(player => player.Role == role))
+                SetResult(winningReason, winningColor, title);
+        }
+        void SetResult(CustomGameOverReason winningReason, Color32 winningColor, string title, WinType type = WinType.Hijackers, string text = null)
+        {
+            result ??= (winningReason, winningColor, type, text);
+            if (!winningTitles.Contains(title))
+                winningTitles.Add(title);
+        }
     }
-    private static void UpdateAdditionalWinners(GameOverReason reason, ref HashSet<ExPlayerControl> winners, out HashSet<string> addWinners, ref string winText, bool cantWinSixAdditionalWinners)
+
+    private static void UpdateAdditionalWinners(ref HashSet<ExPlayerControl> winners, out HashSet<string> addWinners, ref string winText, bool allowSurvivalAdditions, bool loversSoloWin)
     {
         addWinners = new();
-        // 三匹の仔豚勝利は同時勝利しない（旧仕様に合わせる）
-        if (reason == (GameOverReason)CustomGameOverReason.TheThreeLittlePigsWin)
+        bool loversMustWinAsPair = Lovers.LoversWinType == LoversWinType.Single;
+        bool shareLoversWin = Lovers.LoversWinType == LoversWinType.Shared;
+        if (loversMustWinAsPair && !loversSoloWin)
+            winners.RemoveWhere(player => player.IsLovers());
+
+        if (allowSurvivalAdditions)
         {
-            return;
-        }
-        // ラバーズじゃない人がいる場合
-        if (Lovers.LoversWinType == LoversWinType.Single && winners.Any(x => !x.IsLovers()))
-        {
-            winners.RemoveWhere(x => x.IsLovers());
-        }
-        if (!cantWinSixAdditionalWinners)
-        {
-            foreach (ExPlayerControl player in ExPlayerControl.ExPlayerControls)
+            foreach (var player in ExPlayerControl.ExPlayerControls.Where(IsConnectedAlive))
             {
-                switch (player.Role)
+                if (loversMustWinAsPair && player.IsLovers()) continue;
+                if (player.Role == RoleId.Opportunist ||
+                    (player.Role == RoleId.Tuna && !Tuna.EnableTunaSoloWin) ||
+                    (player.Role == RoleId.Spelunker && Spelunker.SpelunkerIsAdditionalWin))
                 {
-                    case RoleId.Opportunist:
-                        if (player.IsAlive())
-                        {
-                            winners.Add(player);
-                            addWinners.Add(player.Role.ToString());
-                        }
-                        break;
-                    case RoleId.Tuna when !Tuna.EnableTunaSoloWin:
-                        if (player.IsAlive())
-                        {
-                            winners.Add(player);
-                            addWinners.Add(player.Role.ToString());
-                        }
-                        break;
-                    case RoleId.Spelunker when Spelunker.SpelunkerIsAdditionalWin:
-                        if (player.IsAlive())
-                        {
-                            winners.Add(player);
-                            addWinners.Add(player.Role.ToString());
-                        }
-                        break;
+                    if (winners.Add(player))
+                        addWinners.Add(player.Role.ToString());
                 }
             }
         }
-        foreach (ExPlayerControl winner in winners.ToArray())
+
+        // 追加勝者も恋人・就職先になり得るため、新しく加わった勝者も処理する。
+        var pending = new Queue<ExPlayerControl>(winners);
+        while (pending.TryDequeue(out var winner))
         {
-            if (Lovers.LoversWinType == LoversWinType.Shared && winner.IsLovers())
+            if (shareLoversWin && IsConnectedAlive(winner) &&
+                winner.GetAbility<LoversAbility>()?.couple is { } couple)
             {
-                foreach (LoversAbility lovers in winner.GetAbility<LoversAbility>()?.couple?.lovers)
+                foreach (var lover in couple.lovers)
                 {
-                    if (lovers.Player.IsDead()) continue;
-                    winners.Add(lovers.Player);
-                }
-                List<ExPlayerControl> creatorCupid = getCreatorCupid(winner);
-                foreach (ExPlayerControl cupid in creatorCupid)
-                {
-                    winners.Add(cupid);
-                    addWinners.Add(cupid.Role.ToString());
+                    if (IsConnectedAlive(lover.Player) && winners.Add(lover.Player))
+                        pending.Enqueue(lover.Player);
                 }
             }
-        }
-        if (reason == (GameOverReason)CustomGameOverReason.LoversWin)
-        {
-            List<ExPlayerControl> creatorCupid = getCreatorCupid(winners.First());
-            foreach (ExPlayerControl cupid in creatorCupid)
+
+            foreach (var player in ExPlayerControl.ExPlayerControls)
             {
-                winners.Add(cupid);
-                addWinners.Add(cupid.Role.ToString());
-            }
-        }
-        foreach (ExPlayerControl player in ExPlayerControl.ExPlayerControls)
-        {
-            if (player.Role == RoleId.PartTimer)
-            {
-                PartTimerAbility partTimerAbility = player.GetAbility<PartTimerAbility>();
-                if (partTimerAbility != null && partTimerAbility._employer != null && partTimerAbility._employer.IsAlive() && winners.Contains(partTimerAbility._employer))
+                if (player.Data == null || player.Data.Disconnected || (loversMustWinAsPair && player.IsLovers())) continue;
+                bool qualifies = player.Role switch
                 {
-                    // 生存勝利設定がONで死んでいる場合は勝利しない
-                    if (partTimerAbility._data.needAliveToWin && player.IsDead()) continue;
-                    winners.Add(player);
-                    addWinners.Add(player.Role.ToString());
-                }
+                    RoleId.Cupid => player.GetAbility<CupidAbility>() is { } cupid &&
+                        (cupid.Lovers1 == winner.PlayerId || cupid.Lovers2 == winner.PlayerId),
+                    RoleId.PartTimer => player.GetAbility<PartTimerAbility>() is { } partTimer &&
+                        partTimer.Employer == winner &&
+                        (!partTimer._data.needAliveToWin || IsConnectedAlive(player)),
+                    _ => false
+                };
+                if (!qualifies) continue;
+                addWinners.Add(player.Role.ToString());
+                if (winners.Add(player))
+                    pending.Enqueue(player);
             }
         }
         if (addWinners.Count != 0)
-        {
             winText = null;
-        }
-    }
-
-    // Helper
-    private static List<ExPlayerControl> getCreatorCupid(ExPlayerControl winner)
-    {
-        return ExPlayerControl.ExPlayerControls.Where(x =>
-                x.Role == RoleId.Cupid &&
-                x.TryGetAbility<CupidAbility>(out var cupidAbility) &&
-                (cupidAbility.Lovers1 == winner.PlayerId || cupidAbility.Lovers2 == winner.PlayerId)).ToList();
     }
 }

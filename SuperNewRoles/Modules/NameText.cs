@@ -131,19 +131,21 @@ public static class NameText
         string TaskText = "";
         try
         {
-            if (player.IsTaskTriggerRole())
+            if (player.Role == RoleId.MadJester)
+            {
+                var (complete, total) = ModHelpers.TaskCompletedData(player.Data);
+                if (total > 0)
+                {
+                    string requiredForFanaticism = SuperNewRoles.Roles.Madmates.MadJester.MadJesterCanKnowImpostors
+                        ? System.Math.Min(SuperNewRoles.Roles.Madmates.MadJester.MadJesterKnowImpostorTaskCount, total).ToString()
+                        : "—";
+                    TaskText += ModHelpers.Cs(Color.yellow, $"({(ModHelpers.IsComms() ? "?" : complete.ToString())}/{requiredForFanaticism}/{total})");
+                }
+            }
+            else if (player.IsTaskTriggerRole())
             {
                 var (complete, all) = player.GetAllTaskForShowProgress();
-                // MadJesterの場合は3つの数値を表示 (現在のタスク数/狂信発動タスク数/勝利タスク数)
-                if (player.Role == RoleId.MadJester)
-                {
-                    var madJesterWinRequiredTaskCount = SuperNewRoles.Roles.Madmates.MadJester.MadJesterWinRequiredTaskCount;
-                    TaskText += ModHelpers.Cs(Color.yellow, "(" + (ModHelpers.IsComms() ? "?" : complete.ToString()) + "/" + all.ToString() + "/" + madJesterWinRequiredTaskCount.ToString() + ")");
-                }
-                else
-                {
-                    TaskText += ModHelpers.Cs(Color.yellow, "(" + (ModHelpers.IsComms() ? "?" : complete.ToString()) + "/" + all.ToString() + ")");
-                }
+                TaskText += ModHelpers.Cs(Color.yellow, "(" + (ModHelpers.IsComms() ? "?" : complete.ToString()) + "/" + all.ToString() + ")");
             }
         }
         catch { }
