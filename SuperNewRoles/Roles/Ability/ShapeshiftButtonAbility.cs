@@ -128,6 +128,17 @@ public class ShapeshiftButtonAbility : CustomButtonBase, IButtonEffect
         actionButton.cooldownTimerText.color = IButtonEffect.color;
     }
 
+    private void OnMeetingStart(MeetingStartEventData data)
+    {
+        // 会議開始時には強制退出で inVent が既に解除されている場合がある。
+        if (_shapeTarget == null && !isEffectActive) return;
+
+        _shapeTarget = null;
+        isEffectActive = false;
+        EffectTimer = 0;
+        PlayerControl.LocalPlayer.RpcShapeshiftModded(ExPlayerControl.LocalPlayer, false);
+    }
+
     private void OnWrapUp(WrapUpEventData data)
     {
         // Ensure player is reverted at the end of the round
@@ -146,6 +157,7 @@ public class ShapeshiftButtonAbility : CustomButtonBase, IButtonEffect
     {
         base.AttachToLocalPlayer();
         SubscribeWithAbility(ShapeshiftEvent.Instance, OnShapeshift);
+        SubscribeWithAbility(MeetingStartEvent.Instance, OnMeetingStart);
         SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
     }
 

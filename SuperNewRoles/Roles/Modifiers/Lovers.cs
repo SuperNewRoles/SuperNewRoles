@@ -149,10 +149,8 @@ public class LoversAbility : AbilityBase
     }*/
     private void OnDie(DieEventData data)
     {
-        Logger.Info($"OnDie: {data.player.name}");
-        Logger.Info($"Dead: {ExPlayerControl.LocalPlayer.IsDead()}");
-        if (!Player.AmOwner) return;
-        if (ExPlayerControl.LocalPlayer.IsDead()) return;
+        if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost ||
+            Player.IsDead() || Player.Data.Disconnected) return;
         if (IsCoupleWith(data.player))
         {
             // バスカーの偽装死亡中は心中しない
@@ -172,9 +170,9 @@ public class LoversAbility : AbilityBase
             }
 
             if (ExileController.Instance != null)
-                ExPlayerControl.LocalPlayer.RpcCustomDeath(CustomDeathType.LoversSuicideMurderWithoutDeadbody);
+                Player.RpcCustomDeath(CustomDeathType.LoversSuicideMurderWithoutDeadbody);
             else
-                ExPlayerControl.LocalPlayer.RpcCustomDeath(CustomDeathType.LoversSuicide);
+                Player.RpcCustomDeath(CustomDeathType.LoversSuicide);
         }
     }
     public bool IsCoupleWith(ExPlayerControl player)
@@ -198,8 +196,8 @@ public class LoversCouple
         if (lovers == null || lovers.Count == 0)
             return false;
 
-        return lovers.All(ability => ability?.Player != null && ability.Player.IsAlive())
-            && ExPlayerControl.ExPlayerControls.Count(player => player.IsAlive()) <= lovers.Count + 1;
+        return lovers.All(ability => ability?.Player?.Data != null && !ability.Player.Data.Disconnected && ability.Player.IsAlive())
+            && ExPlayerControl.ExPlayerControls.Count(player => player?.Data != null && !player.Data.Disconnected && player.IsAlive()) <= lovers.Count + 1;
     }
     public static readonly Color32[] LoversHearts = [
         new(255, 145, 200, byte.MaxValue),

@@ -43,6 +43,8 @@ public static class CoStartGamePatch
     public static void Postfix()
     {
         CheckGameEndPatch.CouldCheckEndGame = true;
+        EndGamer.ResetPendingWin();
+        SuperNewRoles.Events.PostMeetingSpawnTracker.Reset();
     }
 }
 
@@ -105,6 +107,12 @@ public static class CheckGameEndPatch
 
     public static bool HandleGameEndCheck(bool isHnS)
     {
+        if (EndGamer.HasPendingWin) return false;
+        if (CustomOptionManager.DebugMode && CustomOptionManager.DebugModeNoGameEnd)
+        {
+            SuperNewRoles.Events.PostMeetingSpawnTracker.ConfirmMeetingContinued();
+            return false;
+        }
         if (!ShouldCheckEndGame()) return false;
 
         using var gameState = new GameState();
@@ -117,6 +125,10 @@ public static class CheckGameEndPatch
         }
 
         var victoryType = DetermineVictoryType(gameState, isHnS);
+        if (victoryType == VictoryType.None)
+            SuperNewRoles.Events.PostMeetingSpawnTracker.ConfirmMeetingContinued();
+        if (!isHnS && TryResolveBlackHatHackerVictory(victoryType == VictoryType.None))
+            return false;
         if (victoryType != VictoryType.None)
         {
             EndGame(victoryType);
@@ -133,7 +145,6 @@ public static class CheckGameEndPatch
         _nextCheckTime = Time.time + (float)CheckInterval.TotalSeconds;
 
         return GameData.Instance != null &&
-               !(CustomOptionManager.DebugMode && CustomOptionManager.DebugModeNoGameEnd) &&
                !DestroyableSingleton<TutorialManager>.InstanceExists;
     }
 
@@ -147,12 +158,32 @@ public static class CheckGameEndPatch
         return victory;
     }
 
+    internal static bool TryResolveBlackHatHackerVictory(bool gameContinues)
+    {
+        if (!AmongUsClient.Instance.AmHost || !CouldCheckEndGame || ShipStatus.Instance == null ||
+            MeetingHud.Instance != null || ExileController.Instance != null)
+            return false;
+
+        var winner = ExPlayerControl.ExPlayerControls.FirstOrDefault(player =>
+            EndGamer.CanWinWithRole(player) && player.GetAbility<BlackHatHackerAbility>()?.CanWin(gameContinues) == true);
+        if (winner == null) return false;
+
+        ShipStatus.Instance.enabled = false;
+        EndGamer.EndGame((GameOverReason)CustomGameOverReason.BlackHatHackerWin, WinType.SingleNeutral,
+            [winner], BlackHatHacker.Instance.RoleColor, "BlackHatHacker");
+        return true;
+    }
+
     private static VictoryType? DeterminePriorityVictory(GameState state)
     {
+        bool sabotage = state.IsSabotageActive();
+        if (TryGetWinningLoversCouple(sabotage) != null)
+            return VictoryType.LoversSolo;
+
         // サボタージュとタスク完了は他の勝利条件より優先
         // このメソッドは、サボタージュがアクティブであるか、すべてのタスクが完了しているかをチェックします。
         // これらの条件が満たされた場合、他の勝利条件よりも優先されます。
-        if (state.IsSabotageActive())
+        if (sabotage)
             return VictoryType.ImpostorSabotage;
 
         if (IsTaskerWin())
@@ -160,9 +191,6 @@ public static class CheckGameEndPatch
 
         if (state.IsAllTasksCompleted() && !GameSettingOptions.DisableTaskWin)
             return VictoryType.CrewmateTask;
-
-        if (TryGetWinningLoversCouple() != null)
-            return VictoryType.LoversSolo;
 
         return null;
     }
@@ -248,7 +276,7 @@ public static class CheckGameEndPatch
             case VictoryType.OwlWin:
                 return (ExPlayerControl.ExPlayerControls.Where(player => player.Role == RoleId.Owl).ToHashSet(), Owl.Instance.RoleColor, "Owl");
             case VictoryType.HitmanDomination:
-                return (ExPlayerControl.ExPlayerControls.Where(player => player.Role == RoleId.Hitman).ToHashSet(), Hitman.Instance.RoleColor, "Hitman");
+                return (ExPlayerControl.ExPlayerControls.Where(player => player.Role == RoleId.Hitman && player.IsAlive()).ToHashSet(), Hitman.Instance.RoleColor, "Hitman");
             default:
                 throw new ArgumentException($"Invalid victory type: {victoryType}");
         }
@@ -276,14 +304,21 @@ public static class CheckGameEndPatch
         _ => WinType.Default
     };
 
-    private static LoversCouple TryGetWinningLoversCouple()
+    internal static LoversCouple TryGetWinningLoversCouple()
+    {
+        using var state = new GameState();
+        return TryGetWinningLoversCouple(state.IsSabotageActive());
+    }
+
+    private static LoversCouple TryGetWinningLoversCouple(bool sabotage)
     {
         return ExPlayerControl.ExPlayerControls
             .Where(player => player != null && player.IsAlive() && player.IsLovers())
             .Select(player => player.GetAbility<LoversAbility>()?.couple)
             .Where(couple => couple != null)
             .Distinct()
-            .FirstOrDefault(couple => couple.CanSoloWin());
+            .FirstOrDefault(couple => couple.CanSoloWin() &&
+                (!sabotage || couple.lovers.All(lover => lover.Player.IsImpostor())));
     }
 }
 
@@ -377,7 +412,7 @@ public class PlayerStatistics
         int teamJackalAlive = 0, jackalRoleAlive = 0;
         int pavlovsDogAlive = 0, pavlovsOwnerAlive = 0, pavlovsOwnerRemaining = 0;
         int arsonistAlive = 0, owlAlive = 0, hitmanAlive = 0, totalKiller = 0;
-        bool hasLoversImpostorTeam = false, hasLoversJackalTeam = false, hasLoversPavlovsTeam = false, hasLoversHitmanTeam = false;
+        bool hasLoversImpostorTeam = false, hasLoversJackalTeam = false, hasLoversPavlovsTeam = false;
         bool isLoversBlock = Lovers.LoversWinType is LoversWinType.Normal or LoversWinType.Single;
 
         var players = ExPlayerControl.ExPlayerControls;
@@ -387,9 +422,10 @@ public class PlayerStatistics
             if (player.Role != RoleId.OrientalShaman)
                 totalAlive++;
 
-            if (player.IsImpostor() || (isHnS && player.IsMadRoles())) teamImpostorsAlive++;
+            bool countsAsImpostor = player.IsImpostor() || (isHnS && player.IsMadRoles());
+            bool countsAsJackal = player.IsJackalTeam();
             if (player.IsCrewmate()) crewAlive++;
-            if (player.IsJackalTeam()) teamJackalAlive++;
+            if (countsAsJackal) teamJackalAlive++;
             if (player.IsJackal()) jackalRoleAlive++;
             if (player.IsPavlovsDog()) pavlovsDogAlive++;
             if (player.Role == RoleId.PavlovsOwner)
@@ -401,7 +437,7 @@ public class PlayerStatistics
             if (player.Role == RoleId.Arsonist) arsonistAlive++;
             if (player.Role == RoleId.Owl) owlAlive++;
             if (player.Role == RoleId.Hitman) hitmanAlive++;
-            if (player.Role != RoleId.VampireDependent && (player.IsNonCrewKiller() || player.IsJackalTeam())) totalKiller++;
+            if (player.Role != RoleId.VampireDependent && (player.IsNonCrewKiller() || countsAsJackal)) totalKiller++;
 
             // 覚醒直前のマッドキラーを昇格済みとして計上する。
             // FixedUpdate より先に試合終了チェックが走るタイミングバグへの対処。
@@ -413,18 +449,20 @@ public class PlayerStatistics
                 {
                     if (ownerPlayer == null || ownerPlayer.IsDead() || ownerPlayer.Role != RoleId.SideKiller)
                     {
-                        teamImpostorsAlive++;
+                        countsAsImpostor = true;
                         totalKiller++;
                     }
                 }
             }
             
-            if (isLoversBlock && player.IsLovers())
+            if (countsAsImpostor) teamImpostorsAlive++;
+            if (isLoversBlock && player.IsLovers() &&
+                player.GetAbility<LoversAbility>()?.couple?.lovers.Any(lover =>
+                    lover?.Player != null && lover.Player != player && lover.Player.IsAlive()) == true)
             {
-                if (player.IsImpostorWinTeam() || (isHnS && player.IsMadRoles())) hasLoversImpostorTeam = true;
-                if (player.IsJackalTeam()) hasLoversJackalTeam = true;
+                if (countsAsImpostor) hasLoversImpostorTeam = true;
+                if (countsAsJackal) hasLoversJackalTeam = true;
                 if (player.IsPavlovsTeam()) hasLoversPavlovsTeam = true;
-                if (player.Role == RoleId.Hitman) hasLoversHitmanTeam = true;
             }
         }
 
@@ -447,14 +485,15 @@ public class PlayerStatistics
         bool jackalWin = IsKillerWin(teamJackalAlive);
         // オーナーはキラーではないため、キラーの数判定に含めない
         bool pavlovWin = IsKillerWin(TeamPavlovsAlive, PavlovsOwnerAlive);
-        bool hitmanWin = IsKillerWin(hitmanAlive);
+        // 殺し屋はそれぞれ独立した陣営なので、他の殺し屋は人数勝利を阻止する。
+        bool hitmanWin = hitmanAlive == 1 && IsKillerWin(1);
 
-        if (isLoversBlock && impostorWin && teamImpostorsAlive > 1 && hasLoversImpostorTeam)
+        if (isLoversBlock && impostorWin && hasLoversImpostorTeam)
         {
             Logger.Info("Lovers追加勝利判定（Impostor）: ラバーズを含むため勝利取消");
             impostorWin = false;
         }
-        if (isLoversBlock && jackalWin && teamJackalAlive > 1 && hasLoversJackalTeam)
+        if (isLoversBlock && jackalWin && hasLoversJackalTeam)
         {
             Logger.Info("Lovers追加勝利判定（Jackal）: ラバーズを含むため勝利取消");
             jackalWin = false;
@@ -464,12 +503,6 @@ public class PlayerStatistics
             Logger.Info("Lovers追加勝利判定（Pavlovs）: ラバーズを含むため勝利取消");
             pavlovWin = false;
         }
-        if (isLoversBlock && hitmanWin && hitmanAlive > 1 && hasLoversHitmanTeam)
-        {
-            Logger.Info("Lovers追加勝利判定（Hitman）: ラバーズを含むため勝利取消");
-            hitmanWin = false;
-        }
-
         IsImpostorDominating = impostorWin;
         IsJackalDominating = jackalWin;
         IsPavlovsWin = pavlovWin;

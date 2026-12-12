@@ -33,7 +33,7 @@ class PartTimer : RoleBase<PartTimer>
     public override RoleOptionMenuType OptionTeam { get; } = RoleOptionMenuType.Neutral;
 
     // PartTimerの設定
-    [CustomOptionInt("PartTimerDeathTurn", 0, 15, 1, 3)]
+    [CustomOptionInt("PartTimerDeathTurn", 1, 15, 1, 3)]
     public static int PartTimerDeathTurn;
 
     [CustomOptionFloat("PartTimerInitialCooldown", 2.5f, 60f, 2.5f, 20f)]

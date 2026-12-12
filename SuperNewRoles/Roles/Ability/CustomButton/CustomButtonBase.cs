@@ -338,7 +338,8 @@ public abstract class CustomButtonBase : AbilityBase
             actionButton.graphic.color = GrayOut;
             this.OnClick();
             this.OnClickEventAction();
-            ResetTimer();
+            if (ResetTimerOnClick)
+                ResetTimer();
             if (buttonEffect != null) buttonEffect.OnClick(actionButton);
         }
         else if (buttonEffect != null && buttonEffect.isEffectActive && buttonEffect.effectCancellable && buttonEffect.IsEffectAvailable())
@@ -363,6 +364,8 @@ public abstract class CustomButtonBase : AbilityBase
             actionButton.graphic.enabled = false;
         }
     }
+    protected virtual bool ResetTimerOnClick => true;
+
     public virtual void ResetTimer()
     {
         Timer = DefaultTimerAdjusted;

@@ -124,6 +124,7 @@ public class ArsonistAbility : AbilityBase
 
     private bool CanIgnite()
     {
+        if (!EndGamer.CanWinWithRole(Player)) return false;
         // 自分以外の生存プレイヤー全員に油がついていたら点火可能
         foreach (var player in PlayerControl.AllPlayerControls)
         {
@@ -176,15 +177,14 @@ public class ArsonistAbility : AbilityBase
     [CustomRPC]
     public static void RpcIgniteAndWin(ExPlayerControl source)
     {
-        if (source == null) return;
-
-        if (ShipStatus.Instance != null)
-            ShipStatus.Instance.enabled = false;
+        if (!EndGamer.CanWinWithRole(source)) return;
 
         IgniteAll(source);
 
-        if (AmongUsClient.Instance.AmHost)
+        if (AmongUsClient.Instance.AmHost && !(CustomOptionManager.DebugMode && CustomOptionManager.DebugModeNoGameEnd))
         {
+            if (ShipStatus.Instance != null)
+                ShipStatus.Instance.enabled = false;
             EndGamer.EndGame(
                 (GameOverReason)CustomGameOverReason.ArsonistWin,
                 WinType.SingleNeutral,

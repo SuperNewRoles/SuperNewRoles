@@ -14,6 +14,8 @@ public class PartTimerAbility : TargetCustomButtonBase
 {
     public PartTimerData _data { get; private set; }
     private int _deathTurn;
+    private int _lastWrapUpMeeting = -1;
+    private ExPlayerControl _employerAtWrapUp;
     public ExPlayerControl _employer { get; private set; }
     public ExPlayerControl Employer { get { return _employer != null && _employer != Player ? _employer : null; } set { _employer = value; } }
     private bool _isEmployed => Employer != null;
@@ -35,13 +37,13 @@ public class PartTimerAbility : TargetCustomButtonBase
     public override void AttachToLocalPlayer()
     {
         base.AttachToLocalPlayer();
-        SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
         SubscribeWithAbility(NameTextUpdateVisiableEvent.Instance, OnNameTextUpdateVisiable);
     }
 
     public override void AttachToAlls()
     {
         base.AttachToAlls();
+        SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
         SubscribeWithAbility(NameTextUpdateEvent.Instance, OnNameTextUpdate);
     }
 
@@ -92,29 +94,36 @@ public class PartTimerAbility : TargetCustomButtonBase
 
     private void OnWrapUp(WrapUpEventData data)
     {
-        if (Player != ExPlayerControl.LocalPlayer) return;
-        if (!Player.IsAlive()) return;
+        if (!AmongUsClient.Instance.AmHost || _lastWrapUpMeeting == MeetingStartEvent.MeetingCount) return;
+        _lastWrapUpMeeting = MeetingStartEvent.MeetingCount;
+        _employerAtWrapUp = Employer;
+        if (!_isEmployed && Player.IsAlive())
+            SetUnemployedAfterMeeting(_deathTurn - 1);
+    }
 
-        // 雇用主の生死チェック（会議終了後のみ）
-        if (Employer != null && Employer.IsDead())
-        {
-            Employer = null;
-            _deathTurn = _data.deathTurn + 1; // DeathTurnをリセット
-        }
+    internal void OnMeetingContinued()
+    {
+        var employer = _employerAtWrapUp;
+        _employerAtWrapUp = null;
+        if (employer != null && Employer == employer && employer.IsDead())
+            SetUnemployedAfterMeeting(_data.deathTurn);
+    }
 
-        // 無職状態の場合、DeathTurnを減らす
-        if (!_isEmployed)
-        {
-            _deathTurn--;
-            if (_deathTurn <= 0)
-            {
-                // 自殺する
-                ExPlayerControl.LocalPlayer.RpcCustomDeath(CustomDeathType.SuicideSecrets);
-                return;
-            }
-        }
+    private void SetUnemployedAfterMeeting(int remainingTurns)
+    {
+        RpcSetUnemployed(remainingTurns);
+        if (remainingTurns <= 0 && Player.IsAlive())
+            Player.RpcCustomDeath(CustomDeathType.SuicideSecrets);
+    }
 
-        // NameTextを更新
+    [CustomRPC(HostOnly = true)]
+    public void RpcSetUnemployed(int remainingTurns)
+    {
+        var previousEmployer = Employer;
+        Employer = null;
+        _deathTurn = remainingTurns;
+        if (previousEmployer?.Player != null)
+            NameText.UpdateNameInfo(previousEmployer);
         NameText.UpdateNameInfo(Player);
     }
 

@@ -1142,10 +1142,7 @@ public partial class FileOptionStorage
     {
         writer.Write(options.Count);
         foreach (var pair in options)
-        {
-            writer.Write(pair.Key);
-            writer.Write(pair.Value);
-        }
+            WriteOption(writer, pair.Key, pair.Value);
     }
 
     private static void WriteRoleOptionSnapshots(BinaryWriter writer, IReadOnlyCollection<RoleOptionSnapshot> snapshots)

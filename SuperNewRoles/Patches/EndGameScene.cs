@@ -171,6 +171,7 @@ public class EndGameCondition
     public bool IsHaison;
     public string winText;
     public List<string> additionalWinTexts;
+    public string IndependentAdditionalWinText;
     public EndGameCondition(GameOverReason reason, List<byte> winners, string UpperText, List<string> additionalWinTexts, Color UpperTextColor, bool IsHaison, string winText = "WinText")
     {
         this.reason = reason;
@@ -195,15 +196,21 @@ public class EndGameManagerSetUpPatch
     public static void EndGameWithCondition(GameOverReason reason, List<byte> winners, string UpperText, List<string> additionalWinTexts, Color UpperTextColor, bool IsHaison, string winText = "WinText", bool validTranslation = true)
     {
         if (fadeObject != null) return;
+        string opportunistKey = nameof(RoleId.Opportunist);
+        bool separateOpportunist = validTranslation && additionalWinTexts.Contains(opportunistKey);
         EndGameCondition newCond = new(
             reason: reason,
             winners: winners,
-            UpperText: !validTranslation ? UpperText : ModTranslation.TryGetString(UpperText, out var value) ? value : "<INVALID_TEXT>",
-            additionalWinTexts: additionalWinTexts.Select(x => !validTranslation ? x : ModTranslation.TryGetString(x, out var val) ? val : "<INVALID_TEXT>").ToList(),
+            UpperText: !validTranslation ? UpperText : string.Join("\n", UpperText.Split('\n')
+                .Select(key => ModTranslation.TryGetString(key, out var value) ? value : "<INVALID_TEXT>")),
+            additionalWinTexts: additionalWinTexts.Where(x => !separateOpportunist || x != opportunistKey)
+                .Select(x => !validTranslation ? x : ModTranslation.TryGetString(x, out var val) ? val : "<INVALID_TEXT>").ToList(),
             UpperTextColor: UpperTextColor,
             IsHaison: IsHaison,
             winText: !validTranslation ? winText : ModTranslation.TryGetString(winText, out var winVal) ? winVal : "<INVALID_TEXT>"
         );
+        if (separateOpportunist)
+            newCond.IndependentAdditionalWinText = ModTranslation.GetString(opportunistKey);
         EndGameManagerSetUpPatch.endGameCondition = newCond;
 
         // 黒いフェードアウト用オブジェクトを作成
@@ -409,7 +416,9 @@ public class EndGameManagerSetUpPatch
             {
                 upperText += " & " + string.Join(" & ", endGameCondition.additionalWinTexts);
             }
-            textRenderer.text = upperText + " " + endGameCondition.winText;
+            if (!string.IsNullOrEmpty(endGameCondition.IndependentAdditionalWinText))
+                upperText += "\n" + endGameCondition.IndependentAdditionalWinText;
+            textRenderer.text = upperText + (upperText.Contains('\n') ? "\n" : " ") + endGameCondition.winText;
             __instance.BackgroundBar.material.SetColor("_Color", endGameCondition.UpperTextColor);
         }
 
