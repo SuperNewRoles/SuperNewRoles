@@ -78,7 +78,9 @@ public static class RoleManagerSelectRolesPatch
     {
         if (ModeManager.IsMode(ModeId.BattleRoyal))
             return;
-        bool succeeded = AssignRoles.AssignCustomRoles();
+        bool succeeded = AssignRoles.UseNewAssignmentLogic
+            ? AssignRoles.AssignPlannedRoles()
+            : AssignRoles.AssignCustomRoles();
         RoleAssignmentFairnessRuntime.FinishAssignment(succeeded);
     }
     public static Exception Finalizer(Exception __exception, bool __state)
@@ -89,8 +91,10 @@ public static class RoleManagerSelectRolesPatch
     }
 }
 
-public static class AssignRoles
+public static partial class AssignRoles
 {
+    [CustomOptionBool("UseNewAssignmentLogic", false, parentFieldName: nameof(Categories.GeneralSettings))]
+    public static bool UseNewAssignmentLogic;
     [CustomOptionInt("AssignRoles_MaxImpostors", 0, 15, 1, 2, parentFieldName: nameof(Categories.GeneralSettings))]
     public static int MaxImpostors;
     [CustomOptionInt("AssignRoles_MaxCrews", 0, 15, 1, 2, parentFieldName: nameof(Categories.GeneralSettings))]
@@ -526,7 +530,8 @@ public static class AssignRoles
                     continue;
                 }
                 List<ExPlayerControl> targetPlayers = ExPlayerControl.ExPlayerControls
-                    .Where(x => modifierBase.AssignedTeams.Count <= 0 || modifierBase.AssignedTeams.Contains(x.roleBase.AssignedTeam))
+                    .Where(x => modifierBase.AssignedTeams.Count <= 0 || modifierBase.AssignedTeams.Contains(
+                        x.roleBase?.AssignedTeam ?? (x.IsImpostor() ? AssignedTeamType.Impostor : AssignedTeamType.Crewmate)))
                     .Where(x => !IsRoleFilteredByAssignFilter(x.Role, modifierRoleOption.AssignFilterList))
                     .Where(x => modifierBase.DoNotAssignRoles.Length == 0 || !modifierBase.DoNotAssignRoles.Contains(x.Role))
                     // .Where(x => modifierBase.ModifierAssignFilterTeam.Length == 0 || modifierBase.ModifierAssignFilterTeam.Contains(x.roleBase.AssignedTeam))
