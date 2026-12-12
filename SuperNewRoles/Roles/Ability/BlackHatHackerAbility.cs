@@ -39,9 +39,10 @@ public class BlackHatHackerAbility : AbilityBase
     {
         get
         {
-            foreach (var x in InfectionTimer)
+            _SelfPropagationPlayerId.Clear();
+            foreach (var x in DisplayInfectionTimers)
             {
-                if (!_SelfPropagationPlayerId.Contains(x.Key) && IsSelfPropagation(x.Value))
+                if (IsSelfPropagation(x.Value))
                     _SelfPropagationPlayerId.Add(x.Key);
             }
             return _SelfPropagationPlayerId;

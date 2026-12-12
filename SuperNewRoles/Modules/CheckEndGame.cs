@@ -456,7 +456,9 @@ public class PlayerStatistics
             }
             
             if (countsAsImpostor) teamImpostorsAlive++;
-            if (isLoversBlock && player.IsLovers())
+            if (isLoversBlock && player.IsLovers() &&
+                player.GetAbility<LoversAbility>()?.couple?.lovers.Any(lover =>
+                    lover?.Player != null && lover.Player != player && lover.Player.IsAlive()) == true)
             {
                 if (countsAsImpostor) hasLoversImpostorTeam = true;
                 if (countsAsJackal) hasLoversJackalTeam = true;

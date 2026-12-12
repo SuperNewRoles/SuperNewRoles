@@ -257,7 +257,18 @@ public static class EndGamer
             p.GetAbility<FrankensteinAbility>() is { RemainingKillsToWin: <= 0 }).ToArray();
         var moiras = players.Where(p => p.Role == RoleId.Moira &&
             p.GetAbility<MoiraMeetingAbility>() is { HasCount: false }).ToArray();
-        if (frankensteins.Length != 0 || moiras.Length != 0)
+        var allKillerDead = alivePlayers.All(p => !p.IsNonCrewKiller() && !p.IsJackalTeam());
+        foreach (var team in TheThreeLittlePigs.Teams)
+        {
+            if (team == null || team.Count != 3) continue;
+            var members = team.Select(id => ExPlayerControl.ById(id)).ToArray();
+            if (!members.All(p => p != null && p.Data != null && !p.Data.Disconnected && TheThreeLittlePigs.IsLittlePig(p)))
+                continue;
+            if (members.All(IsConnectedAlive) || (allKillerDead && members.Any(IsConnectedAlive)))
+                candidates.UnionWith(members.Where(CanWinWithRole));
+        }
+        bool pigsWin = candidates.Count != 0;
+        if (pigsWin || frankensteins.Length != 0 || moiras.Length != 0)
         {
             candidates.UnionWith(frankensteins);
             candidates.UnionWith(moiras);
@@ -265,21 +276,11 @@ public static class EndGamer
                 SetResult(CustomGameOverReason.FrankensteinWin, Frankenstein.Instance.RoleColor, "Frankenstein", WinType.SingleNeutral);
             if (moiras.Length != 0)
                 SetResult(CustomGameOverReason.MoiraWin, Moira.Instance.RoleColor, "Moira", WinType.SingleNeutral);
+            if (pigsWin)
+                SetResult(CustomGameOverReason.TheThreeLittlePigsWin, TheThreeLittlePigs.Instance.RoleColor, "TheThreeLittlePigs", WinType.SingleNeutral);
         }
         else
         {
-            var allKillerDead = alivePlayers.All(p => !p.IsNonCrewKiller() && !p.IsJackalTeam());
-            foreach (var team in TheThreeLittlePigs.Teams)
-            {
-                if (team == null || team.Count != 3) continue;
-                var members = team.Select(id => ExPlayerControl.ById(id)).ToArray();
-                if (!members.All(p => p != null && p.Data != null && !p.Data.Disconnected && TheThreeLittlePigs.IsLittlePig(p)))
-                    continue;
-                if (members.All(IsConnectedAlive) || (allKillerDead && members.Any(IsConnectedAlive)))
-                    candidates.UnionWith(members.Where(CanWinWithRole));
-            }
-            if (candidates.Count != 0)
-                SetResult(CustomGameOverReason.TheThreeLittlePigsWin, TheThreeLittlePigs.Instance.RoleColor, "TheThreeLittlePigs");
 
             if (Tuna.EnableTunaSoloWin)
             {
