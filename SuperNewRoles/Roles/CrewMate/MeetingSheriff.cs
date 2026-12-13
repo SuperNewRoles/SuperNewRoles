@@ -41,6 +41,20 @@ class MeetingSheriff : RoleBase<MeetingSheriff>
     [CustomOptionInt("MeetingSheriffShotsPerMeeting", 1, 5, 1, 1)]
     public static int MeetingSheriffShotsPerMeeting;
 
+    internal static void SyncShotLimitsBeforeAssignment()
+    {
+        // 能力生成時に回数が確定するため、一括同期の並び順に依存しない設定IDで先に送る。
+        SyncLimit(nameof(MeetingSheriffMaxKillCount));
+        SyncLimit(nameof(MeetingSheriffShotsPerMeeting));
+
+        static void SyncLimit(string fieldName)
+        {
+            var option = CustomOptionManager.GetCustomOptionByFieldName(fieldName);
+            if (option != null)
+                CustomOptionManager.RpcSyncOption(option.Id, option.Selection);
+        }
+    }
+
     [CustomOptionSelect("Sheriff.SuicideMode", typeof(SheriffSuicideMode), "Sheriff.SuicideMode.")]
     public static SheriffSuicideMode MeetingSheriffSuicideMode = SheriffSuicideMode.Default;
 
@@ -83,6 +97,9 @@ public class MeetingSheriffAbilityData
         CanKillFriendRoles = canKillFriendRoles;
         CanKillLovers = canKillLovers;
     }
+
+    internal int RemainingShots(int totalRemaining, int shotsThisMeeting)
+        => Math.Max(0, Math.Min(totalRemaining, ShotsPerMeeting - shotsThisMeeting));
 
     public bool CanKill(PlayerControl killer, ExPlayerControl target)
     {
@@ -150,8 +167,8 @@ public class MeetingSheriffAbility : CustomMeetingButtonBase, IAbilityCount
     public MeetingSheriffAbilityData MeetingSheriffAbilityData { get; set; }
     public override Sprite Sprite => AssetManager.GetAsset<Sprite>("SheriffKillButton.png");
     public override bool HasButtonLocalPlayer => false;
-    private int ShotThisMeeting;
-    private int MeetingCount = -1;
+    private int shotsThisMeeting;
+    private int RemainingThisMeeting => MeetingSheriffAbilityData.RemainingShots(Count, shotsThisMeeting);
     private TMPro.TextMeshPro limitText;
 
     public MeetingSheriffAbility(MeetingSheriffAbilityData meetingSheriffAbilityData)
@@ -162,7 +179,8 @@ public class MeetingSheriffAbility : CustomMeetingButtonBase, IAbilityCount
 
     public override bool CheckHasButton(ExPlayerControl player)
     {
-        return ExPlayerControl.LocalPlayer.IsAlive() && HasCount && player.IsAlive() && ShotThisMeeting < MeetingSheriffAbilityData.ShotsPerMeeting;
+        return RemainingThisMeeting > 0 && Player == ExPlayerControl.LocalPlayer &&
+            Player != null && Player.IsAlive() && player != null && player != Player && player.IsAlive();
     }
 
     public override bool CheckIsAvailable(ExPlayerControl player)
@@ -172,20 +190,25 @@ public class MeetingSheriffAbility : CustomMeetingButtonBase, IAbilityCount
 
     public override void OnMeetingStart()
     {
-        ShotThisMeeting = 0;
-        MeetingCount++;
+        shotsThisMeeting = 0;
 
         // 残り使用回数を表示するテキストを作成
         if (Player.IsDead()) return;
         if (limitText != null)
             GameObject.Destroy(limitText.gameObject);
         limitText = GameObject.Instantiate(FastDestroyableSingleton<HudManager>.Instance.KillButton.cooldownTimerText, MeetingHud.Instance.transform);
-        limitText.text = ModTranslation.GetString("MeetingSheriffLimitText", Count, MeetingSheriffAbilityData.ShotsPerMeeting - ShotThisMeeting);
+        UpdateLimitText();
         limitText.enableWordWrapping = false;
         limitText.transform.localScale = Vector3.one * 0.5f;
         limitText.transform.localPosition = new Vector3(-3.58f, 2.27f, -10);
         limitText.gameObject.SetActive(true);
         limitText.alignment = TMPro.TextAlignmentOptions.Left;
+    }
+
+    private void UpdateLimitText()
+    {
+        if (limitText != null)
+            limitText.text = ModTranslation.GetString("MeetingSheriffLimitText", Count, RemainingThisMeeting);
     }
 
     public override void OnMeetingUpdate()
@@ -210,14 +233,13 @@ public class MeetingSheriffAbility : CustomMeetingButtonBase, IAbilityCount
               meetingHud.state == MeetingHud.MeetingStates.Discussion))
             return;
 
-        if (exPlayer.IsDead()) return;
+        if (!CheckHasButton(exPlayer)) return;
 
         this.UseAbilityCount();
-        this.ShotThisMeeting++;
+        shotsThisMeeting++;
 
         // 残り使用回数を更新
-        if (limitText != null)
-            limitText.text = ModTranslation.GetString("MeetingSheriffLimitText", Count, MeetingSheriffAbilityData.ShotsPerMeeting - ShotThisMeeting);
+        UpdateLimitText();
 
         // キルと自害の状態を取得
         MeetingSheriffAbilityData.JudgmentData(PlayerControl.LocalPlayer, exPlayer, out bool isMurdering, out bool isSuicide);

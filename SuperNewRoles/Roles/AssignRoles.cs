@@ -468,6 +468,8 @@ public static class AssignRoles
     private static void AssignRole(PlayerControl player, RoleId roleId)
     {
         Logger.Info($"Assigning role {roleId} to player {player.PlayerId}");
+        if (roleId == RoleId.MeetingSheriff && !AssignedRoleIds.Contains(roleId))
+            Crewmate.MeetingSheriff.SyncShotLimitsBeforeAssignment();
         ((ExPlayerControl)player).RpcCustomSetRole(roleId);
     }
     private static bool IsRoleFilteredByAssignFilter(RoleId roleId, List<RoleId> assignFilterList)
