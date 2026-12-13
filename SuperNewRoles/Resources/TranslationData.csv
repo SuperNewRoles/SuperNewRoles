@@ -1165,8 +1165,8 @@ WaveCannonKillSound,キル音を鳴らす,Play WaveCannon Kill Sound,播放波�
 WaveCannonKillSoundDistributed,キル音を分散させる,Distribute Kill Sounds,分散播放击杀音效,分散播放擊殺音效
 
 # WaveCannonJackal
-WaveCannonJackalBulletCanSeeParent,弾が親を見られる,Bullet can see parent,子弹可以看到父级,子彈可以看到父級
-WaveCannonJackalCanSeeBullet,親が弾を見られる,Parent can see bullet,父级可以看到子弹,父級可以看到子彈
+WaveCannonJackalBulletCanSeeParent,弾が親の位置がわかる,Show the parent's location to the Bullet,子弹可以看到豺狼重炮手的位置,子彈可以看到豺狼重炮手的位置
+WaveCannonJackalCanSeeBullet,親が弾の位置がわかる,Show the Bullet's location to the parent,豺狼重炮手可以看到子弹的位置,豺狼重炮手可以看到子彈的位置
 WaveCannonJackalKillCooldown,キルクールダウン,Kill Cooldown,豺狼击杀冷却时间,豺狼殺人冷卻時間
 WaveCannonJackalCanCreateSidekick,サイドキックを作成できる,Can Create Sidekick,豺狼可以创建跟班队员,豺狼可以創建跟班隊員
 WaveCannonJackalSidekickCooldown,サイドキック 作成クールダウン,Sidekick Cooldown,豺狼跟班队员冷却时间,豺狼跟班隊員冷卻時間
