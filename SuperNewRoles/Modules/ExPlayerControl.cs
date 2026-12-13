@@ -970,6 +970,26 @@ public class ExPlayerControl
         (int complete, int all) result = ModHelpers.TaskCompletedData(Data);
         return (result.complete, ResolveRequiredTaskCount(result.all));
     }
+    private readonly HashSet<PenguinAbility> penguinCaptors = new();
+    private bool requestedVentExit;
+    internal bool IsKidnapped => penguinCaptors.Count != 0;
+    internal void AddPenguinCaptor(PenguinAbility captor) => penguinCaptors.Add(captor);
+    internal void RemovePenguinCaptor(PenguinAbility captor)
+    {
+        penguinCaptors.Remove(captor);
+        if (!IsKidnapped) requestedVentExit = false;
+    }
+
+    internal void ExitVentIfKidnapped()
+    {
+        if (!AmOwner || !IsKidnapped || requestedVentExit || Player.Visible || Player.walkingToVent) return;
+        var vent = Vent.currentVent;
+        if (vent == null) return;
+        requestedVentExit = true;
+        vent.SetButtons(false);
+        MyPhysics.RpcExitVent(vent.Id);
+    }
+
     public bool CanUseVent()
         => TryGetVentDecision(out _, out var decision) ? decision : CanUseVentVanilla();
     public bool ShowVanillaVentButton()
@@ -987,6 +1007,12 @@ public class ExPlayerControl
 
     private bool TryGetVentDecision(out CustomVentAbility source, out bool decision)
     {
+        if (IsKidnapped && !Player.inVent)
+        {
+            source = null;
+            decision = false;
+            return true;
+        }
         var abilities = GetPrioritizedAbilities<CustomVentAbility>();
         if (abilities != null)
         {
