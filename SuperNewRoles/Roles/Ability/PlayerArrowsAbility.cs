@@ -9,6 +9,7 @@ namespace SuperNewRoles.Roles.Ability;
 
 class PlayerArrowsAbility : AbilityBase
 {
+    public bool ShowWhenNear { get; init; }
     private Func<IEnumerable<ExPlayerControl>> getPlayers;
     private Func<ExPlayerControl, Color32> getColor;
 
@@ -62,7 +63,7 @@ class PlayerArrowsAbility : AbilityBase
         }
         else
         {
-            var newArrow = new Arrow(Color.white); // Arrowのコンストラクタは既存のものを利用
+            var newArrow = new Arrow(Color.white) { ShowWhenNear = this.ShowWhenNear };
             allCreatedArrows.Add(newArrow); // 生成した矢印を追跡リストに追加
             // newArrow.arrow はデフォルトでアクティブだと仮定
             return newArrow;
@@ -85,7 +86,7 @@ class PlayerArrowsAbility : AbilityBase
         targetPlayersSetCache.Clear();
         foreach (ExPlayerControl player in currentTargetPlayers)
         {
-            if (player != null)
+            if (player != null && player.Player != null)
                 targetPlayersSetCache.Add(player);
         }
         // キャッシュしたリストをクリリングして再利用
@@ -94,8 +95,8 @@ class PlayerArrowsAbility : AbilityBase
         // 1. 不要になった矢印を activeArrows から inactiveArrows に戻す
         foreach (KeyValuePair<ExPlayerControl, Arrow> entry in activeArrows)
         {
-            // ターゲットリストにいない、またはプレイヤーが無効/死亡している場合はプールに戻す
-            if (!targetPlayersSetCache.Contains(entry.Key) || entry.Key == null || !entry.Key.Player.gameObject.activeInHierarchy)
+            // 追跡対象のままなら、非表示中も同じ矢印を再利用する。
+            if (!targetPlayersSetCache.Contains(entry.Key))
             {
                 ReturnArrowToPool(entry.Value);
                 playersToRemoveCache.Add(entry.Key);

@@ -1,11 +1,5 @@
-using System;
-using System.Linq;
 using AmongUs.GameOptions;
-using SuperNewRoles.Events;
-using SuperNewRoles.Events.PCEvents;
 using SuperNewRoles.Modules;
-using SuperNewRoles.Modules.Events.Bases;
-using SuperNewRoles.Roles.Ability.CustomButton;
 using SuperNewRoles.Roles.Neutral;
 using UnityEngine;
 
@@ -46,6 +40,15 @@ public class PavlovsOwnerAbility : AbilityBase
         AbilityParentAbility parentAbility = new(this);
         exPlayer.AttachAbility(_sidekickAbility, parentAbility);
         exPlayer.AttachAbility(_knowOtherAbility, parentAbility);
+        var arrowTargets = new ExPlayerControl[1];
+        exPlayer.AttachAbility(new PlayerArrowsAbility(
+            () =>
+            {
+                arrowTargets[0] = GetLivingDog();
+                return arrowTargets;
+            },
+            _ => PavlovsDog.Instance.RoleColor
+        ) { ShowWhenNear = true }, parentAbility);
     }
 
     private CustomSidekickButtonAbility CreateSidekickAbility(PlayerControl player)
@@ -67,9 +70,7 @@ public class PavlovsOwnerAbility : AbilityBase
 
     private bool CanCreateSidekick(ExPlayerControl player)
     {
-        return player.IsAlive() &&
-            (dogAbility == null || dogAbility.Player == null || dogAbility.Player.IsDead()) &&
-            HasRemainingDogCount();
+        return player.IsAlive() && HasRemainingDogCount() && GetLivingDog() == null;
     }
 
     private void OnSidekickCreated(ExPlayerControl owner, ExPlayerControl sidekick)
@@ -85,14 +86,15 @@ public class PavlovsOwnerAbility : AbilityBase
         }
     }
 
-    public override void AttachToLocalPlayer()
+    private ExPlayerControl GetLivingDog()
     {
+        var dog = dogAbility?.Player;
+        // 役職変更後に以前の犬や他のオーナーの犬を追跡しない。
+        return dog != null && dog.Player != null && dog.IsAlive() &&
+            dogAbility.ownerAbility == this && dog.GetAbility<PavlovsDogAbility>() == dogAbility
+            ? dog : null;
     }
 
-    public override void DetachToLocalPlayer()
-    {
-        base.DetachToLocalPlayer();
-    }
     [CustomRPC]
     public static void RpcSetDogAbility(PavlovsOwnerAbility owner, PavlovsDogAbility dog, int sidekickCount)
     {
