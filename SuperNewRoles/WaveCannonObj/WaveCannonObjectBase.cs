@@ -42,7 +42,8 @@ public abstract class WaveCannonObjectBase
     public bool willCheckWiseman = false;
     private readonly List<ExPlayerControl> killedPlayers = new();
     private readonly HashSet<byte> countedKillTargets = new();
-    protected readonly HashSet<byte> observedCatTargets = new();
+    // 発射ごとに管理し、発射後に残るサンタとも共有する。
+    protected readonly HashSet<byte> protectedTargets = new();
     private readonly List<ExPlayerControl> _sortedTargets = new();
     private Comparison<ExPlayerControl> _targetDistanceComparison;
     private float _sortOriginX;
@@ -119,7 +120,7 @@ public abstract class WaveCannonObjectBase
                 {
                     if (collider == null) continue;
                     if (player.IsDead()) continue;
-                    if (observedCatTargets.Contains(player.PlayerId)) continue;
+                    if (protectedTargets.Contains(player.PlayerId)) continue;
                     if (player.PlayerId == ability.Player.PlayerId) continue;
                     if (!collider.IsTouching(player.Player.Collider)) continue;
                     if (player == _touchedWiseman) continue;
@@ -157,28 +158,14 @@ public abstract class WaveCannonObjectBase
                         continue;
                     }
 
-                    // 通常の波動砲の場合、賢者に対してはTryKillEventを通して処理する
+                    // 発射直後の反射は専用RPCで処理し、それ以外のヒットは通常のキル判定に任せる。
                     if (EnabledWiseMan && !checkedWiseman && _touchedWiseman == null && player.TryGetAbility<WiseManAbility>(out var wiseManAbility) && wiseManAbility.Active && !wiseManAbility.Guarded)
                     {
-                        // 賢者の能力がアクティブかつガードされていない場合、エフェクトを表示して攻撃を防ぐ
-                        if (wiseManAbility.Active && !wiseManAbility.Guarded)
-                        {
-                            _touchedWiseman = player;
-                            RpcWaveCannonWiseMan(ability, player, GetRandomAngle());
-                            continue;
-                        }
-
-                        // 賢者の能力がアクティブでない場合のみTryKillEventを呼び出す
-                        var playerRef = player;
-                        var tryKillData = TryKillEvent.Invoke(ability.Player, ref playerRef);
-                        if (tryKillData.RefSuccess)
-                        {
-                            ExecuteCustomDeath(playerRef, GetWaveCannonDeathType(playerRef));
-                        }
+                        _touchedWiseman = player;
+                        RpcWaveCannonWiseMan(ability, player, GetRandomAngle());
                         continue;
                     }
 
-                    // 通常の波動砲で賢者以外の場合
                     ExecuteCustomDeath(player, GetWaveCannonDeathType(player));
                 }
             }
@@ -210,18 +197,27 @@ public abstract class WaveCannonObjectBase
         isExecutingKill = true;
         try
         {
-            var cat = target.GetAbility<SchrodingersCatAbility>();
-            bool wasUnobserved = cat?.CurrentTeam == SchrodingersCatTeam.SchrodingersCat;
-            ExPlayerControl.LocalPlayer.RpcCustomDeath(target, deathType);
-            // 観測で生き残った猫には、同じ発射の当たり判定を繰り返さない。
-            if (wasUnobserved && target.IsAlive() && cat.CurrentTeam != SchrodingersCatTeam.SchrodingersCat)
-                observedCatTargets.Add(target.PlayerId);
+            ApplyHit(ExPlayerControl.LocalPlayer, target, deathType, protectedTargets);
         }
         finally
         {
             isExecutingKill = false;
             currentKillTarget = null;
         }
+    }
+
+    internal static void ApplyHit(ExPlayerControl source, ExPlayerControl target, CustomDeathType deathType, HashSet<byte> protectedTargets)
+    {
+        var cat = target.GetAbility<SchrodingersCatAbility>();
+        bool wasUnobserved = cat?.CurrentTeam == SchrodingersCatTeam.SchrodingersCat;
+        var wiseMan = target.GetAbility<WiseManAbility>();
+        bool couldGuard = wiseMan != null && wiseMan.Active && !wiseMan.Guarded;
+        source.RpcCustomDeath(target, deathType);
+
+        // 後から射線に入ってガードした賢者や、観測で生き残った猫に同じ発射を再適用しない。
+        if (target.IsAlive() && ((couldGuard && wiseMan.Guarded) ||
+            (wasUnobserved && cat.CurrentTeam != SchrodingersCatTeam.SchrodingersCat)))
+            protectedTargets.Add(target.PlayerId);
     }
 
     private void OnMurder(MurderEventData data)
@@ -287,6 +283,9 @@ public abstract class WaveCannonObjectBase
         WaveCannonObjectBase obj = ability.WaveCannonObject;
         if (obj == null) return;
         obj._touchedWiseman = wiseMan;
+        obj.protectedTargets.Add(wiseMan.PlayerId);
+        if (wiseMan.TryGetAbility<WiseManAbility>(out var wiseManAbility))
+            wiseManAbility.Guarded = true;
         if (!obj.isShootingStarted)
             obj.OnAnimationShoot();
         obj.isShootingStarted = true;
@@ -298,10 +297,6 @@ public abstract class WaveCannonObjectBase
         roleEffectAnimation.Play(wiseMan, null, wiseMan.cosmetics.FlipX, RoleEffectAnimation.SoundType.Global);
         if (ability.Player.AmOwner || wiseMan.AmOwner)
             obj.OnAnimationShoot();
-        if (wiseMan.TryGetAbility<WiseManAbility>(out var wiseManAbility))
-        {
-            wiseManAbility.Guarded = true;
-        }
     }
     [CustomRPC]
     public static void RpcWaveCannonNoWiseMan(WaveCannonAbility ability)

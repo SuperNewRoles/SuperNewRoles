@@ -24,12 +24,14 @@ public class MurderEventData : IEventData
 public class TryKillEventData : IEventData
 {
     public ExPlayerControl Killer { get; }
+    public CustomDeathType DeathType { get; }
     public ExPlayerControl RefTarget { get; set; }
     public bool RefSuccess { get; set; }
 
-    public TryKillEventData(ExPlayerControl killer, ExPlayerControl target, bool success)
+    public TryKillEventData(ExPlayerControl killer, ExPlayerControl target, bool success, CustomDeathType deathType)
     {
         this.Killer = killer;
+        DeathType = deathType;
         this.RefTarget = target;
         this.RefSuccess = success;
     }
@@ -46,9 +48,9 @@ public class MurderEvent : EventTargetBase<MurderEvent, MurderEventData>
 
 public class TryKillEvent : EventTargetBase<TryKillEvent, TryKillEventData>
 {
-    public static TryKillEventData Invoke(ExPlayerControl killer, ref ExPlayerControl target)
+    public static TryKillEventData Invoke(ExPlayerControl killer, ref ExPlayerControl target, CustomDeathType deathType)
     {
-        var data = new TryKillEventData(killer, target, true);
+        var data = new TryKillEventData(killer, target, true, deathType);
         Instance.Awake(data);
         if (data.RefSuccess)
             FinalizeTryKillEvent.Instance.Awake(data);

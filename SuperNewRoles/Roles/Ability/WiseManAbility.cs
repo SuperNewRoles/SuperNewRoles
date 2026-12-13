@@ -1,12 +1,9 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 using SuperNewRoles.Modules;
-using SuperNewRoles.Roles.Ability.CustomButton;
-using SuperNewRoles.Events;
-using SuperNewRoles.Events.PCEvents;
 using SuperNewRoles.Modules.Events;
-using Il2CppSystem.Collections.Generic;
+using SuperNewRoles.Roles.Ability.CustomButton;
+using SuperNewRoles.Events.PCEvents;
 
 namespace SuperNewRoles.Roles.Ability;
 
@@ -27,7 +24,7 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
     {
         // エフェクト終了時の処理
         RpcSetWiseManStatus(false, Player.transform.position);
-        Camera.main.GetComponent<FollowerCamera>().Locked = false;
+        SetCameraLock(false);
     };
     public bool isEffectActive { get; set; }
     public float EffectTimer { get; set; }
@@ -60,16 +57,10 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
     {
         if (data.player != Player) return;
         if (!Active) return;
-        if (data.player.AmOwner)
-            data.player.moveable = true;
         Active = false;
-        Camera.main.GetComponent<FollowerCamera>().Locked = false;
-    }
-
-    public override void AttachToLocalPlayer()
-    {
-        base.AttachToLocalPlayer();
-        SubscribeWithAbility(WrapUpEvent.Instance, x => OnMeetingStart());
+        if (!data.player.AmOwner) return;
+        data.player.moveable = true;
+        SetCameraLock(false);
     }
 
     public override void DetachToLocalPlayer()
@@ -78,26 +69,34 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
         if (Active)
         {
             Player.Player.moveable = true;
-            Camera.main.GetComponent<FollowerCamera>().Locked = false;
+            SetCameraLock(false);
         }
     }
 
     public override void OnClick()
     {
         RpcSetWiseManStatus(true, Player.transform.position);
-        Camera.main.GetComponent<FollowerCamera>().Locked = true;
+        SetCameraLock(true);
+    }
+
+    private static void SetCameraLock(bool locked)
+    {
+        var camera = Camera.main;
+        if (camera != null && camera.TryGetComponent<FollowerCamera>(out var follower))
+            follower.Locked = locked;
     }
 
     private void OnTryKill(TryKillEventData data)
     {
-        if (Guarded) return;
+        if (!data.RefSuccess || Guarded) return;
         if (data.RefTarget != Player) return;
         if (data.Killer == data.RefTarget) return;
         if (!Active) return;
         data.RefSuccess = false;
-        
-        // 波動砲による攻撃の場合、攻撃者をカウンターキルしない
-        if (!data.Killer.TryGetAbility<WaveCannonAbility>(out _))
+        Guarded = true;
+
+        // 波動砲自体は専用の反射処理に任せる。波動砲持ちの通常キルには反撃する。
+        if (data.DeathType is not (CustomDeathType.WaveCannon or CustomDeathType.WaveCannonSanta))
         {
             // 反撃キルはホストのみがRPC送信し、クライアント間の死亡表示ズレを防ぐ
             if (AmongUsClient.Instance.AmHost && data.Killer != null && data.Killer.IsAlive())
@@ -105,8 +104,6 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
                 data.Killer.RpcCustomDeath(CustomDeathType.Suicide);
             }
         }
-        
-        Guarded = true;
     }
 
     public override bool CheckIsAvailable()
@@ -141,16 +138,11 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
         }
     }
 
-    private void OnMeetingStart()
-    {
-        RpcSetWiseManStatus(false, Player.transform.position);
-        Camera.main.GetComponent<FollowerCamera>().Locked = false;
-    }
-
     public override void OnMeetingEnds()
     {
         base.OnMeetingEnds();
-        // ミーティング後は状態をリセット
-        OnMeetingStart();
+        // CustomButtonBase が WrapUpEvent で呼び出すため、解除通知はここだけで送る。
+        RpcSetWiseManStatus(false, Player.transform.position);
+        SetCameraLock(false);
     }
 }
