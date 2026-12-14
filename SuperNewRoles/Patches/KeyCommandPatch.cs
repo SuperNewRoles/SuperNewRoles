@@ -79,6 +79,7 @@ class Pastepatch
 
     static void Postfix()
     {
+        if (SuperNewRoles.Modules.ClientOptions.WebhookEditorOpen) return;
         if (FastDestroyableSingleton<HudManager>.Instance.Chat.IsOpenOrOpening)
         {
             if (ModHelpers.GetManyKeyDown(PasteKeyCodes))

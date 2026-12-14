@@ -268,7 +268,11 @@ ClientOptions.IsLightAndDarker,会議で明暗アイコンを表示,Show light/d
 ClientOptions.CompressCosmetics,コスメ画像を圧縮,Compress cosmetic images,压缩装扮图片,壓縮裝扮圖片
 ClientOptions.IsMuteLobbyBGM,ロビーBGMを再生しない,Disable lobby BGM,不播放大厅BGM,不播放大廳BGM
 ClientOptions.PasteWebhook,Discord Webhook URLを貼り付け,Paste Discord webhook URL,粘贴Discord Webhook网址,貼上Discord Webhook網址
-ClientOptions.ReplaceWebhook,Webhook URLを貼り替え,Replace webhook from clipboard,从剪贴板替换Webhook,從剪貼簿替換Webhook
+ClientOptions.ReplaceWebhook,Webhook URLを変更,Change webhook URL,更改Webhook网址,變更Webhook網址
+ClientOptions.WebhookHint,入力欄をクリックしてからCtrl＋Vで貼り付け,Click the field then press Ctrl+V to paste,点击输入框后按Ctrl+V粘贴,點擊輸入框後按Ctrl+V貼上
+ClientOptions.WebhookNotice,新しいURLを保存後に自動送信をONにしてください,Enable automatic posting after saving a new URL,保存新网址后请开启自动发送,儲存新網址後請開啟自動傳送
+ClientOptions.WebhookSave,保存,Save,保存,儲存
+ClientOptions.WebhookCancel,キャンセル,Cancel,取消,取消
 ClientOptions.InvalidWebhook,URLが無効です（再貼り付け）,Invalid URL - paste again,网址无效 请重新粘贴,網址無效 請重新貼上
 ClientOptions.ClearWebhook,Webhook URLを削除,Remove webhook URL,删除Webhook网址,刪除Webhook網址
 ClientOptions.SendDiscordResults,試合結果をDiscordに送信（ホスト時）,Post results to Discord as host,作为房主发送结果至Discord,作為房主傳送結果至Discord

@@ -16,28 +16,29 @@ internal static class DiscordResultWebhook
 {
     private static bool pending;
     private static string destination;
-    private static bool invalidPaste;
     internal static bool Configured => ValidUrl(ConfigRoles.DiscordWebhookUrl.Value);
-    internal static bool CanEnable => !invalidPaste && Configured;
-    internal static string PasteLabel => invalidPaste ? "ClientOptions.InvalidWebhook" :
-        Configured ? "ClientOptions.ReplaceWebhook" : "ClientOptions.PasteWebhook";
 
     internal static bool ValidUrl(string url) => url != null && url.Length <= 512 &&
         Regex.IsMatch(url, @"\Ahttps://discord\.com/api/webhooks/[0-9]+/[a-zA-Z0-9_-]+\z");
 
-    internal static void SetUrl(string clipboard)
+    internal static string MaskedUrl(string url)
     {
-        string url = clipboard?.Trim();
-        // 貼り替え失敗時も以前の送信先には投稿しない。
+        if (!ValidUrl(url)) return "";
+        string id = url.Split('/')[5];
+        return "discord.com/api/webhooks/..." + id[Math.Max(0, id.Length - 4)..] + "/********";
+    }
+
+    internal static bool SaveUrl(string url)
+    {
+        if (!ValidUrl(url)) return false;
+        if (url == ConfigRoles.DiscordWebhookUrl.Value) return true;
         ConfigRoles.SendDiscordResults.Value = false;
-        invalidPaste = !ValidUrl(url);
-        if (invalidPaste) return;
         ConfigRoles.DiscordWebhookUrl.Value = url;
+        return true;
     }
 
     internal static void ClearUrl()
     {
-        invalidPaste = false;
         ConfigRoles.SendDiscordResults.Value = false;
         ConfigRoles.DiscordWebhookUrl.Value = "";
     }

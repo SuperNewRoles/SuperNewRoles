@@ -11,6 +11,16 @@ namespace SuperNewRoles.Tests;
 public class DiscordResultTests
 {
     [Fact]
+    public void EditorMasksTokenAndRejectsInvalidInput()
+    {
+        Assert.Equal("discord.com/api/webhooks/...6789/********",
+            DiscordResultWebhook.MaskedUrl("https://discord.com/api/webhooks/123456789/private_token"));
+        Assert.Empty(DiscordResultWebhook.MaskedUrl("some clipboard text"));
+        Assert.Empty(DiscordResultWebhook.MaskedUrl(""));
+        Assert.False(DiscordResultWebhook.SaveUrl("invalid"));
+    }
+
+    [Fact]
     public void SeparatesSharedAndAdditionalWinners()
     {
         Assert.Equal("神 & マグロ & フリーター & オポチュニスト 勝利",
