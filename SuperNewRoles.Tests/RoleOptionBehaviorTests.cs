@@ -12,6 +12,35 @@ namespace SuperNewRoles.Tests;
 public class RoleOptionBehaviorTests
 {
     [Theory]
+    [InlineData(1, true, 2, true, true)]
+    [InlineData(1, true, 1, true, false)]
+    [InlineData(1, true, 2, false, false)]
+    [InlineData(1, false, 2, true, false)]
+    [InlineData(1, false, 2, false, false)]
+    public void NiceRedRidingHood_OnlyFiltersOtherGhosts(
+        byte receiver, bool receiverDead, byte sender, bool senderDead, bool expected)
+    {
+        NiceRedRidingHoodGhostChatPatch.IsOtherGhostMessage(receiver, receiverDead, sender, senderDead)
+            .Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(1, false, true, true, false, false, true)]
+    [InlineData(0, false, true, true, true, false, false)]
+    [InlineData(1, false, false, false, true, false, false)]
+    [InlineData(1, true, false, false, false, false, true)]
+    [InlineData(1, false, true, false, false, false, false)]
+    [InlineData(1, false, true, false, true, false, true)]
+    [InlineData(1, false, true, false, false, true, true)]
+    public void NiceRedRidingHood_HidesGhostChatOnlyWhileRevivalIsPossible(
+        int remaining, bool resolving, bool revivable, bool killerAlive, bool reviveOnDeath,
+        bool killerBeingExiled, bool expected)
+    {
+        NiceRedRidingHoodReviveAbility.ShouldHideGhostChat(remaining, resolving, revivable,
+            killerAlive, reviveOnDeath, killerBeingExiled).Should().Be(expected);
+    }
+
+    [Theory]
     [InlineData(BlackHatHackerInfectionScopeType.Short, 1f)]
     [InlineData(BlackHatHackerInfectionScopeType.Medium, 1.8f)]
     [InlineData(BlackHatHackerInfectionScopeType.Long, 2.5f)]

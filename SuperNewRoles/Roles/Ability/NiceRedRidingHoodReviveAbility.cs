@@ -8,6 +8,7 @@ using SuperNewRoles.Modules;
 using SuperNewRoles.CustomOptions;
 using SuperNewRoles.Roles.Crewmate;
 using AmongUs.GameOptions;
+using HarmonyLib;
 
 namespace SuperNewRoles.Roles.Ability;
 
@@ -16,6 +17,21 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
     // 内部状態
     public ExPlayerControl Killer { get; set; }
     public bool IsRevivable { get; set; }
+    private bool resolvingKiller;
+    private byte? pendingExileId;
+
+    internal bool ShouldHideGhostChat()
+    {
+        // 投票確定から会議終了まで、追放演出の生成・破棄に左右されずに判定する。
+        bool killerBeingExiled = Killer != null && pendingExileId == Killer.PlayerId;
+        return ShouldHideGhostChat(RemainingReviveCount, resolvingKiller, IsRevivable && Killer != null,
+            Killer?.IsAlive() == true, NiceRedRidingHoodIsKillerDeathRevive, killerBeingExiled);
+    }
+
+    internal static bool ShouldHideGhostChat(int remaining, bool resolving, bool revivable,
+        bool killerAlive, bool reviveOnDeath, bool killerBeingExiled) =>
+        remaining > 0 && (resolving || (revivable && (killerAlive || reviveOnDeath || killerBeingExiled)));
+
     public int RemainingReviveCount { get; set; }
     public int NiceRedRidingHoodCount { get; set; }
     public bool NiceRedRidingHoodIsKillerDeathRevive { get; set; }
@@ -36,6 +52,7 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
 
         // イベントリスナーの登録
         SubscribeWithAbility(MurderEvent.Instance, OnMurderEvent);
+        SubscribeWithAbility(VotingCompleteEvent.Instance, data => pendingExileId = data.Exiled?.PlayerId);
         SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUpEvent);
     }
 
@@ -49,11 +66,13 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
 
         // 一部のカスタム死亡は MurderEvent 上では自殺扱いになるため、
         // CustomDeath 側の MurderData 登録後に実キラーを解決する。
+        resolvingKiller = true;
         new LateTask(TrySetKillerFromMurderData, 0f, "NiceRedRidingHoodResolveKiller", log: false);
     }
 
     private void OnWrapUpEvent(WrapUpEventData data)
     {
+        pendingExileId = null;
         if (!IsRevivable || Player.IsAlive() || Killer == null) return;
         // 追放者がキラーの場合、復活判定
         if (data.exiled != null && data.exiled == Killer)
@@ -101,6 +120,7 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
 
     private void TrySetKillerFromMurderData()
     {
+        resolvingKiller = false;
         if (IsRevivable || RemainingReviveCount <= 0 || Player.IsAlive())
             return;
 
@@ -109,6 +129,28 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
             TrySetKiller(murderData.Killer);
         }
     }
+}
+
+// 受信時に除外し、復活後の履歴にも残さない。自分の発言や生存者の発言は通常どおり表示する。
+[HarmonyPatch(typeof(ChatController), nameof(ChatController.AddChat))]
+internal static class NiceRedRidingHoodGhostChatPatch
+{
+    public static bool Prefix(PlayerControl __0)
+    {
+        if (!NiceRedRidingHood.NiceRedRidingHoodHideGhostChat || !__0 || !PlayerControl.LocalPlayer ||
+            !AmongUsClient.Instance || AmongUsClient.Instance.GameState != InnerNet.InnerNetClient.GameStates.Started)
+            return true;
+
+        var local = PlayerControl.LocalPlayer;
+        if (!IsOtherGhostMessage(local.PlayerId, local.Data?.IsDead == true, __0.PlayerId, __0.Data?.IsDead == true))
+            return true;
+
+        ExPlayerControl receiver = local;
+        return receiver?.GetAbility<NiceRedRidingHoodReviveAbility>()?.ShouldHideGhostChat() != true;
+    }
+
+    internal static bool IsOtherGhostMessage(byte receiver, bool receiverDead, byte sender, bool senderDead) =>
+        receiverDead && senderDead && receiver != sender;
 }
 
 // 幽霊の役職表示とHaunt能力の制御
