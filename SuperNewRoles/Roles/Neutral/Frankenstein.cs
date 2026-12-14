@@ -261,12 +261,15 @@ public sealed class FrankensteinAbility : AbilityBase
     }
 
     [CustomRPC]
-    public static void RpcStartMonster(FrankensteinAbility ability, byte bodyPlayerId, Vector2 playerOriginalPosition, Vector2 bodyOriginalPosition)
+    public static void RpcStartMonster(FrankensteinAbility ability, byte bodyPlayerId, Vector2 playerOriginalPosition, Vector2 bodyOriginalPosition, int pseudocideId)
     {
         if (ability == null) return;
         if (ability.IsMonster) return;
 
-        DeadBody body = Object.FindObjectsOfType<DeadBody>().FirstOrDefault(x => x != null && x.ParentId == bodyPlayerId);
+        DeadBody body = Object.FindObjectsOfType<DeadBody>()
+            .Where(x => x != null && x.ParentId == bodyPlayerId && BuskerPseudocideAbility.GetPseudocideId(x) == pseudocideId)
+            .OrderBy(x => Vector2.SqrMagnitude(x.TruePosition - bodyOriginalPosition))
+            .FirstOrDefault();
         if (body == null) return;
         if (body.Reported) return;
         if (IsDeadBodyInUse(body)) return;
@@ -282,6 +285,7 @@ public sealed class FrankensteinAbility : AbilityBase
             ability.Player.Player.setOutfit(info);
 
         SetDeadBodyActive(body, active: false);
+        BuskerPseudocideAbility.ConfirmBodyUse(body);
     }
 
     [CustomRPC]
@@ -376,6 +380,6 @@ public sealed class FrankensteinCreateMonsterButtonAbility : CustomButtonBase
         Vector2 playerPos = PlayerControl.LocalPlayer.GetTruePosition();
         Vector2 bodyPos = _targetBody.TruePosition;
 
-        FrankensteinAbility.RpcStartMonster(_ability, _targetBody.ParentId, playerPos, bodyPos);
+        FrankensteinAbility.RpcStartMonster(_ability, _targetBody.ParentId, playerPos, bodyPos, BuskerPseudocideAbility.GetPseudocideId(_targetBody));
     }
 }

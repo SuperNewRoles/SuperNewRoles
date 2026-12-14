@@ -121,7 +121,7 @@ public class MatryoshkaAbility : CustomButtonBase, IButtonEffect, IAbilityCount
             ExPlayerControl target = ExPlayerControl.ById(selectedBody.ParentId);
             if (target == null) return;
 
-            RpcSetMatryoshkaDeadBody(this, target, true, selectedBody.transform.position);
+            RpcSetMatryoshkaDeadBody(this, target, true, selectedBody.transform.position, BuskerPseudocideAbility.GetPseudocideId(selectedBody));
             if (currentWearingBody != null)
             {
                 Counter++;
@@ -191,7 +191,7 @@ public class MatryoshkaAbility : CustomButtonBase, IButtonEffect, IAbilityCount
     }
 
     [CustomRPC]
-    public static void RpcSetMatryoshkaDeadBody(MatryoshkaAbility source, ExPlayerControl target, bool isWearing, Vector3 position)
+    public static void RpcSetMatryoshkaDeadBody(MatryoshkaAbility source, ExPlayerControl target, bool isWearing, Vector3 position, int pseudocideId = 0)
     {
         if (source == null) return;
 
@@ -205,7 +205,7 @@ public class MatryoshkaAbility : CustomButtonBase, IButtonEffect, IAbilityCount
             if (target == null) return;
 
             DeadBody targetBody = UnityEngine.Object.FindObjectsOfType<DeadBody>()
-                .Where(body => body.ParentId == target.PlayerId && !IsDeadBodyInUse(body))
+                .Where(body => body.ParentId == target.PlayerId && BuskerPseudocideAbility.GetPseudocideId(body) == pseudocideId && !IsDeadBodyInUse(body))
                 .OrderBy(body => Vector2.Distance(position, body.transform.position))
                 .FirstOrDefault();
 
@@ -226,6 +226,7 @@ public class MatryoshkaAbility : CustomButtonBase, IButtonEffect, IAbilityCount
             targetBody.myCollider.enabled = source.Data.WearReport;
 
             source.currentWearingBody = targetBody;
+            BuskerPseudocideAbility.ConfirmBodyUse(targetBody);
         }
     }
 

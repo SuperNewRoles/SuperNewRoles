@@ -140,6 +140,7 @@ public class OwlDeadBodyTransportAbility : CustomButtonBase, IButtonEffect
     private readonly Func<bool> _canUse;
 
     private DeadBody _candidateTarget;
+    private int pendingHideId;
     public DeadBody DeadBodyInTransport { get; private set; }
 
 
@@ -164,7 +165,7 @@ public class OwlDeadBodyTransportAbility : CustomButtonBase, IButtonEffect
             _candidateTarget = GetDeadBody();
             return _candidateTarget != null && _canUse();
         }
-        else return true;
+        return ((IButtonEffect)this).isEffectActive;
     }
 
     public override bool CheckHasButton()
@@ -181,7 +182,8 @@ public class OwlDeadBodyTransportAbility : CustomButtonBase, IButtonEffect
     public override void OnClick()
     {
         if (_candidateTarget == null) return;
-        RpcDeadBodyInTransport(this, _candidateTarget.ParentId);
+        RpcDeadBodyInTransport(this, _candidateTarget.ParentId, _candidateTarget.TruePosition,
+            BuskerPseudocideAbility.GetPseudocideId(_candidateTarget));
     }
 
     public override void OnMeetingEnds() => RpcDeadBodyInTransport(this);
@@ -191,19 +193,42 @@ public class OwlDeadBodyTransportAbility : CustomButtonBase, IButtonEffect
     private void OnEffectEnds()
     {
         DeadBody body = DeadBodyInTransport;
-        RpcDeadBodyInTransport(this);
-        if (CanHideDeadBody())
+        if (body != null && Player.IsAlive() && _canUse() && CanHideDeadBody())
         {
-            RpcHideDeadBody(body.ParentId);
-            _deadBodyCountIncrement();
+            int id = BuskerPseudocideAbility.GetPseudocideId(body);
+            if (id == 0) RpcHideDeadBody(this, body.ParentId, 0);
+            else
+            {
+                pendingHideId = id;
+                RpcRequestHidePseudocide(this, body.ParentId, id);
+            }
         }
+        else
+            RpcDeadBodyInTransport(this);
+    }
+
+    internal void ReleaseIfCarrying(DeadBody body)
+    {
+        if (_candidateTarget == body) _candidateTarget = null;
+        if (DeadBodyInTransport == body) ReleaseBody();
+    }
+
+    private void ReleaseBody()
+    {
+        pendingHideId = 0;
+        DeadBodyInTransport = null;
+        _candidateTarget = null;
+        // 復活などによる強制解除では OnEffectEnds を呼ばず、巣への収納を発生させない。
+        if (Player.AmOwner) ResetTimer();
     }
 
     private void OnFixedUpdate()
     {
+        if (DeadBodyInTransport == null && (pendingHideId != 0 || ((IButtonEffect)this).isEffectActive))
+            ReleaseBody();
         if (DeadBodyInTransport != null)
         {
-            if (!_canUse())
+            if (Player.AmOwner && (!_canUse() || Player.IsDead() || IsHideRequestObsolete()))
             {
                 RpcDeadBodyInTransport(this);
                 return;
@@ -211,6 +236,14 @@ public class OwlDeadBodyTransportAbility : CustomButtonBase, IButtonEffect
             // 死体を自分の位置に移動
             DeadBodyInTransport.transform.position = Player.transform.position;
         }
+    }
+
+    private bool IsHideRequestObsolete()
+    {
+        if (pendingHideId == 0) return false;
+        var target = ExPlayerControl.ById(DeadBodyInTransport.ParentId);
+        return target?.Data == null || target.Data.Disconnected ||
+            BuskerPseudocideAbility.GetPseudocideId(DeadBodyInTransport) != pendingHideId;
     }
 
     private DeadBody GetDeadBody()
@@ -238,7 +271,7 @@ public class OwlDeadBodyTransportAbility : CustomButtonBase, IButtonEffect
 
     private bool CanHideDeadBody()
     {
-        if (!_nestBuilt) return false;
+        if (!_nestBuilt || _nestVent == null) return false;
         Vector2 center = Player.Player.Collider.bounds.center;
         Vector3 position = _nestVent.transform.position;
         if (Vector2.Distance(center, position) > _nestVent.UsableDistance) return false;
@@ -248,34 +281,57 @@ public class OwlDeadBodyTransportAbility : CustomButtonBase, IButtonEffect
     }
 
     [CustomRPC]
-    public static void RpcDeadBodyInTransport(OwlDeadBodyTransportAbility ability, byte id = byte.MaxValue)
+    public static void RpcDeadBodyInTransport(OwlDeadBodyTransportAbility ability, byte id = byte.MaxValue, Vector2 position = default, int pseudocideId = 0)
     {
+        if (ability == null) return;
         if (id == byte.MaxValue)
         {
-            ability.DeadBodyInTransport = null;
+            ability.ReleaseBody();
             return;
         }
-        foreach (DeadBody body in Object.FindObjectsOfType<DeadBody>())
+        ability.DeadBodyInTransport = FindBody(id, position, pseudocideId);
+    }
+
+    private static DeadBody FindBody(byte id, Vector2 position, int pseudocideId) =>
+        Object.FindObjectsOfType<DeadBody>()
+            .Where(body => body != null && body.ParentId == id && !DeadBodyVisibility.IsHiddenPosition(body.transform.position) &&
+                BuskerPseudocideAbility.GetPseudocideId(body) == pseudocideId)
+            .OrderBy(body => Vector2.SqrMagnitude(body.TruePosition - position))
+            .FirstOrDefault();
+
+    [CustomRPC]
+    private static void RpcRequestHidePseudocide(OwlDeadBodyTransportAbility ability, byte id, int pseudocideId)
+    {
+        // 復活と収納が競合した場合に、復活RPCと同じ端末で先着順を確定する。
+        if (PlayerControl.LocalPlayer == null || PlayerControl.LocalPlayer.PlayerId != id ||
+            ability == null || pseudocideId == 0) return;
+        if (ability.DeadBodyInTransport == null || ability.DeadBodyInTransport.ParentId != id ||
+            BuskerPseudocideAbility.GetPseudocideId(ability.DeadBodyInTransport) != pseudocideId)
         {
-            if (body.ParentId == id)
-            {
-                ability.DeadBodyInTransport = body;
-                break;
-            }
+            RpcCancelHide(ability, id, pseudocideId);
+            return;
         }
+        RpcHideDeadBody(ability, id, pseudocideId);
     }
 
     [CustomRPC]
-    public static void RpcHideDeadBody(byte id)
+    private static void RpcCancelHide(OwlDeadBodyTransportAbility ability, byte id, int pseudocideId)
     {
-        foreach (DeadBody body in Object.FindObjectsOfType<DeadBody>())
-        {
-            if (body.ParentId == id)
-            {
-                body.transform.position = DeadBodyVisibility.HiddenPosition;
-                break;
-            }
-        }
+        var body = ability?.DeadBodyInTransport;
+        if (body != null && body.ParentId == id && BuskerPseudocideAbility.GetPseudocideId(body) == pseudocideId)
+            ability.ReleaseBody();
+    }
+
+    [CustomRPC]
+    public static void RpcHideDeadBody(OwlDeadBodyTransportAbility ability, byte id, int pseudocideId)
+    {
+        // 同じ ParentId の複製を取り直さず、現在掴んでいる死体だけを収納する。
+        var body = ability?.DeadBodyInTransport;
+        if (body == null || body.ParentId != id || BuskerPseudocideAbility.GetPseudocideId(body) != pseudocideId) return;
+        ability.ReleaseBody();
+        body.transform.position = DeadBodyVisibility.HiddenPosition;
+        BuskerPseudocideAbility.ConfirmBodyUse(body);
+        if (ability.Player.AmOwner) ability._deadBodyCountIncrement();
     }
 }
 

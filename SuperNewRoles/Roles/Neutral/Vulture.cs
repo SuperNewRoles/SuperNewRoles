@@ -140,7 +140,7 @@ public class EatDeadBodyAbility : CustomButtonBase
     private void EatDeadBody(DeadBody deadBody)
     {
         // 死体を消す
-        RpcEatDeadBody(deadBody.ParentId, this);
+        RpcEatDeadBody(deadBody.ParentId, this, BuskerPseudocideAbility.GetPseudocideId(deadBody));
 
         // 勝利条件を確認
         CheckWinCondition();
@@ -157,16 +157,18 @@ public class EatDeadBodyAbility : CustomButtonBase
     }
 
     [CustomRPC]
-    public static void RpcEatDeadBody(int parentId, EatDeadBodyAbility ability)
+    public static void RpcEatDeadBody(int parentId, EatDeadBodyAbility ability, int pseudocideId)
     {
         bool ateOrpheusRitualCorpse = false;
         bool ateDeadBody = false;
         foreach (DeadBody deadBody in UnityEngine.Object.FindObjectsOfType<DeadBody>())
         {
-            if (deadBody.ParentId == parentId)
+            // オーバーキラー等の複数死体は従来どおりまとめて扱い、偽装死の本体だけ区別する。
+            if (deadBody.ParentId == parentId && BuskerPseudocideAbility.GetPseudocideId(deadBody) == pseudocideId)
             {
                 ateDeadBody = true;
                 ateOrpheusRitualCorpse |= OrpheusMainAbility.IsManagedCorpseBody(deadBody);
+                BuskerPseudocideAbility.ConfirmBodyUse(deadBody);
                 GameObject.Destroy(deadBody.gameObject);
             }
         }
