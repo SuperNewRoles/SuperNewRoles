@@ -72,8 +72,21 @@ internal static class DiscordResultImage
             Color gold = new Color32(255, 213, 101, 255);
             Color muted = new Color32(170, 190, 216, 255);
             Bar(0, 0, Width, 8, Readable(team));
-            Label("SUPER NEW ROLES    /    MATCH RESULT", 44, 32, 1340, 24, muted);
-            float top = 100 + Label(title, 42, 70, 1350, 48, Readable(team));
+            const float margin = 42;
+            float titleWidth = Width - 2 * margin;
+            var logo = AssetManager.GetAsset<Sprite>("banner", AssetManager.AssetBundleType.Sprite);
+            if (logo != null && logo.bounds.size.x > 0 && logo.bounds.size.y > 0)
+            {
+                // スプライトのピボットによらず右上に揃え、勝利見出しとの間に余白を残す。
+                var bounds = logo.bounds;
+                float pixelsPerUnit = Mathf.Min(288f / bounds.size.x, 96f / bounds.size.y);
+                var badge = Child("SNRLogo", Width - margin - bounds.max.x * pixelsPerUnit,
+                    24 + bounds.max.y * pixelsPerUnit, 0);
+                badge.transform.localScale = Vector3.one * (pixelsPerUnit / Scale);
+                badge.AddComponent<SpriteRenderer>().sprite = logo;
+                titleWidth -= bounds.size.x * pixelsPerUnit + 32;
+            }
+            float top = Mathf.Max(136, 60 + Label(title, margin, 36, titleWidth, 48, Readable(team)));
             int index = 0;
             foreach (var row in rows)
             {
