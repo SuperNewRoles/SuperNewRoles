@@ -267,6 +267,11 @@ ClientOptions.IsNotUsingBlood,血の色を黒にする,Make blood black,将血�
 ClientOptions.IsLightAndDarker,会議で明暗アイコンを表示,Show light/dark icon in meetings,会议中显示明暗图标,會議中顯示明暗圖示
 ClientOptions.CompressCosmetics,コスメ画像を圧縮,Compress cosmetic images,压缩装扮图片,壓縮裝扮圖片
 ClientOptions.IsMuteLobbyBGM,ロビーBGMを再生しない,Disable lobby BGM,不播放大厅BGM,不播放大廳BGM
+ClientOptions.PasteWebhook,Discord Webhook URLを貼り付け,Paste Discord webhook URL,粘贴Discord Webhook网址,貼上Discord Webhook網址
+ClientOptions.ReplaceWebhook,Webhook URLを貼り替え,Replace webhook from clipboard,从剪贴板替换Webhook,從剪貼簿替換Webhook
+ClientOptions.InvalidWebhook,URLが無効です（再貼り付け）,Invalid URL - paste again,网址无效 请重新粘贴,網址無效 請重新貼上
+ClientOptions.ClearWebhook,Webhook URLを削除,Remove webhook URL,删除Webhook网址,刪除Webhook網址
+ClientOptions.SendDiscordResults,試合結果をDiscordに送信（ホスト時）,Post results to Discord as host,作为房主发送结果至Discord,作為房主傳送結果至Discord
 ClientOptions.CanUseDataConnection,モバイル回線でコスメを取得,Download cosmetics on mobile data,使用移动数据下载装扮,使用行動資料下載裝扮
 ClientOptions.CPUProcessorAffinity,CPU使用コアを制限,Limit CPU cores,限制CPU核心使用,限制CPU核心使用
 ClientOptions.ProcessorAffinityMask,使用するCPUコア数,CPU cores to use,要使用的CPU核心数,要使用的CPU核心數

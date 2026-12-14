@@ -136,7 +136,19 @@ public static class ClientOptions
                 ClientOptionEntry.Toggle(
                     () => "ClientOptions.NotifyHostWhenBlockedJoin",
                     () => ConfigRoles.NotifyHostWhenBlockedJoin.Value,
-                    value => ConfigRoles.NotifyHostWhenBlockedJoin.Value = value)
+                    value => ConfigRoles.NotifyHostWhenBlockedJoin.Value = value),
+                ClientOptionEntry.Button(
+                    () => DiscordResultWebhook.PasteLabel,
+                    () => DiscordResultWebhook.SetUrl(GUIUtility.systemCopyBuffer)),
+                ClientOptionEntry.Toggle(
+                    () => "ClientOptions.SendDiscordResults",
+                    () => ConfigRoles.SendDiscordResults.Value,
+                    value => ConfigRoles.SendDiscordResults.Value = value,
+                    () => DiscordResultWebhook.CanEnable),
+                ClientOptionEntry.Button(
+                    () => "ClientOptions.ClearWebhook",
+                    DiscordResultWebhook.ClearUrl,
+                    () => DiscordResultWebhook.Configured)
             ]),
         new(
             "ClientOptions.Category.Performance",
