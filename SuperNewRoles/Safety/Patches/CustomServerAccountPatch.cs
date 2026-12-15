@@ -37,7 +37,7 @@ internal static class CustomServerFriendsListDisplay
 
     public static bool ShouldUseSnrMode()
     {
-        if (!OfficialSnrServer.IsIdentityEnabled()) return false;
+        if (!OfficialSnrServer.UseIdentityForLobby()) return false;
         return IsInLobby() || _outsideSnrMode;
     }
 
@@ -65,7 +65,7 @@ internal static class CustomServerFriendsListDisplay
             }
         }
 
-        bool officialServer = OfficialSnrServer.IsIdentityEnabled();
+        bool officialServer = OfficialSnrServer.UseIdentityForLobby();
         bool snrMode = officialServer && ShouldUseSnrMode();
         if (officialServer)
         {
