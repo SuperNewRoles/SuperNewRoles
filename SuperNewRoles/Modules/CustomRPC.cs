@@ -113,6 +113,9 @@ public static class CustomRPCManager
     /// </summary>
     [ThreadStatic]
     private static MethodBase? ReceivedRpcMethod;
+    // RPC の引数とは別に、受信中のネットワークオブジェクトを参照する。
+    [field: ThreadStatic]
+    internal static PlayerControl ReceivingPlayer { get; private set; }
     private static volatile bool WovenRpcEnabled;
 
     internal static void ActivateWovenRpc() => WovenRpcEnabled = true;
@@ -529,6 +532,8 @@ public static class CustomRPCManager
                         }
 
                         if (__instance == null) return;
+                        var previousPlayer = ReceivingPlayer;
+                        ReceivingPlayer = __instance;
                         ReceivedRpcMethod = method;
                         try
                         {
@@ -539,6 +544,7 @@ public static class CustomRPCManager
                         {
                             // Harmony prefix が実行されない経路や、元メソッドが例外を投げる経路でも
                             // 次のローカル RPC に受信状態を持ち越さない。
+                            ReceivingPlayer = previousPlayer;
                             ReceivedRpcMethod = null;
                         }
                     }
