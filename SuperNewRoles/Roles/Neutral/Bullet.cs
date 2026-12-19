@@ -165,7 +165,9 @@ public class BulletAbility : TargetCustomButtonBase
         var parent = ParentPlayer;
         if (parent == null || parent.IsDead() || Player.IsDead()) return null;
         var cannon = parent.GetAbility<WaveCannonAbility>();
-        return cannon?.Type == WaveCannonType.Bullet ? null : cannon;
+        // 生成済みの通常砲は超波動砲に切り替わらないため、消滅まで装填を禁止する。
+        if (cannon == null || cannon.WaveCannonObject != null || cannon.Type == WaveCannonType.Bullet) return null;
+        return cannon;
     }
 
     public override bool CheckIsAvailable()
