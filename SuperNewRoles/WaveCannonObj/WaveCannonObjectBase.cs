@@ -36,30 +36,27 @@ public abstract class WaveCannonObjectBase
     private bool isResetKillCooldown;
     private ExPlayerControl _touchedWiseman;
     private bool isShootingStarted = false;
-    private float shootDelayTimer = 0f;
-    private const float SHOOT_DELAY_TIME = 0.5f;
+    internal int ShotId { get; private set; }
+    private const float ContactGrace = 0.4f;
+    private readonly HashSet<byte> reportedHits = new();
+    private readonly HashSet<byte> resolvedHits = new();
     public bool checkedWiseman = false;
     public bool willCheckWiseman = false;
     private readonly List<ExPlayerControl> killedPlayers = new();
-    private readonly HashSet<byte> countedKillTargets = new();
-    // 発射ごとに管理し、発射後に残るサンタとも共有する。
-    protected readonly HashSet<byte> protectedTargets = new();
     private readonly List<ExPlayerControl> _sortedTargets = new();
     private Comparison<ExPlayerControl> _targetDistanceComparison;
     private float _sortOriginX;
-    private EventListener<MurderEventData> murderEventListener;
-    private bool isExecutingKill;
-    private bool killRecordedForCurrentExecution;
-    private ExPlayerControl currentKillTarget;
 
     public WaveCannonObjectBase(WaveCannonAbility ability, bool isFlipX, Vector3 startPosition, bool isResetKillCooldown)
     {
         this.ability = ability;
-        murderEventListener = MurderEvent.Instance.AddListener(OnMurder);
-        new LateTask(() => this.fixedUpdateEvent = FixedUpdateEvent.Instance.AddListener(OnFixedUpdate), 0f, "WaveCannonObjectAddFixedUpdateListener");
+        new LateTask(() =>
+        {
+            if (!detached) fixedUpdateEvent = FixedUpdateEvent.Instance.AddListener(OnFixedUpdate);
+        }, 0f, "WaveCannonObjectAddFixedUpdateListener");
         isShooting = false;
         this.startPosition = startPosition;
-        ability.Player.NetTransform.RpcSnapTo(startPosition);
+        if (ability.Player.AmOwner) ability.Player.NetTransform.RpcSnapTo(startPosition);
         OnFixedUpdate();
         timer = ShootTime;
         this.isResetKillCooldown = isResetKillCooldown;
@@ -67,7 +64,7 @@ public abstract class WaveCannonObjectBase
     private void OnFixedUpdate()
     {
         if (detached) return;
-        if (((ExPlayerControl)ability.Player).IsDead() || MeetingHud.Instance != null)
+        if (ability.Player.IsDead() || MeetingHud.Instance != null)
         {
             Detach();
             return;
@@ -79,7 +76,6 @@ public abstract class WaveCannonObjectBase
         }
         if (ability.Player.AmOwner)
         {
-            ability.Player.transform.position = startPosition;
             ability.Player.MyPhysics.body.velocity = Vector2.zero;
             ability.Player.Player.moveable = false;
         }
@@ -87,96 +83,33 @@ public abstract class WaveCannonObjectBase
         ability.Player.NetTransform.SnapTo(startPosition);
         if (isShooting)
         {
-            // 賢者のRpcを待機する(ちらつきを防ぐため)
             if (isShootingStarted)
-            {
                 OnAnimationUpdateShooting();
-            }
-            else if (!ability.Player.AmOwner)
-            {
-                shootDelayTimer += Time.deltaTime;
-                if (shootDelayTimer >= SHOOT_DELAY_TIME)
-                {
-                    isShootingStarted = true;
-                    OnAnimationShoot();
-                }
-                else
-                {
-                    OnAnimationUpdateCharging();
-                    return;
-                }
-            }
             else if (ability.Player.AmOwner)
             {
                 isShootingStarted = true;
                 OnAnimationShoot();
             }
-
-            if (!ability.Player.AmOwner) return;
-            FillSortedTargets();
-            foreach (var collider in HitColliders)
+            else
             {
-                foreach (ExPlayerControl player in _sortedTargets)
-                {
-                    if (collider == null) continue;
-                    if (player.IsDead()) continue;
-                    if (protectedTargets.Contains(player.PlayerId)) continue;
-                    if (player.PlayerId == ability.Player.PlayerId) continue;
-                    if (!collider.IsTouching(player.Player.Collider)) continue;
-                    if (player == _touchedWiseman) continue;
-
-                    if (!ability.friendlyFire)
-                    {
-                        if (ModeManager.IsMode(ModeId.WCBattleRoyal))
-                        {
-                            if (WCBattleRoyalMode.Instance.IsOnSameTeam(ability.Player.Player, player.Player))
-                            {
-                                continue;
-                            }
-                        }
-                        else
-                        {
-                            if (ability.Player.IsImpostor() && player.IsImpostor())
-                            {
-                                continue;
-                            }
-                            else if (ability.Player.IsCrewmate() && player.IsCrewmate())
-                            {
-                                continue;
-                            }
-                            else if (ability.Player.IsJackal() && player.IsJackal())
-                            {
-                                continue;
-                            }
-                        }
-                    }
-
-                    // Bulletタイプの波動砲の場合、賢者の能力を貫通する
-                    if (this is WaveCannonObjectBullet)
-                    {
-                        ExecuteCustomDeath(player, CustomDeathType.SuperWaveCannon);
-                        continue;
-                    }
-
-                    // 発射直後の反射は専用RPCで処理し、それ以外のヒットは通常のキル判定に任せる。
-                    if (EnabledWiseMan && !checkedWiseman && _touchedWiseman == null && player.TryGetAbility<WiseManAbility>(out var wiseManAbility) && wiseManAbility.Active && !wiseManAbility.Guarded)
-                    {
-                        _touchedWiseman = player;
-                        RpcWaveCannonWiseMan(ability, player, GetRandomAngle());
-                        continue;
-                    }
-
-                    ExecuteCustomDeath(player, GetWaveCannonDeathType(player));
-                }
+                // 反射位置が確定するまでは直進ビームを表示・判定しない。
+                OnAnimationUpdateCharging();
+                return;
             }
-            if (!willCheckWiseman)
+
+            if (ability.Player.AmOwner && !checkedWiseman)
             {
+                // 発射直後はまだ物理判定が更新されていない。
+                if (willCheckWiseman)
+                    ResolveReflection();
                 willCheckWiseman = true;
             }
-            else if (!checkedWiseman && _touchedWiseman == null)
+            else if (checkedWiseman)
             {
-                RpcWaveCannonNoWiseMan(ability);
+                CheckLocalContacts();
             }
+
+            if (!ability.Player.AmOwner) return;
             timer -= Time.deltaTime;
             if (timer <= 0)
             {
@@ -190,46 +123,114 @@ public abstract class WaveCannonObjectBase
         }
     }
 
+    private bool CanHit(ExPlayerControl target)
+    {
+        if (target == null || target.Player == null || target.IsDead() ||
+            target.PlayerId == ability.Player.PlayerId || target == _touchedWiseman)
+            return false;
+        if (ability.friendlyFire) return true;
+        if (ModeManager.IsMode(ModeId.WCBattleRoyal))
+            return !WCBattleRoyalMode.Instance.IsOnSameTeam(ability.Player.Player, target.Player);
+        return !(ability.Player.IsImpostor() && target.IsImpostor() ||
+                 ability.Player.IsCrewmate() && target.IsCrewmate() ||
+                 ability.Player.IsJackal() && target.IsJackal());
+    }
+
+    private void ResolveReflection()
+    {
+        if (EnabledWiseMan)
+        {
+            FillSortedTargets();
+            foreach (var player in _sortedTargets)
+            {
+                if (!CanHit(player) || !player.TryGetAbility<WiseManAbility>(out var wise) ||
+                    !wise.Active || wise.Guarded) continue;
+                foreach (var collider in HitColliders)
+                {
+                    if (collider == null || !collider.IsTouching(player.Player.Collider)) continue;
+                    RpcWaveCannonWiseMan(ability, ShotId, player, player.transform.position, GetRandomAngle());
+                    return;
+                }
+            }
+        }
+        RpcWaveCannonNoWiseMan(ability, ShotId);
+    }
+
+    private static bool OwnsContact(ExPlayerControl source, ExPlayerControl target)
+    {
+        // 通信相手のいない練習用ダミーだけは発射側で判定する。
+        return target.Player.isDummy ? source.AmOwner : target == ExPlayerControl.LocalPlayer;
+    }
+
+    protected virtual bool IsContact(Collider2D collider, ExPlayerControl target)
+        => collider != null && collider.isActiveAndEnabled && collider.IsTouching(target.Player.Collider);
+
+    internal bool CanContinueSanta => detached && ability.FinishedShots.TryGetValue(ShotId, out var shot) &&
+        shot == this && MeetingHud.Instance == null && ability.Player.IsAlive();
+
+    internal void CheckLocalContacts(Collider2D projectile = null)
+    {
+        foreach (var target in ExPlayerControl.ExPlayerControls)
+        {
+            if (target == null || target.Player == null || !OwnsContact(ability.Player, target) ||
+                reportedHits.Contains(target.PlayerId) || !CanHit(target)) continue;
+            if (projectile != null ? !IsContact(projectile, target) : !TouchesBeam(target)) continue;
+            reportedHits.Add(target.PlayerId);
+            if (ability.Player.AmOwner)
+                ResolveHit(target);
+            else
+                RpcReportContact(target, ability.Player, ShotId);
+        }
+    }
+
+    private bool TouchesBeam(ExPlayerControl target)
+    {
+        foreach (var collider in HitColliders)
+            if (IsContact(collider, target)) return true;
+        return false;
+    }
+
+    // 発射側は位置を再判定せず target の死亡を確定するため、別のプレイヤーを
+    // 被弾者として扱わないよう、受信側でも報告元と target の一致を確認する。
+    [CustomRPC(onlyOtherPlayer: true, RequireSenderAsFirstArgument = true)]
+    public static void RpcReportContact(ExPlayerControl target, ExPlayerControl source, int id)
+    {
+        if (source == null || !source.AmOwner || target == null) return;
+        var cannon = source.GetAbility<WaveCannonAbility>();
+        if (cannon == null) return;
+        var shot = cannon.WaveCannonObject;
+        if (shot?.ShotId != id && !cannon.FinishedShots.TryGetValue(id, out shot)) return;
+        shot.ResolveHit(target);
+    }
+
+    private void ResolveHit(ExPlayerControl target)
+    {
+        // 発射側では位置を再判定せず、死亡処理・ガード・キル音を一度だけ確定する。
+        if (!checkedWiseman || MeetingHud.Instance != null || ability.Player.IsDead() ||
+            !CanHit(target) || !resolvedHits.Add(target.PlayerId)) return;
+        ExecuteCustomDeath(target, this is WaveCannonObjectBullet ? CustomDeathType.SuperWaveCannon : GetWaveCannonDeathType(target));
+        if (detached) PlayKillSounds();
+    }
+
     private void ExecuteCustomDeath(ExPlayerControl target, CustomDeathType deathType)
     {
-        killRecordedForCurrentExecution = false;
-        currentKillTarget = target;
-        isExecutingKill = true;
+        // 波動砲の死亡処理は被弾者の自殺として通知されるため、処理中の対象だけを数える。
+        bool recorded = false;
+        var listener = MurderEvent.Instance.AddListener(data =>
+        {
+            if (recorded || data.target?.PlayerId != target.PlayerId ||
+                !data.resultFlags.HasFlag(MurderResultFlags.Succeeded)) return;
+            recorded = true;
+            killedPlayers.Add(target);
+        });
         try
         {
-            ApplyHit(ExPlayerControl.LocalPlayer, target, deathType, protectedTargets);
+            ability.Player.RpcCustomDeath(target, deathType);
         }
         finally
         {
-            isExecutingKill = false;
-            currentKillTarget = null;
+            MurderEvent.Instance.RemoveListener(listener);
         }
-    }
-
-    internal static void ApplyHit(ExPlayerControl source, ExPlayerControl target, CustomDeathType deathType, HashSet<byte> protectedTargets)
-    {
-        var cat = target.GetAbility<SchrodingersCatAbility>();
-        bool wasUnobserved = cat?.CurrentTeam == SchrodingersCatTeam.SchrodingersCat;
-        var wiseMan = target.GetAbility<WiseManAbility>();
-        bool couldGuard = wiseMan != null && wiseMan.Active && !wiseMan.Guarded;
-        source.RpcCustomDeath(target, deathType);
-
-        // 後から射線に入ってガードした賢者や、観測で生き残った猫に同じ発射を再適用しない。
-        if (target.IsAlive() && ((couldGuard && wiseMan.Guarded) ||
-            (wasUnobserved && cat.CurrentTeam != SchrodingersCatTeam.SchrodingersCat)))
-            protectedTargets.Add(target.PlayerId);
-    }
-
-    private void OnMurder(MurderEventData data)
-    {
-        if (!isExecutingKill || killRecordedForCurrentExecution || currentKillTarget == null ||
-            !data.resultFlags.HasFlag(MurderResultFlags.Succeeded) || data.target == null ||
-            data.target.PlayerId != currentKillTarget.PlayerId)
-            return;
-
-        killRecordedForCurrentExecution = true;
-        if (countedKillTargets.Add(data.target.PlayerId))
-            killedPlayers.Add(data.target);
     }
 
     public void OnShoot()
@@ -237,12 +238,12 @@ public abstract class WaveCannonObjectBase
         isShooting = true;
     }
     [CustomRPC(true)]
-    public static void RpcDetach(ExPlayerControl source)
+    public static void RpcDetach(ExPlayerControl source, int id)
     {
-        WaveCannonAbility ability = source.GetAbility<WaveCannonAbility>();
+        WaveCannonAbility ability = source?.GetAbility<WaveCannonAbility>();
         if (ability == null) return;
         WaveCannonObjectBase obj = ability.WaveCannonObject;
-        if (obj == null) return;
+        if (obj == null || obj.ShotId != id) return;
         obj.Detach();
     }
     private void FillSortedTargets()
@@ -278,31 +279,29 @@ public abstract class WaveCannonObjectBase
         return WiseManAngles[UnityEngine.Random.Range(0, WiseManAngles.Length)];
     }
     [CustomRPC]
-    public static void RpcWaveCannonWiseMan(WaveCannonAbility ability, ExPlayerControl wiseMan, float angle)
+    public static void RpcWaveCannonWiseMan(WaveCannonAbility ability, int id, ExPlayerControl wiseMan, Vector3 position, float angle)
     {
-        WaveCannonObjectBase obj = ability.WaveCannonObject;
-        if (obj == null) return;
+        WaveCannonObjectBase obj = ability?.WaveCannonObject;
+        if (obj == null || obj.ShotId != id || obj.checkedWiseman) return;
         obj._touchedWiseman = wiseMan;
-        obj.protectedTargets.Add(wiseMan.PlayerId);
-        if (wiseMan.TryGetAbility<WiseManAbility>(out var wiseManAbility))
+        if (wiseMan != null && wiseMan.TryGetAbility<WiseManAbility>(out var wiseManAbility))
             wiseManAbility.Guarded = true;
         if (!obj.isShootingStarted)
             obj.OnAnimationShoot();
         obj.isShootingStarted = true;
         obj.checkedWiseman = true;
-        obj.OnAnimationWiseMan(Mathf.Abs(ability.Player.transform.position.x - wiseMan.transform.position.x) - 0.8f, wiseMan.transform.position, angle);
+        obj.OnAnimationWiseMan(Mathf.Max(0f, Mathf.Abs(obj.startPosition.x - position.x) - 0.8f), position, angle);
 
+        if (wiseMan?.Player == null) return;
         RoleEffectAnimation roleEffectAnimation = GameObject.Instantiate<RoleEffectAnimation>(DestroyableSingleton<RoleManager>.Instance.protectAnim, wiseMan.Player.gameObject.transform);
         roleEffectAnimation.SetMaskLayerBasedOnWhoShouldSee(shouldBeVisible: true);
         roleEffectAnimation.Play(wiseMan, null, wiseMan.cosmetics.FlipX, RoleEffectAnimation.SoundType.Global);
-        if (ability.Player.AmOwner || wiseMan.AmOwner)
-            obj.OnAnimationShoot();
     }
     [CustomRPC]
-    public static void RpcWaveCannonNoWiseMan(WaveCannonAbility ability)
+    public static void RpcWaveCannonNoWiseMan(WaveCannonAbility ability, int id)
     {
-        WaveCannonObjectBase obj = ability.WaveCannonObject;
-        if (obj == null) return;
+        WaveCannonObjectBase obj = ability?.WaveCannonObject;
+        if (obj == null || obj.ShotId != id || obj.checkedWiseman) return;
         if (!obj.isShootingStarted)
             obj.OnAnimationShoot();
         obj.isShootingStarted = true;
@@ -310,15 +309,20 @@ public abstract class WaveCannonObjectBase
     }
     public virtual void Detach()
     {
-        if (murderEventListener != null)
-        {
-            MurderEvent.Instance.RemoveListener(murderEventListener);
-            murderEventListener = null;
-        }
-        if (ability?.Player?.AmOwner == true)
-            RpcDetach(ability.Player);
-        new LateTask(() => FixedUpdateEvent.Instance.RemoveListener(fixedUpdateEvent), 0f, "WaveCannonObjectRemoveFixedUpdateListener");
+        if (detached) return;
         detached = true;
+        bool santa = this is WaveCannonObjectSanta;
+        if (checkedWiseman && MeetingHud.Instance == null && ability.Player.IsAlive() &&
+            (santa || (ability.Player.AmOwner && timer <= 0f)))
+        {
+            // 後続の発射と区別し、残ったサンタと消滅直前の接触通知を処理する。
+            ability.FinishedShots[ShotId] = this;
+            float delay = ContactGrace + (santa ? WCSantaHandler.FlightTime : 0f);
+            new LateTask(() => ability.FinishedShots.Remove(ShotId), delay, "WaveCannonFinishContacts");
+        }
+        if (ability.Player.AmOwner)
+            RpcDetach(ability.Player, ShotId);
+        if (fixedUpdateEvent != null) FixedUpdateEvent.Instance.RemoveListener(fixedUpdateEvent);
         if (WaveCannonObject != null)
             GameObject.Destroy(WaveCannonObject);
         if (HidePlayer)
@@ -377,15 +381,11 @@ public abstract class WaveCannonObjectBase
     }
 
     [CustomRPC]
-    public static void RpcSpawnFromType(ExPlayerControl source, WaveCannonType type, bool isFlipX, Vector3 startPosition)
+    public static void RpcSpawnFromType(ExPlayerControl source, WaveCannonType type, bool isFlipX, Vector3 startPosition, int shotId)
     {
         Logger.Info($"[WaveCannon] RpcSpawnFromType called - source: {source?.Player?.name}, type: {type}, isFlipX: {isFlipX}, position: {startPosition}");
 
-        if (source == null)
-        {
-            Logger.Error("[WaveCannon] source is null!");
-            return;
-        }
+        if (source?.Player == null || source.IsDead() || MeetingHud.Instance != null) return;
 
         // AbilityIdではなく、WaveCannonAbilityタイプで検索
         WaveCannonAbility waveCannonAbility = source.GetAbility<WaveCannonAbility>();
@@ -395,8 +395,10 @@ public abstract class WaveCannonObjectBase
             return;
         }
 
+        if (waveCannonAbility.WaveCannonObject != null) return;
         Logger.Info($"[WaveCannon] WaveCannonAbility found, spawning object...");
         WaveCannonObjectBase obj = SpawnFromType(type, waveCannonAbility, isFlipX, startPosition, waveCannonAbility.isResetKillCooldown);
+        obj.ShotId = shotId;
         waveCannonAbility.SpawnedWaveCannonObject(obj);
         Logger.Info($"[WaveCannon] Wave cannon object spawned successfully");
     }

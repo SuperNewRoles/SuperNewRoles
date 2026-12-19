@@ -1,11 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Reflection;
 using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
-using SuperNewRoles.Mode;
 using SuperNewRoles.Modules;
-using SuperNewRoles.Roles.Ability;
 using UnityEngine;
 
 namespace SuperNewRoles.WaveCannonObj;
@@ -17,23 +14,15 @@ public class WCSantaHandler : MonoBehaviour
     public static readonly float SantaSpeed = 6.5f;
     public float moveX;
 
-    private WaveCannonAbility _ability;
-    private ExPlayerControl _source;
-    private bool _friendlyFire;
+    internal static float FlightTime => 30f / SantaSpeed;
+    private WaveCannonObjectSanta _shot;
     private bool _isFlipX;
-    private readonly HashSet<byte> _alreadyKilled = new();
-    private HashSet<byte> _protectedTargets;
+    private float _age;
 
-    /// <summary>
-    /// サンタが撃ち終わり後も死亡判定を継続するために、発射者情報を保持する。
-    /// </summary>
-    internal void Init(WaveCannonAbility ability, bool isFlipX, HashSet<byte> protectedTargets)
+    internal void Init(WaveCannonObjectSanta shot, bool isFlipX)
     {
-        _ability = ability;
-        _source = ability?.Player;
-        _friendlyFire = ability?.friendlyFire ?? true;
+        _shot = shot;
         _isFlipX = isFlipX;
-        _protectedTargets = protectedTargets;
         EnsureComponents();
     }
 
@@ -56,62 +45,22 @@ public class WCSantaHandler : MonoBehaviour
     public void Update()
     {
         int flip = transform.parent == null && _isFlipX ? -1 : 1;
-        if (transform.localScale.y < 0.725f)
-            transform.localScale += new Vector3(flip * -0.05f, 0.05f, 0.05f);
+        // 見た目と当たり判定の拡大速度を描画フレーム数に依存させない。
+        float growth = Mathf.Clamp(0.75f - transform.localScale.y, 0f, 3f * Time.deltaTime);
+        transform.localScale += new Vector3(-flip * growth, growth, growth);
 
         transform.localPosition += new Vector3(flip * SantaSpeed * Time.deltaTime, 0, 0);
 
-        // 撃ち終わり(Detach)後もサンタ自体が死亡判定を持ち続ける
-        TryKillTouchingPlayers();
-
-        if (!ModHelpers.IsPositionDistance(transform.position, PlayerControl.LocalPlayer.transform.position, 30f))
+        _age += Time.deltaTime;
+        if (_age >= FlightTime || MeetingHud.Instance != null || _shot == null || !_shot.SantaActive)
+        {
             Destroy(gameObject);
-    }
-
-    private void TryKillTouchingPlayers()
-    {
-        if (KillCollider == null) return;
-        if (_ability == null || _source == null) return;
-        if (!_source.AmOwner) return; // キル判定は発射者視点のみ
-        // 波動砲本体が生存している（=発射中/演出中）間は、WaveCannonObjectBase側で判定されるため二重処理を避ける
-        if (_ability.WaveCannonObject != null) return;
-        if (MeetingHud.Instance != null) return;
-
-        foreach (var target in ExPlayerControl.ExPlayerControls)
-        {
-            if (target == null) continue;
-            if (!target.IsAlive()) continue;
-            if (target.PlayerId == _source.PlayerId) continue;
-            if (_alreadyKilled.Contains(target.PlayerId) || _protectedTargets.Contains(target.PlayerId)) continue;
-
-            if (!KillCollider.IsTouching(target.Player.Collider)) continue;
-            if (!IsValidTargetByFriendlyFire(target)) continue;
-
-            // WaveCannon系のTryKillEvent(賢者等)はRpcCustomDeath内部で処理される
-            WaveCannonObjectBase.ApplyHit(_source, target, CustomDeathType.WaveCannonSanta, _protectedTargets);
-            _alreadyKilled.Add(target.PlayerId);
+            return;
         }
-    }
 
-    private bool IsValidTargetByFriendlyFire(ExPlayerControl target)
-    {
-        if (_friendlyFire) return true;
-
-        if (ModeManager.IsMode(ModeId.WCBattleRoyal))
-        {
-            if (WCBattleRoyalMode.Instance.IsOnSameTeam(_source.Player, target.Player))
-                return false;
-        }
-        else
-        {
-            if (_source.IsImpostor() && target.IsImpostor())
-                return false;
-            if (_source.IsCrewmate() && target.IsCrewmate())
-                return false;
-            if (_source.IsJackal() && target.IsJackal())
-                return false;
-        }
-        return true;
+        // 発射中は本体が全弾を判定する。発射後も同じ発射IDと命中履歴を使う。
+        if (_shot.CanContinueSanta && KillCollider != null)
+            _shot.CheckLocalContacts(KillCollider);
     }
 }
 

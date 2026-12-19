@@ -494,7 +494,7 @@ public static class FriendsListIdentityUnblockPatch
 {
     public static bool Prefix(FriendsListManager __instance, string recipientPuid)
     {
-        if (!OfficialSnrServer.IsIdentityEnabled()
+        if (!OfficialSnrServer.UseIdentityForLobby()
             || !SnrBlockedPlayerIds.TryDecode(recipientPuid, out string rowId))
             return true;
 
@@ -542,7 +542,7 @@ public static class BlockedPlayerBarIdentityUnblockPatch
 {
     public static bool Prefix(BlockedPlayerBar __instance)
     {
-        if (!OfficialSnrServer.IsIdentityEnabled()
+        if (!OfficialSnrServer.UseIdentityForLobby()
             || __instance == null
             || !SnrBlockedPlayerIds.TryDecode(__instance.puid, out string rowId))
             return true;
@@ -599,7 +599,7 @@ public static class ReportReasonDestinationPatch
                 info.roomID,
                 SafetyParticipantIds.Get(info.roomID, info.clientID));
 
-        string dest = fromFriends && OfficialSnrServer.IsIdentityEnabled()
+        string dest = fromFriends && OfficialSnrServer.UseIdentityForLobby()
             ? ModTranslation.GetString("SafetyReportDestinationSnr")
             : ModTranslation.GetString("SafetyReportDestinationVanilla");
         // Keep the vanilla NameText for the reported player's name.  The
@@ -608,7 +608,7 @@ public static class ReportReasonDestinationPatch
         // apply the destination after the vanilla UI initialization completes.
         __instance.StartCoroutine(CoApplyDestination(__instance, dest).WrapToIl2Cpp());
 
-        if (!fromFriends || !OfficialSnrServer.IsIdentityEnabled())
+        if (!fromFriends || !OfficialSnrServer.UseIdentityForLobby())
             return;
 
         PassiveButton block = FindBlockButton(__instance);
@@ -713,7 +713,7 @@ public static class LobbyPlayerBarSetupPatch
 {
     public static void Postfix(LobbyPlayerBar __instance)
     {
-        if (!OfficialSnrServer.IsIdentityEnabled() || __instance == null) return;
+        if (!OfficialSnrServer.UseIdentityForLobby() || __instance == null) return;
         if (__instance.BlockButton != null)
             __instance.BlockButton.gameObject.SetActive(true);
         if (__instance.ReportButton != null)
@@ -727,7 +727,7 @@ public static class LobbyPlayerBarReportPatch
 {
     public static bool Prefix(LobbyPlayerBar __instance)
     {
-        if (!OfficialSnrServer.IsIdentityEnabled()) return true;
+        if (!OfficialSnrServer.UseIdentityForLobby()) return true;
         SnrLobbyReportContext.CaptureFromBar(__instance);
         var recent = SnrLobbyTargeting.ReadRecent(__instance);
         if (recent == null) return true;
@@ -742,7 +742,7 @@ public static class FriendsListStartReportPatch
 {
     public static bool Prefix(FriendsListManager __instance)
     {
-        if (!OfficialSnrServer.IsIdentityEnabled()) return true;
+        if (!OfficialSnrServer.UseIdentityForLobby()) return true;
         var client = SnrLobbyTargeting.FromReportInfo(__instance);
         var runner = SafetyRuntime.FindCoroutineRunner(AmongUsClient.Instance);
         if (client == null && runner != null && SnrLobbyTargeting.TryGetRecentReportTarget(__instance, out int gameId, out int clientId, out string publicId, out string name, out string sessionId, out string regionId))
@@ -783,7 +783,7 @@ public static class LobbyPlayerBarBlockPatch
 {
     public static bool Prefix(LobbyPlayerBar __instance)
     {
-        if (!OfficialSnrServer.IsIdentityEnabled()) return true;
+        if (!OfficialSnrServer.UseIdentityForLobby()) return true;
         var runner = SafetyRuntime.FindCoroutineRunner(AmongUsClient.Instance);
         var client = SnrLobbyTargeting.FromBar(__instance);
         if (client != null)
@@ -811,7 +811,7 @@ public static class FriendsListStartBlockPatch
 
     public static bool Prefix(FriendsListManager __instance)
     {
-        if (!OfficialSnrServer.IsIdentityEnabled()) return true;
+        if (!OfficialSnrServer.UseIdentityForLobby()) return true;
         SnrLobbyBlock.FromFriendsList(__instance);
         return false;
     }

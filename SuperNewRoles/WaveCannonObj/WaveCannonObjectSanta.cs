@@ -140,10 +140,12 @@ public class WaveCannonObjectSanta : WaveCannonObjectBase
         waveCannonBeamRenderer.size = new Vector2(distanceX, waveCannonBeamRenderer.size.y);
     }
 
+    internal bool SantaActive => ability.WaveCannonObject == this || CanContinueSanta;
+
     private void SpawnSanta()
     {
         var santaHandler = new GameObject("Santa").AddComponent<WCSantaHandler>();
-        santaHandler.Init(ability, _isFlipX, protectedTargets);
+        santaHandler.Init(this, _isFlipX);
         // 発射終了後にWaveCannonObjectがDestroyされてもサンタが破棄されないよう、親子付けしない
         santaHandler.transform.position = _gameObject.transform.TransformPoint(new Vector3(-2.4f + 3.3f, 0.275f, 0.1f));
         santaHandler.transform.localScale = new(_isFlipX ? 0.1f : -0.1f, 0.1f, 0.1f);

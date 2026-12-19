@@ -139,7 +139,7 @@ public abstract class TargetCustomButtonBase : CustomButtonBase
         if (show)
             rend.material.SetColor("_OutlineColor", color);
     }
-    public static PlayerControl SetTarget(bool onlyCrewmates = false, bool targetPlayersInVents = false, IEnumerable<PlayerControl> untargetablePlayers = null, PlayerControl targetingPlayer = null, Func<ExPlayerControl, bool> isTargetable = null, Func<bool> isDeadPlayerOnly = null, bool ignoreWalls = false)
+    public static PlayerControl SetTarget(bool onlyCrewmates = false, bool targetPlayersInVents = false, IEnumerable<PlayerControl> untargetablePlayers = null, PlayerControl targetingPlayer = null, Func<ExPlayerControl, bool> isTargetable = null, Func<bool> isDeadPlayerOnly = null, bool ignoreWalls = false, Func<PlayerControl, Vector2> positionOffset = null)
     {
         if (!ShipStatus.Instance) return null;
         if (targetingPlayer == null) targetingPlayer = PlayerControl.LocalPlayer;
@@ -174,6 +174,14 @@ public abstract class TargetCustomButtonBase : CustomButtonBase
                 (@object.inVent && !targetPlayersInVents))
                 continue;
             Vector2 vector = @object.GetTruePosition() - truePosition;
+            if (positionOffset != null)
+            {
+                // 角を曲がる直前の予測位置だけが見えても壁越しには選択しない。
+                if (!IsDeadPlayerOnly && !ignoreWalls &&
+                    PhysicsHelpers.AnyNonTriggersBetween(truePosition, vector.normalized, vector.magnitude, Constants.ShipAndObjectsMask))
+                    continue;
+                vector += positionOffset(@object);
+            }
             float magnitude = vector.magnitude;
             if (magnitude > num ||
                 (!IsDeadPlayerOnly && !ignoreWalls && PhysicsHelpers.AnyNonTriggersBetween(truePosition, vector.normalized, magnitude, Constants.ShipAndObjectsMask))

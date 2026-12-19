@@ -12,6 +12,9 @@ public static class PlayerControlRpcExtensions
     [CustomRPC]
     public static void RpcExiledCustom(this ExPlayerControl player)
     {
+        // 複数の道連れが同じ相手を選んでも追放イベントを再発火させない。
+        if (player == null || player.IsDead())
+            return;
         player.CustomDeath(CustomDeathType.Exile);
     }
     [CustomRPC]

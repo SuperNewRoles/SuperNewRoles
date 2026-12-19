@@ -767,6 +767,9 @@ public class ExPlayerControl
 
     public void Disconnected()
     {
+        // 切断した親子の能力を外した後、残った側の名前から「☆」を再判定する。
+        bool refreshPairMark = (Role == RoleId.Bullet && LocalPlayer?.Role == RoleId.WaveCannonJackal) ||
+            (Role == RoleId.WaveCannonJackal && LocalPlayer?.Role == RoleId.Bullet);
         MoiraMeetingAbility.PreserveDisconnectedRole(this);
         _exPlayerControls.Remove(this);
         _exPlayerControlsArray[PlayerId] = null;
@@ -775,6 +778,8 @@ public class ExPlayerControl
             ability.Detach();
         }
         ClearAbilityState();
+        if (refreshPairMark)
+            NameText.UpdateNameInfo(LocalPlayer);
     }
     public static void SetUpExPlayers()
     {

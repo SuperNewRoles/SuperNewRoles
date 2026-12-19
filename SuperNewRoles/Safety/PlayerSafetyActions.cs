@@ -40,6 +40,8 @@ public static class PlayerSafetyActions
 
     public static void BlockClient(ClientData client, string note, MonoBehaviour runner)
     {
+        if (AmongUsClient.Instance.NetworkMode == NetworkModes.LocalGame) return;
+        int generation = IdentityPreJoinGate.Generation;
         string code = CurrentGameCode();
         string publicId = SafetyParticipantIds.Get(AmongUsClient.Instance.GameId, client.Id);
         string sessionId = SafetyParticipantIds.GetSessionId(AmongUsClient.Instance.GameId);
@@ -55,6 +57,7 @@ public static class PlayerSafetyActions
                 string.Format(ModTranslation.GetString("SafetyBlocked"), client.PlayerName),
                 FriendListNotification.IconType.Block);
             RefreshBlockedPlayers();
+            if (!IdentityPreJoinGate.IsCurrent(AmongUsClient.Instance, generation)) return;
             if (result.KickTarget && AmongUsClient.Instance.AmHost)
                 OnGameJoinedIdentityPatch.SendHostBlockKick(client.Id);
             if (result.LeaveSelf)
@@ -128,6 +131,7 @@ public static class PlayerSafetyActions
 
     public static void ReportClient(ClientData client, string category, string comment, MonoBehaviour runner)
     {
+        if (AmongUsClient.Instance.NetworkMode == NetworkModes.LocalGame) return;
         string code = CurrentGameCode();
         string publicId = SafetyParticipantIds.Get(AmongUsClient.Instance.GameId, client.Id);
         string sessionId = SafetyParticipantIds.GetSessionId(AmongUsClient.Instance.GameId);

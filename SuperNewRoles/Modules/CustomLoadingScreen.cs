@@ -222,7 +222,11 @@ public static class CustomLoadingScreen
             IsLoading = true;
             // オフライン等ではコルーチンが開始直後に完了するため、開始前にリセットする。
             CustomCosmeticsLoader.runned = false;
-            ModManager.Instance.StartCoroutine(CustomCosmeticsLoader.LoadCosmeticsTaskAsync((c) => ModManager.Instance.StartCoroutine(c.WrapToIl2Cpp())).WrapToIl2Cpp());
+            LateTask.RunWhenModManagerReady(manager =>
+            {
+                Coroutine Start(IEnumerator routine) => manager.StartCoroutine(routine.WrapToIl2Cpp());
+                Start(CustomCosmeticsLoader.LoadCosmeticsTaskAsync(Start));
+            }, "CustomLoadingScreen.LoadCosmetics");
             PatcherUpdater.Initialize();
 
             int cosmeticsWaitMilliseconds = StartupLoadFallbackTimeoutMilliseconds;

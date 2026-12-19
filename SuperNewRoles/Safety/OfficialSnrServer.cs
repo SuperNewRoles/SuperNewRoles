@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using InnerNet;
 using SuperNewRoles.Modules;
 using UnityEngine;
 
@@ -86,6 +87,17 @@ public static class OfficialSnrServer
     /// 3.2.0.2b 以前を落とさない判定は Impostor が RPC 253 のバージョンで行う。
     /// </summary>
     public static bool IsIdentityEnabled() => IsCurrent();
+
+    // メニューでは前回の NetworkMode が残るので、ローカル入室中だけ
+    // ロビーの通報・ブロックを公式サーバー用に差し替えない。
+    internal static bool UseIdentityForLobby()
+    {
+        var client = AmongUsClient.Instance;
+        if (client != null && client.NetworkMode == NetworkModes.LocalGame &&
+            client.GameState is InnerNetClient.GameStates.Joined or InnerNetClient.GameStates.Started)
+            return false;
+        return IsIdentityEnabled();
+    }
 }
 
 /// <summary>
