@@ -6,6 +6,29 @@ namespace SuperNewRoles.Tests;
 public class PenguinMeetingTests
 {
     [Fact]
+    public void TimeoutAndMeetingShareOneAttackEvenWhenGuarded()
+    {
+        PenguinGrabState grab = default;
+        Assert.True(grab.TryStart(1));
+        Assert.True(grab.TryResolve(1));
+        Assert.False(grab.TryResolve(1));
+        Assert.False(grab.TryStart(1));
+        Assert.True(grab.TryStart(2));
+        Assert.False(grab.TryResolve(1));
+        Assert.True(grab.TryResolve(2));
+    }
+
+    [Fact]
+    public void HostResultCanArriveBeforeGrabOnAnotherClient()
+    {
+        PenguinGrabState grab = default;
+        Assert.True(grab.TryResolve(1));
+        Assert.False(grab.TryStart(1));
+        Assert.False(grab.TryResolve(1));
+        Assert.True(grab.TryStart(2));
+    }
+
+    [Fact]
     public void AcceptsLateGrabUntilOpeningAnimationEnds()
     {
         var meeting = new PenguinMeetingState();
