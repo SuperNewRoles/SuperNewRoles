@@ -13,6 +13,26 @@ using static CosmeticsLayer;
 
 namespace SuperNewRoles.CustomCosmetics.CosmeticsPlayer;
 
+// リザルトの勝者表示を作り直した後など、破棄済みの表示にも読み込み完了が届く。
+// バニラは表示先の有効性を確認する前に UpdateMaterial を呼ぶため、入口で判定する。
+[HarmonyPatch(typeof(HatParent), nameof(HatParent.PopulateFromViewData))]
+internal static class HatParentPopulateFromViewDataPatch
+{
+    private static bool Prefix(HatParent __instance) =>
+        __instance != null && __instance.FrontLayer != null && __instance.BackLayer != null &&
+        __instance.Hat != null && DestroyableSingleton<HatManager>.InstanceExists &&
+        __instance.IsLoaded && __instance.viewAsset.GetAsset() != null;
+}
+
+[HarmonyPatch(typeof(VisorLayer), nameof(VisorLayer.PopulateFromViewData))]
+internal static class VisorLayerPopulateFromViewDataPatch
+{
+    private static bool Prefix(VisorLayer __instance) =>
+        __instance != null && __instance.Image != null && __instance.visorData != null &&
+        DestroyableSingleton<HatManager>.InstanceExists &&
+        __instance.IsLoaded && __instance.viewAsset.GetAsset() != null;
+}
+
 [HarmonyPatch(typeof(CosmeticsLayer), nameof(CosmeticsLayer.SetNamePosition))]
 public static class CosmeticsLayer_SetNamePosition
 {
