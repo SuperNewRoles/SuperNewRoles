@@ -17,7 +17,8 @@ class Bullet : RoleBase<Bullet>
     public override Color32 RoleColor { get; } = Jackal.Instance.RoleColor;
     public override List<Func<AbilityBase>> Abilities { get; } = [
         () => new JSidekickAbility(canUseVent: WaveCannonJackal.WaveCannonJackalCanUseVent),
-        () => new BulletAbility(WaveCannonJackal.WaveCannonJackalBulletLoadBulletCooltime, WaveCannonJackal.WaveCannonJackalBulletLoadedChargeTime)
+        () => new BulletAbility(WaveCannonJackal.WaveCannonJackalBulletLoadBulletCooltime, WaveCannonJackal.WaveCannonJackalBulletLoadedChargeTime),
+        () => BulletAbility.CreatePositionArrows()
     ];
 
     public override QuoteMod QuoteMod { get; } = QuoteMod.SuperNewRoles;
@@ -52,7 +53,7 @@ public class BulletAbility : TargetCustomButtonBase
     public override Sprite Sprite => AssetManager.GetAsset<Sprite>("BulletLoadBulletButton.png");
 
     protected override KeyType keytype => KeyType.Ability1;
-    public override Func<ExPlayerControl, bool> IsTargetable => player => player == ParentPlayer;
+    public override Func<ExPlayerControl, bool> IsTargetable => (player) => player == ParentPlayer;
 
     // 親の情報は弾の役職付与後に登録され、役職交換時にも移動する。
     private ExPlayerControl ParentPlayer
@@ -66,7 +67,6 @@ public class BulletAbility : TargetCustomButtonBase
         }
     }
     private WaveCannonAbility _loadedCannon;
-    private Arrow _positionArrow;
 
 
     public BulletAbility(float coolDown, float effectDuration)
@@ -86,7 +86,6 @@ public class BulletAbility : TargetCustomButtonBase
     public override void DetachToAlls()
     {
         base.DetachToAlls();
-        ClearPositionArrow();
         Unload();
     }
     private void OnNameTextUpdate(NameTextUpdateEventData data)
@@ -104,43 +103,35 @@ public class BulletAbility : TargetCustomButtonBase
 
     private void UpdateParentLink()
     {
+        if (_loadedCannon == null) return;
         var parent = ParentPlayer;
-        var bullet = Player;
-        if (parent == null || bullet?.Player == null || parent.IsDead() || bullet.IsDead())
-        {
+        if (parent == null || Player?.Player == null || parent.IsDead() || Player.IsDead() ||
+            _loadedCannon.bullet != Player || parent.GetAbility<WaveCannonAbility>() != _loadedCannon)
             Unload();
-            ClearPositionArrow();
-            return;
-        }
-
-        if (_loadedCannon != null && (_loadedCannon.bullet != bullet || parent.GetAbility<WaveCannonAbility>() != _loadedCannon))
-            Unload();
-
-        if (bullet.AmOwner && WaveCannonJackal.WaveCannonJackalBulletCanSeeParent)
-            ShowPositionArrow(parent);
-        else if (parent.AmOwner && WaveCannonJackal.WaveCannonJackalCanSeeBullet)
-            ShowPositionArrow(bullet);
-        else
-            ClearPositionArrow();
     }
 
-    private void ShowPositionArrow(ExPlayerControl target)
-    {
-        if (Camera.main == null)
-        {
-            ClearPositionArrow();
-            return;
-        }
-        if (_positionArrow?.arrow == null)
-            _positionArrow = new Arrow(Jackal.Instance.RoleColor);
-        _positionArrow.Update(target.transform.position);
-    }
+    internal static PlayerArrowsAbility CreatePositionArrows()
+        => new PlayerArrowsAbility(GetPositionTargets, (_) => Jackal.Instance.RoleColor);
 
-    private void ClearPositionArrow()
+    private static IEnumerable<ExPlayerControl> GetPositionTargets()
     {
-        if (_positionArrow?.arrow != null)
-            UnityEngine.Object.Destroy(_positionArrow.arrow);
-        _positionArrow = null;
+        var viewer = ExPlayerControl.LocalPlayer;
+        if (viewer?.Player == null || viewer.IsDead() || Camera.main == null) yield break;
+
+        if (viewer.Role == RoleId.Bullet && WaveCannonJackal.WaveCannonJackalBulletCanSeeParent)
+        {
+            var parent = viewer.GetAbility<BulletAbility>()?.ParentPlayer;
+            if (parent != null && parent.IsAlive()) yield return parent;
+            yield break;
+        }
+
+        if (viewer.Role != RoleId.WaveCannonJackal || !WaveCannonJackal.WaveCannonJackalCanSeeBullet) yield break;
+        foreach (var bullet in ExPlayerControl.ExPlayerControls)
+        {
+            if (bullet?.Player != null && bullet.Role == RoleId.Bullet && bullet.IsAlive() &&
+                bullet.GetAbility<BulletAbility>()?.ParentPlayer == viewer)
+                yield return bullet;
+        }
     }
     private void OnMeetingStart(MeetingStartEventData data) => Unload();
 
