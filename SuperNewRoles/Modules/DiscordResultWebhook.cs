@@ -16,7 +16,7 @@ internal static class DiscordResultWebhook
 {
     private static bool pending;
     private static string destination;
-    internal static bool Configured => ValidUrl(ConfigRoles.DiscordWebhookUrl.Value);
+    internal static bool Configured => ValidUrl(ConfigRoles.DiscordWebhookUrl?.Value);
 
     internal static bool ValidUrl(string url) => url != null && url.Length <= 512 &&
         Regex.IsMatch(url, @"\Ahttps://discord\.com/api/webhooks/[0-9]+/[a-zA-Z0-9_-]+\z");
@@ -70,7 +70,17 @@ internal static class DiscordResultWebhook
         try
         {
             var url = TakeDestination(ConfigRoles.SendDiscordResults.Value, ConfigRoles.DiscordWebhookUrl.Value);
-            if (url == null || result == null || result.IsHaison || AdditionalTempData.playerRoles.Count == 0) return;
+            if (url == null)
+            {
+                Logger.Info("Result skipped: no eligible host destination or settings changed", "Discord");
+                return;
+            }
+            if (result == null || result.IsHaison || AdditionalTempData.playerRoles.Count == 0)
+            {
+                Logger.Warning($"Result skipped: result={result != null}, disbanded={result?.IsHaison}, players={AdditionalTempData.playerRoles.Count}", "Discord");
+                return;
+            }
+            Logger.Info($"Rendering results for {AdditionalTempData.playerRoles.Count} players", "Discord");
 
             string title = ResultTitle(result.UpperText, result.additionalWinTexts,
                 result.IndependentAdditionalWinText, result.winText);
@@ -85,7 +95,7 @@ internal static class DiscordResultWebhook
                 if (ghost.Length > 0) roles += $" [{ghost}]";
                 if (modifiers.Length > 0) roles += " " + modifiers;
                 bool winner = result.winners.Contains((byte)p.PlayerId);
-                string status = Plain(Translate("FinalStatus." + p.Status));
+                string status = Plain(ModTranslation.GetString("FinalStatus." + p.Status));
                 rows.Add(new(winner, PlayerName(p.PlayerName), roles, status));
                 message.Append('\n').Append(Row(winner, p.PlayerName, roles, status));
             }
@@ -114,9 +124,6 @@ internal static class DiscordResultWebhook
         return (string.Join(" & ", winners) + " " + Plain(suffix)).Trim();
     }
 
-    private static string Translate(string key) =>
-        ModTranslation.TryGetString(key, out var value) && !string.IsNullOrWhiteSpace(value) ? value : key;
-
     private static string History<T>(List<T> history, T current) where T : struct, Enum
     {
         if (history == null || history.Count == 0) history = new() { current };
@@ -134,19 +141,6 @@ internal static class DiscordResultWebhook
         return history.Count == 1 ? states.First() : $"({string.Join(" → ", states)})";
     }
 
-    // 過去の役職や切断者でも、現在のプレイヤー状態を参照せずに表示する。
-    internal static string ModifierSymbol(ModifierRoleId id) => id switch
-    {
-        ModifierRoleId.ModifierGuesser => "⊕",
-        ModifierRoleId.Lovers => "♥",
-        ModifierRoleId.RulerModifier => "†",
-        ModifierRoleId.JumboModifier => "Ⓙ",
-        ModifierRoleId.ModifierSpelunker => "⚠",
-        ModifierRoleId.ModifierHawk => "Φ",
-        ModifierRoleId.ModifierHauntedWolf => "狼",
-        _ => null
-    };
-
     private static string RoleLabel<T>(T id, Color? overrideColor = null) where T : struct, Enum
     {
         Color color = id switch
@@ -156,8 +150,8 @@ internal static class DiscordResultWebhook
             ModifierRoleId m when CustomRoleManager.TryGetModifierById(m, out var modifier) => modifier.RoleColor,
             _ => Color.white
         };
-        var label = id is ModifierRoleId modifierId ? ModifierSymbol(modifierId) : null;
-        label ??= Plain(Translate(id.ToString() == "ModifierMadmate" ? "Madmate" : id.ToString()));
+        var label = id is ModifierRoleId modifierId ? CustomRoleManager.GetModifierById(modifierId)?.ModifierSymbol : null;
+        label ??= Plain(ModTranslation.GetString(id.ToString() == "ModifierMadmate" ? "Madmate" : id.ToString()));
         return $"<color=#{ColorUtility.ToHtmlStringRGB(DiscordResultImage.Readable(overrideColor ?? color))}>{label}</color>";
     }
 
@@ -204,9 +198,12 @@ internal static class DiscordResultWebhook
     {
         try
         {
+            Logger.Info(png is { Length: > 0 } ? $"Posting image ({png.Length} bytes)" : "Posting text fallback", "Discord");
             using var payload = Payload(message, png);
             using var response = await Client.Value.PostAsync(url + "?wait=true", payload);
-            if (!response.IsSuccessStatusCode)
+            if (response.IsSuccessStatusCode)
+                Logger.Info($"Result posted (HTTP {(int)response.StatusCode})", "Discord");
+            else
                 Logger.Warning($"Discord result HTTP {(int)response.StatusCode}", "Discord");
         }
         catch (Exception ex)

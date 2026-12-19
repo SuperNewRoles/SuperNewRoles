@@ -32,7 +32,8 @@ class ModifierHawk : ModifierBase<ModifierHawk>
     public override bool AssignFilter => true;
     public override bool UseTeamSpecificAssignment => true;
 
-    public override Func<ExPlayerControl, string> ModifierMark => (player) => "{0}" + ModHelpers.Cs(RoleColor, "<size=80%>Φ</size>");
+    public override string ModifierSymbol => "Φ";
+    public override Func<ExPlayerControl, string> ModifierMark => (player) => "{0}" + ModHelpers.Cs(RoleColor, $"<size=80%>{ModifierSymbol}</size>");
 
 
     [CustomOptionFloat("ModifierHawkCoolTime", 2.5f, 120f, 2.5f, 30f, translationName: "CoolTime")]

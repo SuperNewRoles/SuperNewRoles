@@ -38,7 +38,7 @@ class ModifierSpelunker : ModifierBase<ModifierSpelunker>
     public override bool AssignFilter => true;
     public override bool UseTeamSpecificAssignment => true;
 
-    public override Func<ExPlayerControl, string> ModifierMark => (player) => "{0}" + ModHelpers.Cs(RoleColor, "⚠");
+    public override string ModifierSymbol => "⚠";
 
     public override RoleId[] DoNotAssignRoles => [RoleId.Spelunker];
 

@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 using AmongUs.GameOptions;
 using BepInEx.Unity.IL2CPP.Utils.Collections;
 using HarmonyLib;
@@ -94,10 +93,47 @@ public static class TaskmasterPatch
     private const float MinigameCloseDelaySeconds = 0.1f;
     private const float MovementRestoreDelaySeconds = 0.35f;
 
-    public static void Postfix(Console __instance)
+    // 通信妨害の即時修理では TuneRadioMinigame.Begin でループ音を開始させない。
+    [HarmonyPriority(Priority.Last)]
+    public static bool Prefix(Console __instance, bool __runOriginal, out PlayerTask __state)
     {
-        if (ExPlayerControl.LocalPlayer.Role != RoleId.Taskmaster) return;
-        TaskTypes taskType = __instance.TaskTypes.FirstOrDefault();
+        __state = null;
+        if (!__runOriginal) return false;
+        var local = ExPlayerControl.LocalPlayer;
+        if (local?.Role != RoleId.Taskmaster) return true;
+
+        var player = PlayerControl.LocalPlayer;
+        __instance.CanUse(player.Data, out bool canUse, out _);
+        if (!canUse) return true;
+
+        // 兼用端末では Console.Use と同じ未完了タスクを選び、修理後に別のタスクを拾わない。
+        var task = __instance.FindTask(player);
+        if (!task) return true;
+        if (task.TaskType != TaskTypes.FixComms)
+        {
+            __state = task;
+            return true;
+        }
+        if (local.TryGetAbility<SabotageCanUseAbility>(out var restriction) &&
+            !restriction.TryUse(TaskTypes.FixComms)) return false;
+        if (!Taskmaster.CanFixSabotageInstantly(TaskTypes.FixComms)) return true;
+
+        try
+        {
+            ModHelpers.RpcFixingSabotage(TaskTypes.FixComms);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning($"Taskmaster instant comms repair failed; using vanilla console: {ex}", "Taskmaster");
+            return true;
+        }
+    }
+
+    public static void Postfix(PlayerTask __state, bool __runOriginal)
+    {
+        if (!__runOriginal || !__state || __state.IsComplete) return;
+        TaskTypes taskType = __state.TaskType;
         if (ModHelpers.IsSabotage(taskType))
         {
             if (!Taskmaster.CanFixSabotageInstantly(taskType)) return;
@@ -105,7 +141,7 @@ public static class TaskmasterPatch
             return;
         }
 
-        NormalPlayerTask task = __instance.FindTask(ExPlayerControl.LocalPlayer)?.TryCast<NormalPlayerTask>();
+        NormalPlayerTask task = __state.TryCast<NormalPlayerTask>();
         if (task != null)
             UseConsoleInstantly(() => AdvanceTask(task));
     }

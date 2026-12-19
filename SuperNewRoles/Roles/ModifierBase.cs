@@ -27,7 +27,9 @@ internal abstract class ModifierBase<T> : BaseSingleton<T>, IModifierBase where 
     public abstract WinnerTeamType WinnerTeam { get; }
     public abstract RoleTag[] RoleTags { get; }
     public abstract short IntroNum { get; }
-    public abstract Func<ExPlayerControl, string> ModifierMark { get; }
+    // 切断者や過去の役職履歴にも使用できる、プレイヤーに依存しない記号。
+    public virtual string ModifierSymbol => null;
+    public virtual Func<ExPlayerControl, string> ModifierMark => _ => "{0}" + ModHelpers.Cs(RoleColor, ModifierSymbol);
     public virtual RoleId[] RelatedRoleIds { get; } = [];
     public virtual bool HiddenOption { get; } = false;
     public virtual bool AssignFilter { get; } = false;
@@ -57,6 +59,7 @@ public interface IModifierBase : IRoleInformation
     public RoleTag[] RoleTags { get; }
     public short IntroNum { get; }
     public bool IsVanillaRole => QuoteMod == QuoteMod.Vanilla;
+    public string ModifierSymbol { get; }
     public Func<ExPlayerControl, string> ModifierMark { get; }
     public bool HiddenOption { get; }
     public bool AssignFilter { get; }

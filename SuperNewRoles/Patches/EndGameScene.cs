@@ -640,6 +640,9 @@ public static class OnGameEndPatch
     {
         // エンドゲームの結果からゲームオーバー理由を一時データに保存します。
         AdditionalTempData.gameOverReason = endGameResult.GameOverReason;
+        Logger.Info($"Match ended: host={AmongUsClient.Instance.AmHost}, mode={AmongUsClient.Instance.NetworkMode}, " +
+            $"reason={endGameResult.GameOverReason}, enabled={ConfigRoles.SendDiscordResults?.Value}, " +
+            $"configured={DiscordResultWebhook.Configured}", "Discord");
         DiscordResultWebhook.CaptureHost(AmongUsClient.Instance.AmHost,
             AmongUsClient.Instance.NetworkMode == NetworkModes.FreePlay,
             endGameResult.GameOverReason == (GameOverReason)CustomGameOverReason.Haison,

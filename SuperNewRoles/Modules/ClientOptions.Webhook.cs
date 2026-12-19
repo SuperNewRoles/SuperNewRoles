@@ -11,7 +11,8 @@ namespace SuperNewRoles.Modules;
 public static partial class ClientOptions
 {
     private static GameObject _webhookEditor;
-    private static string _webhookDraft;
+    private static TextBoxTMP _webhookInput;
+    private static bool _closingWebhook;
     internal static bool WebhookEditorOpen => _webhookEditor != null && _webhookEditor.activeInHierarchy;
 
     private static void OpenWebhookEditor()
@@ -28,7 +29,7 @@ public static partial class ClientOptions
         _webhookEditor = new GameObject("WebhookEditor");
         _webhookEditor.transform.SetParent(_dialogObject.transform, false);
         _webhookEditor.transform.localPosition = new Vector3(0, 0, -4);
-        _webhookDraft = null;
+        _closingWebhook = false;
 
         SpriteRenderer Panel(string name, float y, float z, Vector2 size, Color color, UnityAction click)
         {
@@ -45,11 +46,13 @@ public static partial class ClientOptions
         TextMeshPro Label(string name, string value, float y, float size)
         {
             var label = new GameObject(name).AddComponent<TextMeshPro>();
+            label.gameObject.layer = background.gameObject.layer;
+            label.sortingOrder = 1;
             label.transform.SetParent(_webhookEditor.transform, false);
             label.transform.localPosition = new Vector3(0, y, -0.3f);
             label.rectTransform.sizeDelta = new Vector2(7.2f, 0.56f);
             label.font = template.font;
-            label.fontSharedMaterial = template.fontSharedMaterial;
+            label.fontSharedMaterial = GetOrCreateUnmaskedTextMaterial(template.fontSharedMaterial);
             label.alignment = TextAlignmentOptions.Center;
             label.enableAutoSizing = true;
             label.fontSizeMin = 1.2f;
@@ -75,35 +78,58 @@ public static partial class ClientOptions
         }
 
         Panel("Backdrop", 0, 1, new(BackdropWidth, BackdropHeight), new Color(0, 0, 0, BackdropAlpha), (UnityAction)CloseWebhookEditor);
-        bool focused = false;
-        SpriteRenderer input = null;
-        void Focus(bool active)
-        {
-            focused = active;
-            input.color = active ? HoverColor : Color.white;
-        }
-        Panel("Panel", 0, 0.5f, new(8.2f, 4.3f), Color.white, (UnityAction)(() => Focus(false)));
+        Panel("Panel", 0, 0.5f, new(8.2f, 4.3f), Color.white, null);
         Label("Title", "Discord Webhook URL", 1.52f, 4f);
         Label("Hint", ModTranslation.GetString("ClientOptions.WebhookHint"), 0.92f, 2.5f);
-        var field = Label("MaskedUrl", "", 0.2f, 2.65f);
-        var note = Label("Notice", ModTranslation.GetString("ClientOptions.WebhookNotice"), -0.53f, 2.1f);
-
-        void Paste()
+        var saved = DiscordResultWebhook.MaskedUrl(ConfigRoles.DiscordWebhookUrl.Value);
+        var field = Label("MaskedUrl", saved, 0.2f, 2.65f);
+        var notice = ModTranslation.GetString("ClientOptions.WebhookNotice",
+            ModTranslation.GetString("ClientOptions.SendDiscordResults"));
+        var note = Label("Notice", notice, -0.53f, 2.1f);
+        var input = Panel("PasteField", 0.2f, 0, new(7.4f, 0.78f), Color.white, null);
+        var box = _webhookInput = input.gameObject.AddComponent<TextBoxTMP>();
+        // 保存済みのトークンをキーボードに渡さず、入力中も表示は識別用の末尾だけにする。
+        box.outputText = Label("InputBuffer", "", 0.2f, 2.65f);
+        box.outputText.color = Color.clear;
+        box.text = "";
+        box.Hidden = true;
+        box.AllowPaste = true;
+        box.AllowSymbols = true; // URLの「:」「/」
+        box.AllowEmail = true;   // トークンの「_」
+        box.characterLimit = 513;
+        box.OnEnter = new();
+        box.OnChange = new();
+        box.OnFocus = new();
+        box.OnFocusLost = new();
+        bool hovering = false;
+        void UpdateField()
         {
-            if (!focused) return;
-            var url = GUIUtility.systemCopyBuffer?.Trim();
-            _webhookDraft = DiscordResultWebhook.ValidUrl(url) ? url : null;
-            // URL自体は描画せず、送信先の識別用にWebhook IDの末尾だけを表示する。
-            field.text = DiscordResultWebhook.MaskedUrl(_webhookDraft);
-            note.text = ModTranslation.GetString(_webhookDraft == null ? "ClientOptions.InvalidWebhook" : "ClientOptions.WebhookNotice");
-            note.color = _webhookDraft == null ? new Color32(255, 120, 120, 255) : Color.white;
+            input.color = hovering || box.hasFocus ? HoverColor : Color.white;
+            string draft = box.text.Trim();
+            bool invalid = draft.Length > 0 && !DiscordResultWebhook.ValidUrl(draft);
+            field.text = draft.Length == 0 ? (box.hasFocus ? "" : saved) :
+                invalid ? "********" : DiscordResultWebhook.MaskedUrl(draft);
+            note.text = invalid ? ModTranslation.GetString("ClientOptions.InvalidWebhook") : notice;
+            note.color = invalid ? new Color32(255, 120, 120, 255) : Color.white;
         }
-
-        input = Panel("PasteField", 0.2f, 0, new(7.4f, 0.78f), Color.white, (UnityAction)(() => Focus(true)));
+        box.OnChange.AddListener((UnityAction)UpdateField);
+        box.OnFocus.AddListener((UnityAction)UpdateField);
+        box.OnFocusLost.AddListener((UnityAction)UpdateField);
+        var button = input.GetComponent<PassiveButton>();
+        button.OnClick.AddListener((UnityAction)(() => { box.GiveFocus(); UpdateField(); }));
+        button.OnMouseOver.AddListener((UnityAction)(() => { hovering = true; UpdateField(); }));
+        button.OnMouseOut.AddListener((UnityAction)(() => { hovering = false; UpdateField(); }));
         Button("ClientOptions.WebhookCancel", -1.9f, CloseWebhookEditor);
         Button("ClientOptions.WebhookSave", 1.9f, () =>
         {
-            if (!DiscordResultWebhook.SaveUrl(_webhookDraft))
+            if (_closingWebhook) return;
+            var draft = box.text.Trim();
+            if (draft.Length == 0 && saved.Length > 0)
+            {
+                CloseWebhookEditor();
+                return;
+            }
+            if (!DiscordResultWebhook.SaveUrl(draft))
             {
                 note.text = ModTranslation.GetString("ClientOptions.InvalidWebhook");
                 note.color = new Color32(255, 120, 120, 255);
@@ -114,27 +140,36 @@ public static partial class ClientOptions
         });
         _menuObject.SetActive(false);
         DisableSpriteMasksTemporarily();
-        _animationOwner.StartCoroutine(WatchWebhookInput(_webhookEditor, Paste).WrapToIl2Cpp());
+        _animationOwner.StartCoroutine(AnimateWebhookEditor(_webhookEditor).WrapToIl2Cpp());
     }
 
-    private static IEnumerator WatchWebhookInput(GameObject editor, Action paste)
+    private static IEnumerator AnimateWebhookEditor(GameObject editor)
     {
+        float progress = 0;
         while (editor != null && editor == _webhookEditor && editor.activeInHierarchy)
         {
-            if (Input.GetKeyDown(KeyCode.Escape))
+            if (Input.GetKeyDown(KeyCode.Escape)) CloseWebhookEditor();
+            progress = Mathf.MoveTowards(progress, _closingWebhook ? 0 : 1, Time.unscaledDeltaTime / DialogAnimationDuration);
+            editor.transform.localScale = Vector3.one * Mathf.SmoothStep(0, 1, progress);
+            if (_closingWebhook && progress == 0)
             {
-                CloseWebhookEditor();
+                DestroyWebhookEditor();
                 yield break;
             }
-            if ((Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) && Input.GetKeyDown(KeyCode.V))
-                paste();
             yield return null;
         }
     }
 
     private static void CloseWebhookEditor()
     {
-        _webhookDraft = null;
+        _closingWebhook = true;
+        if (_webhookInput != null) _webhookInput.LoseFocus();
+    }
+
+    private static void DestroyWebhookEditor()
+    {
+        if (_webhookInput != null) _webhookInput.LoseFocus();
+        _webhookInput = null;
         if (_webhookEditor == null) return;
         _webhookEditor.SetActive(false);
         GameObject.Destroy(_webhookEditor);

@@ -69,28 +69,30 @@ public static class DynamicLobbies
 
     public static string LobbyLimitChange(string command)
     {
-        if (!int.TryParse(command[4..], out LobbyLimit))
-        {
+        if (command == null || command.Length <= 4 || !int.TryParse(command[4..], out int requestedLimit))
             return "使い方\n/mp {最大人数}";
-        }
-        else
+
+        var manager = GameManager.Instance;
+        var options = manager == null ? null : manager.LogicOptions?.currentGameOptions;
+        if (options == null)
+            return "ロビーの準備が完了してからもう一度お試しください。";
+
+        if (!ModHelpers.IsCustomServer())
+            requestedLimit = Mathf.Clamp(requestedLimit, 4, 15);
+        else if (requestedLimit <= 0)
+            return "使い方\n/mp {最大人数}";
+        if (requestedLimit == options.MaxPlayers)
         {
-            if (!ModHelpers.IsCustomServer())
-            {
-                LobbyLimit = Mathf.Clamp(LobbyLimit, 4, 15);
-            }
-            if (LobbyLimit != GameManager.Instance.LogicOptions.currentGameOptions.MaxPlayers)
-            {
-                GameManager.Instance.LogicOptions.currentGameOptions.SetInt(Int32OptionNames.MaxPlayers, LobbyLimit);
-                FastDestroyableSingleton<GameStartManager>.Instance.LastPlayerCount = LobbyLimit;
-                RpcSyncOption(GameManager.Instance.LogicOptions.currentGameOptions);
-                return $"ロビーの最大人数を{LobbyLimit}人に変更しました！";
-            }
-            else
-            {
-                return $"プレイヤー最小人数は {LobbyLimit}です。";
-            }
+            LobbyLimit = requestedLimit;
+            return $"ロビーの最大人数は既に{requestedLimit}人です。";
         }
+
+        options.SetInt(Int32OptionNames.MaxPlayers, requestedLimit);
+        LobbyLimit = options.MaxPlayers;
+        if (DestroyableSingleton<GameStartManager>.InstanceExists)
+            GameStartManager.Instance.LastPlayerCount = LobbyLimit;
+        RpcSyncOption(options);
+        return $"ロビーの最大人数を{LobbyLimit}人に変更しました！";
     }
 
     public static void RpcSyncOption(IGameOptions options)

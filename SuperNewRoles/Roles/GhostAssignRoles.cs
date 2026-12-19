@@ -104,13 +104,18 @@ public class GhostAssignRole
             return;
         }
 
+        ReleaseGhostRole(recipient, incoming);
+    }
+
+    internal static void ReleaseGhostRole(ExPlayerControl recipient, GhostRoleId released)
+    {
         recipient.SetGhostRole(GhostRoleId.None);
-        if (incoming == GhostRoleId.None || !AmongUsClient.Instance.AmHost ||
-            !GhostRolePlayerNum.TryGetValue(incoming, out int assigned) || assigned <= 0)
+        if (released == GhostRoleId.None || !AmongUsClient.Instance.AmHost ||
+            !GhostRolePlayerNum.TryGetValue(released, out int assigned) || assigned <= 0)
             return;
 
-        GhostRolePlayerNum[incoming] = assigned - 1;
-        switch (CustomRoleManager.GetGhostRoleById(incoming).AssignedTeam)
+        GhostRolePlayerNum[released] = assigned - 1;
+        switch (CustomRoleManager.GetGhostRoleById(released).AssignedTeam)
         {
             case AssignedTeamType.Impostor: ImpostorGhostRolePlayerNum++; break;
             case AssignedTeamType.Neutral: NeutralGhostRolePlayerNum++; break;

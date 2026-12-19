@@ -31,6 +31,17 @@ public class SluggerAbility : CustomButtonBase, IButtonEffect
     private const float AudioMaxDistance = 5f;
     private const float AudioMinDistance = 1f;
 
+    // 全10コマのうち振り始めの4コマをチャージ時間に含める。
+    private const int AttackFrameRate = 25;
+    private const float SwingLead = 4f / AttackFrameRate;
+    private float swingAt;
+    private bool swingPending;
+    private CustomPlayerAnimationSimple swingAnimation;
+    private readonly Dictionary<byte, (Vector2 position, Vector2 step, Vector2 previous)> movement = new();
+
+    private static float HalfPing => AmongUsClient.Instance == null ? 0f :
+        Mathf.Clamp(AmongUsClient.Instance.Ping * 0.0005f, 0f, SluggerPrediction.MaxTime);
+
     public SluggerAbility(float coolTime, float chargeTime, bool isMultiKill, bool isSyncKillCoolTime, bool canKillWhileCharging)
     {
         DefaultTimer = coolTime;
@@ -51,6 +62,7 @@ public class SluggerAbility : CustomButtonBase, IButtonEffect
         base.AttachToAlls();
         SubscribeWithAbility(MeetingStartEvent.Instance, OnMeetingStart);
         SubscribeWithAbility(DieEvent.Instance, OnDie);
+        SubscribeWithAbility(FixedUpdateEvent.Instance, UpdateSwing);
         if (!canKillWhileCharging)
         {
             _killableAbility = new KillableAbility(() => !isEffectActive);
@@ -65,10 +77,8 @@ public class SluggerAbility : CustomButtonBase, IButtonEffect
     }
     public override void OnClick()
     {
-        // チャージ開始アニメーション
-        var localPlayer = ExPlayerControl.LocalPlayer;
-        PlayChargeAnimation(localPlayer.Player);
-        RpcSluggerChargeStart();
+        movement.Clear();
+        RpcSluggerChargeStart(EffectDuration, HalfPing);
     }
 
     private void OnMeetingStart(MeetingStartEventData _)
@@ -96,7 +106,6 @@ public class SluggerAbility : CustomButtonBase, IButtonEffect
     private void CancelCharge()
     {
         RpcSluggerChargeStop();
-        CleanupChargeEffects(cancelEffect: true);
         if (actionButton != null)
             actionButton.cooldownTimerText.color = Palette.EnabledColor;
     }
@@ -105,10 +114,14 @@ public class SluggerAbility : CustomButtonBase, IButtonEffect
     {
         if (cancelEffect)
         {
+            if (swingAnimation != null)
+                GameObject.Destroy(swingAnimation.gameObject);
+            swingAnimation = null;
             isEffectActive = false;
             EffectTimer = 0f;
         }
 
+        swingPending = false;
         if (_chargeAnimation != null)
         {
             GameObject.Destroy(_chargeAnimation.gameObject);
@@ -146,34 +159,71 @@ public class SluggerAbility : CustomButtonBase, IButtonEffect
         }
     }
 
-    private float PlayAttackAnimation(PlayerControl player)
+    private void PlayAttackAnimation(PlayerControl player)
     {
-        // 攻撃アニメーション（8フレーム、1回再生）
+        // 攻撃アニメーション（10フレーム、1回再生）
         var sprites = CustomPlayerAnimationSimple.GetSprites("harisen_{0}.png", 1, 10, zeroPadding: 3);
         var option = new CustomPlayerAnimationSimpleOption(
             Sprites: sprites,
             PlayerFlipX: true,
             IsLoop: false,
-            frameRate: 25,
+            frameRate: AttackFrameRate,
             Adaptive: false,
             DestroyOnMeeting: true,
             localScale: Vector3.one * 0.6f,
             UpdatePlayerFlipX: false
         );
-        CustomPlayerAnimationSimple.Spawn(player, option);
-        PlaySpatialOneShot(player, AssetManager.GetAsset<AudioClip>("Slugger_Hit.mp3"));
+        swingAnimation = CustomPlayerAnimationSimple.Spawn(player, option);
+    }
 
-        return option.frameRate > 0 ? (sprites.Length / (float)option.frameRate) : 0f;
+    private void UpdateSwing()
+    {
+        if (Player.AmOwner && isEffectActive && EffectTimer <= SwingLead + SluggerPrediction.MaxTime)
+        {
+            // リモートの物理速度は補間中に実際の移動量と異なるため、直近2区間の移動を使う。
+            foreach (var p in ExPlayerControl.ExPlayerControls)
+            {
+                if (p?.Player == null || p.AmOwner || p.IsDead()) continue;
+                var position = p.Player.GetTruePosition();
+                var delta = movement.TryGetValue(p.PlayerId, out var last) ? position - last.position : Vector2.zero;
+                movement[p.PlayerId] = (position, delta, last.step);
+            }
+        }
+        if (!swingPending || MeetingHud.Instance != null || Player.IsDead()) return;
+        if (Player.AmOwner ? !isEffectActive || EffectTimer > SwingLead : Time.time < swingAt) return;
+        StartSwing();
+    }
+
+    private void StartSwing()
+    {
+        if (!swingPending) return;
+        CleanupChargeEffects(cancelEffect: false);
+        PlayAttackAnimation(Player.Player);
+    }
+
+    private Vector2 PredictOffset(PlayerControl target)
+    {
+        if (target.inVent || !movement.TryGetValue(target.PlayerId, out var sample)) return Vector2.zero;
+        var current = target.GetTruePosition();
+        var extra = current - sample.position;
+        var scale = SluggerPrediction.Scale(sample.previous.x, sample.previous.y, sample.step.x, sample.step.y,
+            extra.x, extra.y, Time.fixedDeltaTime, HalfPing);
+        var offset = sample.step * scale;
+        if (offset.sqrMagnitude == 0f || PhysicsHelpers.AnyNonTriggersBetween(
+                current, offset.normalized, offset.magnitude, Constants.ShipAndObjectsMask))
+            return Vector2.zero;
+        return offset;
     }
 
     private void OnChargeComplete()
     {
         var localPlayer = ExPlayerControl.LocalPlayer;
-        RpcSluggerChargeStop();
-        CleanupChargeEffects(cancelEffect: false);
-
-        // 攻撃アニメーション（ローカル即時 + 他クライアントへ同期）
-        var attackDuration = PlayAttackAnimation(localPlayer.Player);
+        if (localPlayer != Player || Player.IsDead() || MeetingHud.Instance != null)
+        {
+            CleanupChargeEffects(cancelEffect: true);
+            return;
+        }
+        // 低フレームレートで予備動作を飛び越えた場合も一度だけ再生する。
         RpcSluggerAttackAnimation();
         // 範囲内のターゲットを取得
         List<ExPlayerControl> targets = new();
@@ -182,15 +232,15 @@ public class SluggerAbility : CustomButtonBase, IButtonEffect
         {
             foreach (var player in ExPlayerControl.ExPlayerControls)
             {
-                if (player.PlayerId == localPlayer.PlayerId) continue;
-                if (player.IsDead()) continue;
-                if (Vector2.Distance(localPlayer.Player.transform.position, player.Player.transform.position) > killRadius) continue;
+                if (player?.Player == null || player.PlayerId == localPlayer.PlayerId || player.IsDead()) continue;
+                var position = (Vector2)player.Player.transform.position + PredictOffset(player.Player);
+                if (Vector2.Distance(localPlayer.Player.transform.position, position) > killRadius) continue;
                 targets.Add(player);
             }
         }
         else
         {
-            var target = TargetCustomButtonBase.SetTarget(onlyCrewmates: false, targetPlayersInVents: false);
+            var target = TargetCustomButtonBase.SetTarget(onlyCrewmates: false, targetPlayersInVents: false, positionOffset: PredictOffset);
             if (target != null)
             {
                 ExPlayerControl exTarget = target;
@@ -202,7 +252,7 @@ public class SluggerAbility : CustomButtonBase, IButtonEffect
         RpcSluggerKill(targets);
 
         // キルクール同期は「ハリセンを振り終わった瞬間」に合わせる
-        if (isSyncKillCoolTime && localPlayer != null && localPlayer.AmOwner)
+        if (isSyncKillCoolTime && localPlayer.AmOwner)
         {
             // チャージ中キル不可の場合、この時点では通常キルボタンがまだ非表示のため、
             // 表示状態を確認する ResetKillCooldown ではなく通常キルタイマーを直接更新する。
@@ -217,23 +267,24 @@ public class SluggerAbility : CustomButtonBase, IButtonEffect
     [CustomRPC]
     public void RpcSluggerAttackAnimation()
     {
-        // オーナー(本人)は既にローカルで再生しているため二重再生を避ける
-        if (Player.AmOwner) return;
-        PlayAttackAnimation(Player.Player);
+        if (MeetingHud.Instance != null || Player.IsDead()) return;
+        StartSwing();
+        PlaySpatialOneShot(Player.Player, AssetManager.GetAsset<AudioClip>("Slugger_Hit.mp3"));
     }
 
     [CustomRPC]
-    public void RpcSluggerChargeStart()
+    public void RpcSluggerChargeStart(float duration, float senderHalfPing)
     {
-        // オーナー(本人)は既にローカルで再生しているため二重再生を避ける
-        if (Player.AmOwner) return;
+        if (MeetingHud.Instance != null || Player.IsDead()) return;
         PlayChargeAnimation(Player.Player);
+        swingPending = true;
+        swingAt = Time.time + Mathf.Max(0f, duration - SwingLead - senderHalfPing - HalfPing);
     }
 
     [CustomRPC]
     public void RpcSluggerChargeStop()
     {
-        CleanupChargeEffects(cancelEffect: false);
+        CleanupChargeEffects(cancelEffect: true);
     }
 
     [CustomRPC]
@@ -241,6 +292,7 @@ public class SluggerAbility : CustomButtonBase, IButtonEffect
     {
         foreach (var target in targets)
         {
+            if (target?.Player == null || target.IsDead()) continue;
             target.CustomDeath(CustomDeathType.SluggerSlug, source: Player);
             // CustomDeathで死亡していない場合があるので、実際に死亡していない場合は除外
             if (target.IsDead())
@@ -263,5 +315,33 @@ public class SluggerAbility : CustomButtonBase, IButtonEffect
         var audioSource = attenuatedAudio.GetComponent<AudioSource>();
         audioSource.Play();
         UnityEngine.Object.Destroy(audioObject, clip.length + 0.1f);
+    }
+}
+
+internal static class SluggerPrediction
+{
+    internal const float MaxTime = 0.1f;
+    private const float MaxDistance = 0.25f;
+
+    // 直近の物理更新2回と、最後の更新から攻撃確定までの移動を比較する。
+    // 戻り値は直近1ステップの移動ベクトルに掛ける倍率。
+    internal static float Scale(float prevX, float prevY, float x, float y,
+        float extraX, float extraY, float stepTime, float halfPing)
+    {
+        if (stepTime <= 0 || halfPing <= 0) return 0;
+        float previous = prevX * prevX + prevY * prevY;
+        float current = x * x + y * y;
+        float extra = extraX * extraX + extraY * extraY;
+        const float maxStep = MaxDistance * MaxDistance;
+        if (previous <= 0 || current <= 0 || previous > maxStep || current > maxStep || extra > maxStep)
+            return 0;
+
+        // 45度を超える方向転換・反転・急な速度変化では現在位置を優先する。
+        if (prevX * x + prevY * y < MathF.Sqrt(previous * current * 0.5f) ||
+            extraX * x + extraY * y < MathF.Sqrt(extra * current * 0.5f) ||
+            current > previous * 4f || previous > current * 4f)
+            return 0;
+
+        return MathF.Min(MathF.Min(halfPing, MaxTime) / stepTime, MaxDistance / MathF.Sqrt(current));
     }
 }

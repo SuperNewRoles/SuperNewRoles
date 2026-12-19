@@ -158,6 +158,9 @@ public class PusherAbility : TargetCustomButtonBase
     [CustomRPC]
     public void RpcPushPlayer(ExPlayerControl source, ExPlayerControl target, bool isLadder, int targetPositionDetailIndex)
     {
+        if (source == null || target == null || target.IsDead())
+            return;
+
         Ladder targetLadder = isLadder ? ShipStatus.Instance.Ladders.FirstOrDefault(x => x.Id == (byte)targetPositionDetailIndex) : null;
         if (isLadder ? targetLadder == null : PusherPushPositions[GameManager.Instance.LogicOptions.MapId].Length <= targetPositionDetailIndex)
             throw new Exception($"TargetPositionDetailIndex is out of range, IsLadder:{isLadder}, Id:{targetPositionDetailIndex}");
@@ -173,9 +176,6 @@ public class PusherAbility : TargetCustomButtonBase
             pushPosition = pushPositionDetail.PushPosition;
             pushTarget = pushPositionDetail.PushTarget;
         }
-
-        if (source == null || target == null)
-            return;
 
         var cat = target.GetAbility<SchrodingersCatAbility>();
         bool wasUnobserved = cat?.CurrentTeam == SchrodingersCatTeam.SchrodingersCat;
@@ -216,7 +216,8 @@ public class PusherAbility : TargetCustomButtonBase
         PushedPlayerDeadbody pushedPlayerDeadbody = new GameObject("PushedPlayerDeadBody").AddComponent<PushedPlayerDeadbody>();
         pushedPlayerDeadbody.Init(source, target, pushTarget, deadBody, deadBodyPosition);
 
-        if (_revengeRole)
+        // 通常の追放と同じく、道連れ先の抽選と通知は対象者の端末だけで行う。
+        if (_revengeRole && target.AmOwner)
         {
             foreach (var ability in target.GetAbilities<RevengeExileAbility>())
             {

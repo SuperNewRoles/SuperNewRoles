@@ -39,10 +39,11 @@ public class DiscordResultTests
     public void ModifierSymbolsPreserveChangesAndRemoval()
     {
         const ModifierRoleId guesser = ModifierRoleId.ModifierGuesser;
+        static string Symbol(ModifierRoleId id) => id == ModifierRoleId.Lovers ? "♥" : "⊕";
         const ModifierRoleId pair = guesser | ModifierRoleId.Lovers;
-        Assert.Equal("⊕", DiscordResultWebhook.ModifierHistory([], guesser, DiscordResultWebhook.ModifierSymbol));
+        Assert.Equal("⊕", DiscordResultWebhook.ModifierHistory([], guesser, Symbol));
         Assert.Equal("(⊕ → ⊕♥ → −)", DiscordResultWebhook.ModifierHistory(
-            [guesser, pair, ModifierRoleId.None], ModifierRoleId.None, DiscordResultWebhook.ModifierSymbol));
+            [guesser, pair, ModifierRoleId.None], ModifierRoleId.None, Symbol));
     }
 
     [Theory]

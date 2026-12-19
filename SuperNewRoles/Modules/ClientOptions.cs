@@ -232,7 +232,7 @@ public static partial class ClientOptions
 
     public static void CloseImmediate()
     {
-        CloseWebhookEditor();
+        DestroyWebhookEditor();
         StopDialogAnimation();
         _isClosing = false;
 
@@ -252,7 +252,7 @@ public static partial class ClientOptions
 
     public static void DestroyMenu()
     {
-        CloseWebhookEditor();
+        DestroyWebhookEditor();
         StopDialogAnimation();
         RestoreMainMenuScreenMask();
 
