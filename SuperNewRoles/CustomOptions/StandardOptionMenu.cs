@@ -22,13 +22,14 @@ public static class StandardOptionMenu
     private static bool presetRefreshPending;
     private static GameObject discardButton;
     private static int discardSource;
-    private static int discardTarget;
+    private static string discardOriginalLabel;
 
     private static void CancelDiscard()
     {
         if (discardButton != null)
-            UIHelper.SetText(discardButton, CustomOptionSaver.GetPresetName(discardTarget));
+            UIHelper.SetText(discardButton, discardOriginalLabel);
         discardButton = null;
+        discardOriginalLabel = null;
     }
 
     private enum PresetExportButtonState
@@ -478,9 +479,24 @@ public static class StandardOptionMenu
         float ySpacing = Constants.PresetButtonYSpacing;
 
         int index = 0;
-        var visiblePresets = new Dictionary<int, string>(CustomOptionSaver.PresetNames);
+        bool recovery = CustomOptionSaver.NeedsDirectoryRecovery;
+        var visiblePresets = recovery ? new Dictionary<int, string>() : new Dictionary<int, string>(CustomOptionSaver.PresetNames);
+        if (recovery)
+        {
+            try
+            {
+                foreach (int id in CustomOptionSaver.RecoveryCandidates())
+                    visiblePresets.Add(id, ModTranslation.GetString("PresetRecoverFrom", id + 1));
+                if (visiblePresets.Count == 0)
+                    ShowPresetFileError(ModTranslation.GetString("PresetRecoveryUnavailable"));
+            }
+            catch (System.Exception ex)
+            {
+                ShowPresetFileError(ex.Message);
+            }
+        }
         int current = CustomOptionSaver.CurrentPreset;
-        if (CustomOptionSaver.CurrentPresetFileExists())
+        if (!recovery && CustomOptionSaver.CurrentPresetFileExists())
             visiblePresets.TryAdd(current, CustomOptionSaver.GetPresetName(current));
         foreach (var preset in visiblePresets)
         {
@@ -500,11 +516,11 @@ public static class StandardOptionMenu
             presetButton.name = $"PresetButton_{preset.Key}";
 
             UIHelper.SetText(presetButton, preset.Value);
-            ConfigurePresetButton(presetButton, preset.Key);
+            ConfigurePresetButton(presetButton, preset.Key, preset.Value, recovery);
 
             // ゴミ箱ボタンの生成
             var trashButton = presetButton.transform.Find("TrashButton").gameObject;
-            bool named = CustomOptionSaver.PresetNames.ContainsKey(preset.Key);
+            bool named = !recovery && CustomOptionSaver.PresetNames.ContainsKey(preset.Key);
             if (named && CustomOptionSaver.PresetNames.Count > 1)
                 ConfigureTrashButton(trashButton, preset.Key, preset.Value);
             else
@@ -567,7 +583,7 @@ public static class StandardOptionMenu
         }
     }
 
-    private static void ConfigurePresetButton(GameObject buttonObj, int presetId)
+    private static void ConfigurePresetButton(GameObject buttonObj, int presetId, string label, bool recovery)
     {
         var passiveButton = buttonObj.AddComponent<PassiveButton>();
         passiveButton.Colliders = new Collider2D[] { buttonObj.GetComponent<BoxCollider2D>() };
@@ -578,9 +594,20 @@ public static class StandardOptionMenu
             Logger.Info($"Preset {presetId} selected");
             bool confirm = discardButton == buttonObj && discardSource == CustomOptionSaver.CurrentPreset;
             CancelDiscard();
+            if (recovery && !confirm)
+            {
+                discardButton = buttonObj;
+                discardSource = CustomOptionSaver.CurrentPreset;
+                discardOriginalLabel = label;
+                UIHelper.SetText(buttonObj, ModTranslation.GetString("PresetConfirmRecovery", presetId + 1));
+                ShowPresetFileError(ModTranslation.GetString("PresetRecoveryPrompt"));
+                return;
+            }
             bool conflict = false;
             string error;
-            bool loaded = confirm
+            bool loaded = recovery
+                ? CustomOptionSaver.TryRecoverDirectory(presetId, out error)
+                : confirm
                 ? CustomOptionSaver.ReloadPresetDiscardingEdits(presetId, out error)
                 : CustomOptionSaver.TrySwitchPreset(presetId, out error, out conflict);
             if (conflict)
@@ -594,7 +621,7 @@ public static class StandardOptionMenu
                 }
                 discardButton = buttonObj;
                 discardSource = CustomOptionSaver.CurrentPreset;
-                discardTarget = presetId;
+                discardOriginalLabel = CustomOptionSaver.GetPresetName(presetId);
                 UIHelper.SetText(buttonObj, ModTranslation.GetString("PresetDiscardAndLoad", CustomOptionSaver.GetPresetName(presetId)));
                 ShowPresetFileError(ModTranslation.GetString("PresetConflictPrompt"));
                 return;

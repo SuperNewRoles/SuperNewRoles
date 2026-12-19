@@ -1710,8 +1710,11 @@ public static partial class CustomOptionSaver
             var (success, version, preset) = storage.LoadOptionData();
             if (!success)
             {
-                // A fresh installation can save defaults. Invalid metadata is
-                // independently write-protected by FileOptionStorage.
+                if (storage is FileOptionStorage { NeedsDirectoryRecovery: true })
+                {
+                    Logger.Warning("Options.data could not be read. Select a preset in the preset menu to recover it.");
+                    return;
+                }
                 ApplyLoadedOptions(new Dictionary<string, byte>());
                 if (storage is FileOptionStorage freshStorage)
                     freshStorage.RememberLoadedSettings(CurrentPreset, null, null);
@@ -1754,6 +1757,50 @@ public static partial class CustomOptionSaver
 
     public static void LoadPreset(int preset) => SelectPreset(preset, Storage, out _);
     internal static bool CurrentPresetFileExists() => Storage.PresetDataExists(CurrentPreset);
+    internal static bool NeedsDirectoryRecovery => Storage is FileOptionStorage { NeedsDirectoryRecovery: true };
+    internal static IEnumerable<int> RecoveryCandidates() => Storage.GetExistingPresetDataIds()
+        .Where(id => id >= 0 && id < MaxPresetCount).Distinct().OrderBy(id => id);
+
+    internal static bool TryRecoverDirectory(int preset, out string error)
+        => TryRecoverDirectory(preset, (FileOptionStorage)Storage, out error);
+
+    internal static bool TryRecoverDirectory(int preset, FileOptionStorage files, out string error)
+    {
+        error = null;
+        try
+        {
+            using var presetLock = files.AcquirePresetLock();
+            if (!files.NeedsDirectoryRecovery || preset < 0 || preset >= MaxPresetCount)
+                throw new InvalidOperationException("Preset recovery is not available.");
+            var (loaded, selected) = files.LoadPresetSnapshot(preset);
+            if (!loaded) throw new InvalidDataException($"Cannot recover from preset {preset}.");
+            var names = new Dictionary<int, string>();
+            foreach (int id in files.GetExistingPresetDataIds().Distinct().OrderBy(id => id))
+            {
+                if (id < 0 || id >= MaxPresetCount) continue;
+                try
+                {
+                    if (id != preset && !files.LoadPresetSnapshot(id).success) continue;
+                }
+                catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or PresetImportExportException)
+                {
+                    Logger.Warning($"Skipping invalid preset {id}: {ex.Message}");
+                    continue;
+                }
+                names.Add(id, $"Preset {id + 1}");
+            }
+            if (!names.ContainsKey(preset)) throw new IOException("Recovery source disappeared.");
+            PresetRawDataLimits.ValidatePresetNamesForWrite(names);
+            CommitPresetSelection(preset, selected, names, files, recoverDirectory: true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            Logger.Error($"Preset recovery failed: {error}");
+            return false;
+        }
+    }
 
     internal static bool TrySwitchPreset(int preset, IOptionStorage storage)
         => TrySwitchPreset(preset, storage, out _);
@@ -1804,7 +1851,7 @@ public static partial class CustomOptionSaver
     }
 
     private static void CommitPresetSelection(int next, PresetSnapshot replacement, Dictionary<int, string> names,
-        IOptionStorage storage, int? removedPreset = null)
+        IOptionStorage storage, int? removedPreset = null, bool recoverDirectory = false)
     {
         if (replacement != null)
             RequireRecoverySections(replacement, failedRestoreSections);
@@ -1833,7 +1880,10 @@ public static partial class CustomOptionSaver
                 ApplyLoadedOptions(replacement.Options, throwOnFailure: true);
                 nextSettings = FileOptionStorage.SerializeSettings(CustomOptionManager.GetCustomOptions());
             }
-            storage.SaveOptionData(CurrentVersion, next, names);
+            if (recoverDirectory)
+                ((FileOptionStorage)storage).RecoverDirectory(CurrentVersion, next, names);
+            else
+                storage.SaveOptionData(CurrentVersion, next, names);
             directorySaved = true;
             if (removedPreset.HasValue)
                 storage.DeletePresetRawData(removedPreset.Value);
@@ -2032,12 +2082,50 @@ public partial class FileOptionStorage : IOptionStorage
     }
 
     private bool optionDataUnreadable;
+    internal bool NeedsDirectoryRecovery => optionDataUnreadable;
     private Dictionary<int, string> lastDirectoryNames;
 
     private void EnsureOptionsWritable()
     {
         if (optionDataUnreadable)
             throw new IOException("Cannot save presets until Options.data has been successfully reloaded.");
+    }
+
+    // Called under the preset lock, after applying the selected snapshot successfully.
+    internal void RecoverDirectory(byte version, int preset, Dictionary<int, string> names)
+    {
+        lock (FileLocker)
+        {
+            if (!optionDataUnreadable) throw new InvalidOperationException("Options.data is already loaded.");
+            var bytes = BuildOptionDataBytes(version, preset, names);
+            try
+            {
+                using var reader = new BinaryReader(File.OpenRead(_optionFileName));
+                if (reader.ReadByte() == version && ValidateChecksum(reader))
+                {
+                    PresetRawDataLimits.ReadPresetDirectory(reader);
+                    throw new IOException("Options.data has been repaired. Restart to load it.");
+                }
+            }
+            catch (Exception ex) when (ex is EndOfStreamException or InvalidDataException or FileNotFoundException)
+            {
+                // Truncated, malformed or missing. Other I/O errors must abort recovery.
+            }
+            string backup = _optionFileName + "." + Guid.NewGuid().ToString("N") + ".bak";
+            bool backedUp = false;
+            try
+            {
+                File.Copy(_optionFileName, backup);
+                backedUp = true;
+            }
+            catch (FileNotFoundException)
+            {
+                // A missing index can be created, but never overwrite a file without a backup.
+            }
+            WriteAtomically(_optionFileName, stream => stream.Write(bytes), overwrite: backedUp);
+            lastDirectoryNames = new(names);
+            optionDataUnreadable = false;
+        }
     }
 
     public (bool success, byte version, int preset) LoadOptionData()
@@ -2181,7 +2269,7 @@ public partial class FileOptionStorage : IOptionStorage
                 CheckPresetUnchanged(preset);
             }
             if (File.Exists(fileName) && (File.GetAttributes(fileName) & FileAttributes.ReadOnly) != 0)
-                throw new IOException($"Preset {preset} is read-only.");
+                throw new PresetConflictException($"Preset {preset} is read-only.");
             using var buffer = new MemoryStream();
             using (var writer = new BinaryWriter(buffer, System.Text.Encoding.UTF8, leaveOpen: true))
             {
@@ -2196,7 +2284,7 @@ public partial class FileOptionStorage : IOptionStorage
         }
     }
 
-    internal static void WriteAtomically(string path, Action<FileStream> write, int? maxBytes = null)
+    internal static void WriteAtomically(string path, Action<FileStream> write, int? maxBytes = null, bool overwrite = true)
     {
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -2205,7 +2293,7 @@ public partial class FileOptionStorage : IOptionStorage
                 write(stream);
             if (maxBytes.HasValue && new FileInfo(temporary).Length > maxBytes.Value)
                 throw new PresetImportExportException("Preset exceeds the file size limit.");
-            File.Move(temporary, path, overwrite: true);
+            File.Move(temporary, path, overwrite: overwrite);
         }
         finally
         {

@@ -455,9 +455,16 @@ public class OptionStorageTests
             CustomOptionSaver.TrySwitchPreset(2, storage).Should().BeTrue();
             CustomOptionSaver.TrySwitchPreset(1, storage).Should().BeTrue();
             RoleOptionManager.AddLocalExclusivitySetting(1, new[] { "Crewmate" });
-            CustomOptionSaver.TrySwitchPreset(2, storage).Should().BeFalse();
+            CustomOptionSaver.TrySwitchPreset(2, storage, out _, out bool confirmDiscard).Should().BeFalse();
+            confirmDiscard.Should().BeTrue();
             CustomOptionSaver.CurrentPreset.Should().Be(1);
             RoleOptionManager.LocalExclusivitySettings.Should().ContainSingle();
+            CustomOptionSaver.SelectPreset(2, storage, out _, discardEdits: true).Should().BeTrue();
+            CustomOptionSaver.CurrentPreset.Should().Be(2);
+            File.ReadAllBytes(path).Should().Equal(originalBytes);
+            CustomOptionSaver.TrySwitchPreset(1, storage).Should().BeTrue();
+            RoleOptionManager.ClearLocalExclusivitySettings();
+            RoleOptionManager.AddLocalExclusivitySetting(1, new[] { "Crewmate" });
             CustomOptionSaver.presetNames.Remove(1);
             string defaultName = CustomOptionSaver.GetPresetName(1);
             CustomOptionSaver.TryCreatePreset(3, "Copy", storage, out error).Should().BeTrue();
@@ -1638,6 +1645,53 @@ public class OptionStorageTests
     }
 
     // 目的: チェックサム不一致時に読み込みが失敗し、プリセット名がクリアされることを検証
+    [Theory]
+    [InlineData(1, 5, 6)]
+    [InlineData(2, 2, 4)]
+    [InlineData(1, 2, 4)]
+    public void RecoverDirectoryBacksUpMetadataAndRestoresSavingAndSwitching(int version, int a, int b)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var storage = new FileOptionStorage(dir, "Options.data", "PresetOptions_");
+        string path = Path.Combine(dir.FullName, "Options.data");
+        byte[] damaged = { (byte)version, (byte)a, (byte)b };
+        var oldNames = CustomOptionSaver.presetNames;
+        int oldId = CustomOptionSaver.CurrentPreset;
+        try
+        {
+            storage.SavePresetSnapshot(1, new PresetSnapshot());
+            storage.SavePresetSnapshot(4, new PresetSnapshot());
+            storage.SavePresetRawData(2, new byte[] { 5, 6 });
+            var original = storage.LoadPresetRawData(1).data;
+            File.WriteAllBytes(path, damaged);
+            CustomOptionSaver.SaverLoad(storage);
+            CustomOptionSaver.Save(storage).Should().BeFalse();
+            CustomOptionSaver.TryRecoverDirectory(2, storage, out _).Should().BeFalse();
+            File.ReadAllBytes(path).Should().Equal(damaged);
+            storage.NeedsDirectoryRecovery.Should().BeTrue();
+            // A different instance repaired the directory before confirmation.
+            var repaired = storage.BuildOptionDataBytes(1, 4, new Dictionary<int, string> { [4] = "Other" });
+            File.WriteAllBytes(path, repaired);
+            CustomOptionSaver.TryRecoverDirectory(1, storage, out _).Should().BeFalse();
+            File.ReadAllBytes(path).Should().Equal(repaired);
+            dir.GetFiles("Options.data.*.bak").Should().BeEmpty();
+            File.WriteAllBytes(path, damaged);
+            CustomOptionSaver.TryRecoverDirectory(1, storage, out var error).Should().BeTrue(error);
+            File.ReadAllBytes(dir.GetFiles("Options.data.*.bak").Single().FullName).Should().Equal(damaged);
+            storage.LoadPresetRawData(1).data.Should().Equal(original);
+            CustomOptionSaver.PresetNames.Keys.Should().BeEquivalentTo(new[] { 1, 4 });
+            CustomOptionSaver.Save(storage).Should().BeTrue();
+            CustomOptionSaver.TrySwitchPreset(4, storage).Should().BeTrue();
+            storage.LoadOptionData().preset.Should().Be(4);
+        }
+        finally
+        {
+            CustomOptionSaver.presetNames = oldNames;
+            CustomOptionSaver.CurrentPreset = oldId;
+            dir.Delete(true);
+        }
+    }
+
     [Fact]
     public void FileOptionStorage_InvalidChecksum_ShouldFail()
     {
