@@ -58,8 +58,6 @@ public class PenguinAbility : TargetCustomButtonBase, IButtonEffect
 
     public override void OnClick()
     {
-        if (isEffectActive) return;
-        if (!CheckIsAvailable()) return;
         RpcStartPenguin(Target);
         new LateTask(() =>
         {
@@ -81,7 +79,7 @@ public class PenguinAbility : TargetCustomButtonBase, IButtonEffect
         // 拉致通知とベント進入が行き違った場合は、退出が済むまで移動を上書きしない。
         if (targetPlayer.Player.inVent || targetPlayer.Player.walkingToVent)
         {
-            targetPlayer.ExitVentIfKidnapped();
+            targetPlayer.ExitVentIfEntryBlocked();
             return;
         }
         targetPlayer.NetTransform.SnapTo(Player.transform.position);
@@ -169,9 +167,9 @@ public class PenguinAbility : TargetCustomButtonBase, IButtonEffect
             !meeting.CanAcceptGrab(hud != null, hud != null && hud.state == MeetingHud.MeetingStates.Animating)) return;
         if (targetPlayer != victim)
         {
-            targetPlayer?.RemovePenguinCaptor(this);
+            targetPlayer?.UnblockVentEntry(this);
             targetPlayer = victim;
-            victim.AddPenguinCaptor(this);
+            victim.BlockVentEntry(this);
         }
         // 通報処理の後にゲストの拉致開始通知が届いた場合も、会議導入中ならキルを判定する。
         if (meeting.InMeeting || hud != null)
@@ -186,7 +184,7 @@ public class PenguinAbility : TargetCustomButtonBase, IButtonEffect
 
     private void EndPenguin()
     {
-        targetPlayer?.RemovePenguinCaptor(this);
+        targetPlayer?.UnblockVentEntry(this);
         targetPlayer = null;
         isEffectActive = false;
         EffectTimer = EffectDuration;

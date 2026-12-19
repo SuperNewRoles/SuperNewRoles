@@ -68,7 +68,7 @@ public class CustomVentAbility : CustomButtonBase, IButtonEffect, IPrioritizedAb
             }
             return;
         }
-        if (Player.IsKidnapped) return;
+        if (Player.IsVentEntryBlocked) return;
         CurrentVent = SetVentTarget();
         if (CurrentVent != null)
         {

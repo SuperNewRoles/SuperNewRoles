@@ -344,7 +344,7 @@ public sealed class RemoteControllerAbility : AbilityBase
     internal static float RemoteVentCanUse(ExPlayerControl targetPlayer, Vent vent, out bool canUse)
     {
         canUse = false;
-        if (targetPlayer?.Player == null || targetPlayer.IsKidnapped || vent == null) return float.MaxValue;
+        if (targetPlayer?.Player == null || targetPlayer.IsVentEntryBlocked || vent == null) return float.MaxValue;
         Bounds bounds = targetPlayer.Player.Collider.bounds;
         Vector3 center = bounds.center;
         Vector3 position = vent.transform.position;

@@ -970,19 +970,20 @@ public class ExPlayerControl
         (int complete, int all) result = ModHelpers.TaskCompletedData(Data);
         return (result.complete, ResolveRequiredTaskCount(result.all));
     }
-    private readonly HashSet<PenguinAbility> penguinCaptors = new();
+    // 複数の能力が同時に制限している場合は、最後の能力が解除されるまで進入を禁止する。
+    private readonly HashSet<AbilityBase> ventEntryBlockers = new();
     private bool requestedVentExit;
-    internal bool IsKidnapped => penguinCaptors.Count != 0;
-    internal void AddPenguinCaptor(PenguinAbility captor) => penguinCaptors.Add(captor);
-    internal void RemovePenguinCaptor(PenguinAbility captor)
+    internal bool IsVentEntryBlocked => ventEntryBlockers.Count != 0;
+    internal void BlockVentEntry(AbilityBase source) => ventEntryBlockers.Add(source);
+    internal void UnblockVentEntry(AbilityBase source)
     {
-        penguinCaptors.Remove(captor);
-        if (!IsKidnapped) requestedVentExit = false;
+        ventEntryBlockers.Remove(source);
+        if (!IsVentEntryBlocked) requestedVentExit = false;
     }
 
-    internal void ExitVentIfKidnapped()
+    internal void ExitVentIfEntryBlocked()
     {
-        if (!AmOwner || !IsKidnapped || requestedVentExit || Player.Visible || Player.walkingToVent) return;
+        if (!AmOwner || !IsVentEntryBlocked || requestedVentExit || Player.Visible || Player.walkingToVent) return;
         var vent = Vent.currentVent;
         if (vent == null) return;
         requestedVentExit = true;
@@ -1007,7 +1008,7 @@ public class ExPlayerControl
 
     private bool TryGetVentDecision(out CustomVentAbility source, out bool decision)
     {
-        if (IsKidnapped && !Player.inVent)
+        if (IsVentEntryBlocked && !Player.inVent)
         {
             source = null;
             decision = false;

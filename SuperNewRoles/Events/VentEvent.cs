@@ -40,7 +40,7 @@ public static class VentUsePatch
     public static bool Prefix(PlayerPhysics __instance, int ventId)
     {
         ExPlayerControl player = __instance.myPlayer;
-        if (player?.IsKidnapped == true) return false;
+        if (player?.IsVentEntryBlocked == true) return false;
         PlayerPhysicsRpcEnterVentPrefixEvent.Invoke(ventId, out bool result);
         return result;
     }
