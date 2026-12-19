@@ -97,7 +97,7 @@ public class AssignmentPlannerTests
     {
         int attempts = 0, sent = 0, discarded = 0;
         Assert.True(AssignmentTransaction.Run(() => ++attempts == 1 ? null : () => sent++,
-            _ => discarded++, () => throw new Exception()));
+            _ => discarded++, () => throw new Exception(), ex => throw ex));
         Assert.Equal((2, 1, 1), (attempts, sent, discarded));
     }
 
@@ -112,18 +112,23 @@ public class AssignmentPlannerTests
             attempts++;
             if (throws) throw new InvalidOperationException();
             return null;
-        }, _ => { }, () => fallback++));
+        }, _ => { }, () => fallback++, ex => throw ex));
         Assert.Equal((expectedAttempts, 1), (attempts, fallback));
     }
 
-    [Fact]
-    public void PublishingFailureDoesNotRetryOrFallBack()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PublishingFailureDoesNotRetryOrFallBack(bool failDuringFallback)
     {
-        int sent = 0;
-        Assert.Throws<InvalidOperationException>(() => AssignmentTransaction.Run(
-            () => () => { sent++; throw new InvalidOperationException(); },
-            _ => throw new Exception(), () => throw new Exception()));
-        Assert.Equal(1, sent);
+        int sent = 0, failures = 0;
+        var failure = new InvalidOperationException();
+        void Send() { sent++; throw failure; }
+        Assert.False(AssignmentTransaction.Run(
+            () => failDuringFallback ? null : Send, _ => { },
+            () => { Assert.True(failDuringFallback); Send(); },
+            ex => { Assert.Same(failure, ex); failures++; }));
+        Assert.Equal((1, 1), (sent, failures));
     }
 
     private static AssignmentTicket Single(RoleId id, Team team, int chance = 100, int count = 1) =>
@@ -145,6 +150,31 @@ public class AssignmentPlannerTests
         Assert.True(plan.Has(RoleId.Moira));
         Assert.True(plan.Has(RoleId.Sheriff));
         Assert.Equal(2, plan.Slots.Count(s => s.Role == RoleId.Crewmate));
+    }
+
+    [Theory]
+    [InlineData(RoleId.Cupid)]
+    [InlineData(RoleId.Truelover)]
+    public void GuaranteedBreakerReturnsWhenRedrawProvidesSource(RoleId source)
+    {
+        var plan = Draw([Single(RoleId.LoversBreaker, Team.Neutral),
+            Single(RoleId.Moira, Team.Neutral, 90), Single(source, Team.Neutral, 10)],
+            crew: 3, neutral: 2, seed: 0);
+        Assert.True(plan.Has(source));
+        Assert.True(plan.Has(RoleId.LoversBreaker));
+        Assert.False(plan.Has(RoleId.Moira));
+        Assert.DoesNotContain(RoleId.LoversBreaker, plan.Cancelled);
+    }
+
+    [Fact]
+    public void RestoringBreakerCannotBreakExclusivity()
+    {
+        var plan = new AssignmentPlanner(new Random(0), 1, 3, 0, 0, 1, 2, 1,
+            [Single(RoleId.LoversBreaker, Team.Neutral), Single(RoleId.Moira, Team.Neutral, 90),
+             Single(RoleId.Cupid, Team.Neutral, 10)], [new(1, [RoleId.LoversBreaker, RoleId.Cupid])],
+            [], new(ModifierRoleId.Lovers, 0, _ => false)).Build();
+        Assert.True(plan.Has(RoleId.Cupid));
+        Assert.False(plan.Has(RoleId.LoversBreaker));
     }
 
     [Theory]

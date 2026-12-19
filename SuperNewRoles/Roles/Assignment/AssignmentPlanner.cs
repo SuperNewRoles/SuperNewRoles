@@ -7,9 +7,23 @@ namespace SuperNewRoles.Roles.Assignment;
 
 internal static class AssignmentTransaction
 {
-    // 参加者が変わった場合だけ再計算する。送信開始後の例外は呼び出し側へ伝える。
-    internal static bool Run(Func<Action> prepare, Action<string> discard, Action fallback)
+    // 参加者が変わった場合だけ再計算する。送信開始後は二重配役を避けるため再試行しない。
+    internal static bool Run(Func<Action> prepare, Action<string> discard, Action fallback, Action<Exception> publishFailed)
     {
+        bool Publish(Action send)
+        {
+            try
+            {
+                send();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                publishFailed(ex);
+                return false;
+            }
+        }
+
         for (int attempt = 0; attempt < 2; attempt++)
         {
             Action publish;
@@ -27,10 +41,9 @@ internal static class AssignmentTransaction
                 discard("ParticipantsChanged");
                 continue;
             }
-            publish();
-            return true;
+            return Publish(publish);
         }
-        fallback();
+        Publish(fallback);
         return false;
     }
 }
@@ -106,7 +119,7 @@ internal sealed class AssignmentPlanner
         var plan = new AssignmentPlan();
         var cancelled = new List<RoleId>();
         var excluded = new HashSet<RoleId>();
-        // 不成立の依存元は再投入しない。各周回で必ず候補が減る。
+        // 再抽選中は不成立の依存元を除外し、各周回で必ず候補を減らす。
         while (true)
         {
             Fill(plan, excluded);
@@ -123,8 +136,45 @@ internal sealed class AssignmentPlanner
         }
 
         plan = ImproveModifierPlacement(plan, excluded);
-        plan.Cancelled.AddRange(cancelled);
+        foreach (var id in cancelled)
+        {
+            var ticket = tickets.First(t => t.Id == id);
+            if (ticket.Chance >= 100)
+                plan = RestoreGuaranteed(plan, ticket);
+            if (!plan.Groups.Any(g => g.Id == id)) plan.Cancelled.Add(id);
+        }
         Validate(plan);
+        return plan;
+    }
+
+    // 再抽選で依存先が成立した場合（例: Cupid）、同陣営の通常抽選枠より確定枠を優先する。
+    // 再抽選ループには戻さず、全依存条件を満たす置換だけを採用する。
+    private AssignmentPlan RestoreGuaranteed(AssignmentPlan plan, AssignmentTicket ticket)
+    {
+        if (!ticket.Requirement(plan)) return plan;
+        for (int n = 0; n < ticket.Count; n++)
+        {
+            AssignmentPlan restored = null;
+            for (int i = plan.Groups.Count; i >= 0; i--)
+            {
+                var candidate = new AssignmentPlan();
+                candidate.Groups.AddRange(plan.Groups);
+                if (i < plan.Groups.Count)
+                {
+                    var other = plan.Groups[i];
+                    if (other.Team != ticket.Team || other.Chance >= 100) continue;
+                    candidate.Groups.RemoveAt(i);
+                }
+                if (!Fits(candidate.Groups, ticket)) continue;
+                candidate.Groups.Add(ticket);
+                Complete(candidate);
+                if (!RequirementsMet(candidate)) continue;
+                restored = candidate;
+                break;
+            }
+            if (restored == null) break;
+            plan = restored;
+        }
         return plan;
     }
 

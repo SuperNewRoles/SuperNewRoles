@@ -39,33 +39,49 @@ public static partial class AssignRoles
         {
             foreach (var player in ConnectedPlayers())
                 AssignRole(player, player.Data.Role?.IsImpostor == true ? RoleId.Impostor : RoleId.Crewmate);
-        });
+        },
+        ex => Logger.Error($"新配役の送信中に例外が発生しました。再配役せず試合を続行します: {ex}"));
 
     private static Action PrepareAssignment()
     {
         var players = ConnectedPlayers();
         if (players.Count == 0 || players.Any(p => p.Data.Role == null)) return null;
         var timer = System.Diagnostics.Stopwatch.StartNew();
-        var random = new Random();
+        // シードだけを共通乱数から取得し、ログの値で同じ仮抽選を再現できるようにする。
+        int seed = ModHelpers.GetRandomInt(int.MaxValue - 1);
+        var random = new Random(seed);
         var impostors = players.Where(p => p.Data.Role.IsSimpleRole && p.Data.Role.IsImpostor).ToList();
         var crew = players.Where(p => p.Data.Role.IsSimpleRole && !p.Data.Role.IsImpostor).ToList();
         var fixedPlayers = players.Where(p => !p.Data.Role.IsSimpleRole).ToList();
         int fixedImpostors = fixedPlayers.Count(p => p.Data.Role.IsImpostor);
         var draws = RollModifiers(random);
-        RoleOptionManager.TryGetModifierRoleOption(ModifierRoleId.Lovers, out var option);
+        RoleOptionManager.TryGetModifierRoleOption(ModifierRoleId.Lovers, out var loversOption);
         var pairRolls = Enumerable.Range(0, Math.Min(players.Count / 2, Lovers.LoversMaxCoupleCount))
             .Where(_ => random.Next(100) < Lovers.LoversSpawnChance).ToArray();
         var lovers = new ModifierDraw(ModifierRoleId.Lovers, pairRolls.Length,
             slot => slot.Role is not (RoleId.Cupid or RoleId.Truelover or RoleId.LoversBreaker) &&
                 (slot.Team != Team.Impostor || Lovers.LoversIncludeImpostorsInSelection) &&
                 (slot.Team != Team.Neutral || Lovers.LoversIncludeThirdTeamInSelection) &&
-                !IsRoleFilteredByAssignFilter(slot.Role, option?.AssignFilterList) &&
+                !IsRoleFilteredByAssignFilter(slot.Role, loversOption?.AssignFilterList) &&
                 !Lovers.Instance.DoNotAssignRoles.Contains(slot.Role), pairRolls);
         var limits = RoleOptionManager.ExclusivitySettings
             .Select(x => new AssignmentLimit(x.MaxAssign, x.Roles.ToHashSet())).ToList();
+        var tickets = BuildTickets(lovers.Count > 0);
+        int plannerSeed = random.Next();
+        random = new Random(plannerSeed);
+        Logger.Info($"新配役 seed={seed}, plannerSeed={plannerSeed}, map={GameOptionsManager.Instance.CurrentGameOptions.MapId}, " +
+            $"players={string.Join(",", players.Select(p => $"{p.PlayerId}:{p.Data.Role.Role}"))}, fairness={Fairness.IsActive}, " +
+            $"imp={impostors.Count}, crew={crew.Count}, fixedImp={fixedImpostors}, fixedCrew={fixedPlayers.Count - fixedImpostors}, " +
+            $"caps(I/N/C)={MaxImpostors}/{MaxNeutrals}/{MaxCrews}, lovers={Lovers.LoversMaxCoupleCount}@{Lovers.LoversSpawnChance}%[{string.Join(",", pairRolls)}]");
+        Logger.Info($"新配役 tickets={string.Join(", ", tickets.Select(t => $"{t.Id}:{t.Count}@{t.Chance}%"))}, " +
+            $"limits={string.Join(", ", limits.Select(l => $"{l.Max}:[{string.Join("/", l.Roles)}]"))}");
+        var slots = tickets.SelectMany(t => t.Members).Append(new AssignmentSlot(RoleId.Impostor, Team.Impostor))
+            .Append(new AssignmentSlot(RoleId.Crewmate, Team.Crewmate)).Distinct().ToArray();
+        foreach (var draw in draws.Append(lovers).Where(d => d.Count > 0))
+            Logger.Info($"新配役 {draw.Id} x{draw.Count} eligible={string.Join(",", slots.Where(draw.Allows).Select(s => s.Role))}");
         var planner = new AssignmentPlanner(random, impostors.Count, crew.Count, fixedImpostors,
             fixedPlayers.Count - fixedImpostors, MaxImpostors, MaxNeutrals, MaxCrews,
-            BuildTickets(lovers.Count > 0), limits, draws, lovers);
+            tickets, limits, draws, lovers);
         var plan = planner.Build();
         foreach (var id in plan.Cancelled)
             Logger.Info($"新配役: 成立条件を満たさない {id} を取り消して再抽選");
