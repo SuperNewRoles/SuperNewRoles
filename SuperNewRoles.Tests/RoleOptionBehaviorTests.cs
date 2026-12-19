@@ -17,10 +17,10 @@ public class RoleOptionBehaviorTests
     [InlineData(1, true, 2, false, false)]
     [InlineData(1, false, 2, true, false)]
     [InlineData(1, false, 2, false, false)]
-    public void NiceRedRidingHood_OnlyFiltersOtherGhosts(
+    public void HideGhostChatAbility_OnlyFiltersOtherGhosts(
         byte receiver, bool receiverDead, byte sender, bool senderDead, bool expected)
     {
-        NiceRedRidingHoodGhostChatPatch.IsOtherGhostMessage(receiver, receiverDead, sender, senderDead)
+        HideGhostChatAbility.IsOtherGhostMessage(receiver, receiverDead, sender, senderDead)
             .Should().Be(expected);
     }
 

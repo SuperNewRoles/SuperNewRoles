@@ -8,7 +8,6 @@ using SuperNewRoles.Modules;
 using SuperNewRoles.CustomOptions;
 using SuperNewRoles.Roles.Crewmate;
 using AmongUs.GameOptions;
-using HarmonyLib;
 
 namespace SuperNewRoles.Roles.Ability;
 
@@ -49,6 +48,9 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
     {
         base.AttachToAlls();
         RemainingReviveCount = NiceRedRidingHoodCount;
+        Player.AttachAbility(new HideGhostChatAbility(
+            () => NiceRedRidingHood.NiceRedRidingHoodHideGhostChat && ShouldHideGhostChat()),
+            new AbilityParentAbility(this));
 
         // イベントリスナーの登録
         SubscribeWithAbility(MurderEvent.Instance, OnMurderEvent);
@@ -129,28 +131,6 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
             TrySetKiller(murderData.Killer);
         }
     }
-}
-
-// 受信時に除外し、復活後の履歴にも残さない。自分の発言や生存者の発言は通常どおり表示する。
-[HarmonyPatch(typeof(ChatController), nameof(ChatController.AddChat))]
-internal static class NiceRedRidingHoodGhostChatPatch
-{
-    public static bool Prefix(PlayerControl __0)
-    {
-        if (!NiceRedRidingHood.NiceRedRidingHoodHideGhostChat || !__0 || !PlayerControl.LocalPlayer ||
-            !AmongUsClient.Instance || AmongUsClient.Instance.GameState != InnerNet.InnerNetClient.GameStates.Started)
-            return true;
-
-        var local = PlayerControl.LocalPlayer;
-        if (!IsOtherGhostMessage(local.PlayerId, local.Data?.IsDead == true, __0.PlayerId, __0.Data?.IsDead == true))
-            return true;
-
-        ExPlayerControl receiver = local;
-        return receiver?.GetAbility<NiceRedRidingHoodReviveAbility>()?.ShouldHideGhostChat() != true;
-    }
-
-    internal static bool IsOtherGhostMessage(byte receiver, bool receiverDead, byte sender, bool senderDead) =>
-        receiverDead && senderDead && receiver != sender;
 }
 
 // 幽霊の役職表示とHaunt能力の制御
