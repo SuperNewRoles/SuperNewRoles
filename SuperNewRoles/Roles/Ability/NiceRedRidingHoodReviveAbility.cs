@@ -15,11 +15,12 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
     public int RemainingReviveCount => Count;
     private bool resolvingKiller;
     private byte? pendingExileId;
+    private bool awaitingExileRevive;
 
     internal bool ShouldHideGhostChat()
     {
-        // 投票確定から会議終了まで、追放演出の生成・破棄に左右されずに判定する。
-        bool killerBeingExiled = Killer != null && pendingExileId == Killer.PlayerId;
+        bool killerBeingExiled = awaitingExileRevive || (Killer != null &&
+            (pendingExileId == Killer.PlayerId || BalancerAbility.AdditionalExileCandidate?.PlayerId == Killer.PlayerId));
         return ShouldHideGhostChat(RemainingReviveCount, resolvingKiller, IsRevivable,
             Killer?.IsAlive() == true, NiceRedRidingHoodIsKillerDeathRevive, killerBeingExiled);
     }
@@ -52,7 +53,7 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
         SubscribeWithAbility(MurderEvent.Instance, OnMurderEvent);
         SubscribeWithAbility(VotingCompleteEvent.Instance, data => pendingExileId = data.Exiled?.PlayerId);
         SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUpEvent);
-        SubscribeWithAbility(AdditionalMeetingExileEvent.Instance, OnWrapUpEvent);
+        SubscribeWithAbility(AdditionalMeetingExileEvent.Instance, HandleExile);
     }
 
     public override void DetachToAlls()
@@ -67,6 +68,7 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
         deathVersion++;
         resolvingKiller = false;
         pendingExileId = null;
+        awaitingExileRevive = false;
         Killer = null;
     }
 
@@ -99,10 +101,20 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
     private void OnWrapUpEvent(WrapUpEventData data)
     {
         pendingExileId = null;
-        // 全端末で会議終了イベントを受け取るため、復活通知はホストだけが送る。
-        if (!AmongUsClient.Instance.AmHost || !CanRevive) return;
+        HandleExile(data);
+    }
+
+    internal static bool KeepWaitingForRevive(bool waiting, byte killerId, byte? exiledId)
+        => waiting || exiledId == killerId;
+
+    private void HandleExile(WrapUpEventData data)
+    {
+        if (!CanRevive) return;
         // NetworkedPlayerInfo と PlayerControl は同じプレイヤーでも別のオブジェクト。
         byte? exiledId = data.exiled != null ? data.exiled.PlayerId : null;
+        // 通常追放と天秤の追加追放はどちらが先でも、復活通知まで待機を解除しない。
+        awaitingExileRevive = KeepWaitingForRevive(awaitingExileRevive, Killer.PlayerId, exiledId);
+        if (!AmongUsClient.Instance.AmHost) return;
         if (!ShouldRevive(Killer.PlayerId, exiledId, Killer.IsDead())) return;
         Logger.Info($"復活判定: 対象={Player.PlayerId}, キラー={Killer.PlayerId}, 追放={exiledId}", "NiceRedRidingHood");
         Revive();
@@ -119,10 +131,10 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
         // FinalStatusを更新
         FinalStatusManager.SetFinalStatus(Player, FinalStatus.Alive);
 
+        Player.Data.IsDead = false;
         Count--;
         ClearPendingRevive();
         MurderDataManager.RevivedMurderData(Player);
-        Player.Data.IsDead = false;
         GhostAssignRole.ReleaseGhostRole(Player, Player.GhostRole);
         if (Player.AmOwner)
             NameText.UpdateAllNameInfo();

@@ -12,6 +12,21 @@ namespace SuperNewRoles.Tests;
 public class RoleOptionBehaviorTests
 {
     [Theory]
+    [InlineData(7, 3, true)]
+    [InlineData(3, 7, true)]
+    [InlineData(3, 4, false)]
+    public void NiceRedRidingHood_KeepsChatHiddenWhileAwaitingReviveAfterDoubleExile(
+        byte first, byte second, bool expected)
+    {
+        const byte killer = 7;
+        bool waiting = NiceRedRidingHoodReviveAbility.KeepWaitingForRevive(false, killer, first);
+        waiting.Should().Be(first == killer);
+        waiting = NiceRedRidingHoodReviveAbility.KeepWaitingForRevive(waiting, killer, second);
+        NiceRedRidingHoodReviveAbility.ShouldHideGhostChat(1, false, true, false, false, waiting)
+            .Should().Be(expected);
+    }
+
+    [Theory]
     [InlineData(1, true, 2, true, true)]
     [InlineData(1, true, 1, true, false)]
     [InlineData(1, true, 2, false, false)]
