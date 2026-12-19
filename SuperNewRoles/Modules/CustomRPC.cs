@@ -22,7 +22,11 @@ public class CustomRPCAttribute : Attribute
 {
     public bool OnlyOtherPlayer { get; }
     public bool HostOnly { get; set; }
-    // 受信時に第1引数の ExPlayerControl が送信元のプレイヤーと一致することを要求する。
+    /// <summary>
+    /// 本人の分だけを報告するRPC用。受信時に第1引数のExPlayerControlと、
+    /// RPCを受け取ったPlayerControl（送信側が指定したNetId）との不一致を拒否する。
+    /// 通信相手の認証や報告内容の正しさまでは保証しない。
+    /// </summary>
     public bool RequireSenderAsFirstArgument { get; set; }
     public CustomRPCAttribute(bool onlyOtherPlayer = false)
     {

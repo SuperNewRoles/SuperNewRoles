@@ -190,6 +190,8 @@ public abstract class WaveCannonObjectBase
         return false;
     }
 
+    // 発射側は位置を再判定せず target の死亡を確定するため、別のプレイヤーを
+    // 被弾者として扱わないよう、受信側でも報告元と target の一致を確認する。
     [CustomRPC(onlyOtherPlayer: true, RequireSenderAsFirstArgument = true)]
     public static void RpcReportContact(ExPlayerControl target, ExPlayerControl source, int id)
     {
