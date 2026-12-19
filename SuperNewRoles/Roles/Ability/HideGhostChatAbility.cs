@@ -20,17 +20,17 @@ internal sealed class HideGhostChatAbility : AbilityBase
     [HarmonyPatch(typeof(ChatController), nameof(ChatController.AddChat))]
     private static class AddChatPatch
     {
-        private static bool Prefix(PlayerControl __0)
+        private static bool Prefix(PlayerControl sourcePlayer)
         {
-            var local = PlayerControl.LocalPlayer;
-            if (!local || !__0 || !AmongUsClient.Instance ||
-                AmongUsClient.Instance.GameState != InnerNet.InnerNetClient.GameStates.Started ||
-                !IsOtherGhostMessage(local.PlayerId, local.Data?.IsDead == true, __0.PlayerId, __0.Data?.IsDead == true))
+            if (AmongUsClient.Instance.GameState != InnerNet.InnerNetClient.GameStates.Started ||
+                ExPlayerControl.LocalPlayer == null || !sourcePlayer)
                 return true;
 
-            ExPlayerControl receiver = local;
-            if (receiver == null) return true;
-            var restrictions = receiver.GetAbilities<HideGhostChatAbility>();
+            if (!IsOtherGhostMessage(ExPlayerControl.LocalPlayer.PlayerId, ExPlayerControl.LocalPlayer.IsDead(),
+                sourcePlayer.PlayerId, sourcePlayer.Data?.IsDead == true))
+                return true;
+
+            var restrictions = ExPlayerControl.LocalPlayer.GetAbilities<HideGhostChatAbility>();
             for (int i = 0; i < restrictions.Count; i++)
             {
                 if (restrictions[i].isActive()) return false;
