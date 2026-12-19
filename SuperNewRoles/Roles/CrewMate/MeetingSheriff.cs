@@ -41,20 +41,6 @@ class MeetingSheriff : RoleBase<MeetingSheriff>
     [CustomOptionInt("MeetingSheriffShotsPerMeeting", 1, 5, 1, 1)]
     public static int MeetingSheriffShotsPerMeeting;
 
-    internal static void SyncShotLimitsBeforeAssignment()
-    {
-        // 能力生成時に回数が確定するため、一括同期の並び順に依存しない設定IDで先に送る。
-        SyncLimit(nameof(MeetingSheriffMaxKillCount));
-        SyncLimit(nameof(MeetingSheriffShotsPerMeeting));
-
-        static void SyncLimit(string fieldName)
-        {
-            var option = CustomOptionManager.GetCustomOptionByFieldName(fieldName);
-            if (option != null)
-                CustomOptionManager.RpcSyncOption(option.Id, option.Selection);
-        }
-    }
-
     [CustomOptionSelect("Sheriff.SuicideMode", typeof(SheriffSuicideMode), "Sheriff.SuicideMode.")]
     public static SheriffSuicideMode MeetingSheriffSuicideMode = SheriffSuicideMode.Default;
 

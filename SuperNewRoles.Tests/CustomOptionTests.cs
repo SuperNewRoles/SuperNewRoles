@@ -171,6 +171,37 @@ public class CustomOptionTests
         option.ShouldDisplay().Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 1)]
+    [InlineData(30, 1)]
+    [InlineData(31, 2)]
+    public void BuildSyncChunks_RestoresHostSelectionsWithSparseIds(int changedCount, int expectedChunks)
+    {
+        var field = GetField(typeof(DummyOptions), nameof(DummyOptions.FeatureToggle));
+        var options = Enumerable.Range(0, changedCount + 1)
+            .Select(i => new CustomOption(new CustomOptionBoolAttribute($"Toggle{i}", false), field)
+            {
+                IndexId = (ushort)(100 + i * 41)
+            }).ToArray();
+        foreach (var option in options.Take(changedCount))
+            option.UpdateSelection(1);
+
+        var chunks = CustomOptionManager.BuildSyncChunks(options.Reverse()).ToArray();
+        chunks.Should().HaveCount(expectedChunks);
+        chunks.Select(c => c.Reset).Should().Equal(Enumerable.Range(0, expectedChunks).Select(i => i == 0));
+        chunks.All(c => c.Options.Count <= 30).Should().BeTrue();
+
+        // ホストとは逆の設定を持つゲストに、配役前の同期を適用する。
+        foreach (var option in options)
+            option.UpdateSelection((byte)(1 - option.Selection));
+        foreach (var (values, reset) in chunks)
+            CustomOptionManager.ApplySyncedOptions(options, values, reset);
+
+        options.Take(changedCount).All(o => o.Selection == 1).Should().BeTrue();
+        options.Last().Selection.Should().Be(0);
+    }
+
     [Fact]
     public void ApplySyncedOptions_ResetToDefault_KeepsOnlyProvidedSelections()
     {
