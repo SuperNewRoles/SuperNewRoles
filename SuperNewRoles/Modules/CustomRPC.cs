@@ -22,6 +22,8 @@ public class CustomRPCAttribute : Attribute
 {
     public bool OnlyOtherPlayer { get; }
     public bool HostOnly { get; set; }
+    // 受信時に第1引数の ExPlayerControl が送信元のプレイヤーと一致することを要求する。
+    public bool RequireSenderAsFirstArgument { get; set; }
     public CustomRPCAttribute(bool onlyOtherPlayer = false)
     {
         OnlyOtherPlayer = onlyOtherPlayer;
@@ -90,6 +92,7 @@ public static class CustomRPCManager
     /// </summary>
     private static HashSet<MethodBase> InstanceMethodSet = new();
     private static readonly HashSet<MethodBase> HostOnlyMethods = new();
+    private static readonly HashSet<MethodBase> SenderCheckedMethods = new();
 
     private const byte SNRBaseRpcId = byte.MaxValue - 1;
     /// <summary>
@@ -113,9 +116,6 @@ public static class CustomRPCManager
     /// </summary>
     [ThreadStatic]
     private static MethodBase? ReceivedRpcMethod;
-    // RPC の引数とは別に、受信中のネットワークオブジェクトを参照する。
-    [field: ThreadStatic]
-    internal static PlayerControl ReceivingPlayer { get; private set; }
     private static volatile bool WovenRpcEnabled;
 
     internal static void ActivateWovenRpc() => WovenRpcEnabled = true;
@@ -349,6 +349,7 @@ public static class CustomRPCManager
         RpcIdsByMethod[method] = id;
         OnlyOtherFlagsByMethod[method] = attribute.OnlyOtherPlayer;
         if (attribute.HostOnly) HostOnlyMethods.Add(method);
+        if (attribute.RequireSenderAsFirstArgument) SenderCheckedMethods.Add(method);
         ParamTypesByMethod[method] = paramTypes; // 事前取得したパラメータ型を使用
         if (!method.IsStatic && typeof(AbilityBase).IsAssignableFrom(method.DeclaringType))
         {
@@ -532,8 +533,9 @@ public static class CustomRPCManager
                         }
 
                         if (__instance == null) return;
-                        var previousPlayer = ReceivingPlayer;
-                        ReceivingPlayer = __instance;
+                        if (SenderCheckedMethods.Contains(method) &&
+                            (argsRecv.Length == 0 || argsRecv[0] is not ExPlayerControl sender || sender.Player != __instance))
+                            return;
                         ReceivedRpcMethod = method;
                         try
                         {
@@ -544,7 +546,6 @@ public static class CustomRPCManager
                         {
                             // Harmony prefix が実行されない経路や、元メソッドが例外を投げる経路でも
                             // 次のローカル RPC に受信状態を持ち越さない。
-                            ReceivingPlayer = previousPlayer;
                             ReceivedRpcMethod = null;
                         }
                     }

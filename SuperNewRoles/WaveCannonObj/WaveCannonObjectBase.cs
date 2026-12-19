@@ -179,7 +179,7 @@ public abstract class WaveCannonObjectBase
             if (ability.Player.AmOwner)
                 ResolveHit(target);
             else
-                RpcReportContact(ability.Player, ShotId);
+                RpcReportContact(target, ability.Player, ShotId);
         }
     }
 
@@ -190,15 +190,15 @@ public abstract class WaveCannonObjectBase
         return false;
     }
 
-    [CustomRPC(true)]
-    public static void RpcReportContact(ExPlayerControl source, int id)
+    [CustomRPC(onlyOtherPlayer: true, RequireSenderAsFirstArgument = true)]
+    public static void RpcReportContact(ExPlayerControl target, ExPlayerControl source, int id)
     {
-        if (source == null || !source.AmOwner || CustomRPCManager.ReceivingPlayer == null) return;
+        if (source == null || !source.AmOwner || target == null) return;
         var cannon = source.GetAbility<WaveCannonAbility>();
         if (cannon == null) return;
         var shot = cannon.WaveCannonObject;
         if (shot?.ShotId != id && !cannon.FinishedShots.TryGetValue(id, out shot)) return;
-        shot.ResolveHit(CustomRPCManager.ReceivingPlayer);
+        shot.ResolveHit(target);
     }
 
     private void ResolveHit(ExPlayerControl target)
