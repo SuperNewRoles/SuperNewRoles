@@ -32,7 +32,8 @@ class WaveCannonJackal : RoleBase<WaveCannonJackal>
             isInfiniteJackal: WaveCannonJackalInfiniteJackal,
             sidekickType: (RoleId)WaveCannonJackalSidekickType,
             hasOtherButton: true
-        ))
+        )),
+        () => BulletAbility.CreatePositionArrows()
     ];
 
     public override QuoteMod QuoteMod { get; } = QuoteMod.SuperNewRoles;

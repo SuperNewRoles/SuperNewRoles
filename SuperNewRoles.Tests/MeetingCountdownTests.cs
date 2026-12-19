@@ -1,0 +1,26 @@
+using SuperNewRoles.Patches;
+using Xunit;
+
+namespace SuperNewRoles.Tests;
+
+public class MeetingCountdownTests
+{
+    [Theory]
+    [InlineData(2, 2.8f, 15f, 15, 10)]
+    [InlineData(2, 2.8f, 10f, 10, 10)]
+    [InlineData(2, 2.8f, 5f, 5, 5)]
+    [InlineData(3, 4f, 5f, 5, 5)]
+    [InlineData(4, 4.2f, 5f, 5, 4)] // 5秒の音を再生した直後の発砲
+    [InlineData(4, 5f, 5f, 5, 4)]
+    [InlineData(10, 3.2f, 3.2f, 0, 4)] // 投票解除、延長なし
+    [InlineData(3, 3.2f, 3.2f, 0, 3)]
+    [InlineData(2, 2.8f, 5.4f, 15, 2)] // 通常の同期で時計が戻る
+    [InlineData(2, 2.8f, 5f, 0, 2)]
+    [InlineData(8, 8.9f, 3.1f, 15, 4)] // 通常の同期で時計が進む
+    [InlineData(-1, 0f, 0f, 0, -1)]
+    [InlineData(-1, 0f, 5f, 5, 5)]
+    public void AlignsNextSound(int lastSecond, float before, float after, int minimumSeconds, int expected)
+    {
+        Assert.Equal(expected, MeetingTimerSyncPatch.NextCountdownSecond(lastSecond, before, after, minimumSeconds));
+    }
+}

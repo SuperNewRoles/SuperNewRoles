@@ -114,16 +114,19 @@ public static class SyncVersion
     public static void ReceivedSyncVersion(PlayerControl sender, MessageReader reader)
     {
         SyncVersionPayload payload = ReadSyncPayload(reader);
-        if (sender == null || sender.PlayerId != payload.PlayerId ||
+        var client = AmongUsClient.Instance;
+        if (client == null || sender == null || sender.PlayerId != payload.PlayerId ||
             !TryGetPlayerControl(payload.PlayerId, out PlayerControl player) || player != sender ||
-            AmongUsClient.Instance?.GetClient(sender.OwnerId)?.Character != sender)
+            client.GetClient(sender.OwnerId)?.Character != sender)
             return;
 
         ApplyPayloadToVersionData(payload);
         VersionData.ReportedClientByPlayer[payload.PlayerId] = sender.OwnerId;
 
         string logDisplay = SanitizeAmongUsDisplayVersion(payload.AmongUsDisplayVersion);
-        Logger.Info($"Received SyncVersion from {player.Data.PlayerName}: SNR={payload.Version} AU={(payload.BroadcastPresent ? payload.BroadcastVersion.ToString() : "legacy")} display={logDisplay}");
+        var playerData = player.Data;
+        string playerName = playerData == null ? $"PlayerId={payload.PlayerId}" : playerData.PlayerName;
+        Logger.Info($"Received SyncVersion from {playerName}: SNR={payload.Version} AU={(payload.BroadcastPresent ? payload.BroadcastVersion.ToString() : "legacy")} display={logDisplay}");
 
         if (player == PlayerControl.LocalPlayer)
         {
@@ -135,18 +138,18 @@ public static class SyncVersion
 
         SyncErrorType errorType = ValidateSyncPayload(payload);
         VersionData.IsError[payload.PlayerId] = errorType;
-        LogValidationResult(player, errorType, payload);
-        var client = AmongUsClient.Instance;
+        LogValidationResult(playerName, errorType, payload);
         bool rpcMapMismatch = payload.RpcMap != VersionData.CurrentRpcMap;
         if (rpcMapMismatch)
             VersionData.RpcMapMismatchClients.Add(sender.OwnerId);
         else
             VersionData.RpcMapMismatchClients.Remove(sender.OwnerId);
         if (client.AmHost && client.NetworkMode == NetworkModes.LocalGame &&
-            rpcMapMismatch && !ModeManager.IsMode(ModeId.BattleRoyal))
+            rpcMapMismatch && !ModeManager.IsMode(ModeId.BattleRoyal) &&
+            DestroyableSingleton<GameStartManager>.InstanceExists)
         {
             var manager = GameStartManager.Instance;
-            if (manager != null && manager.startState == GameStartManager.StartingStates.Countdown)
+            if (manager.startState == GameStartManager.StartingStates.Countdown)
                 manager.ResetStartState();
         }
     }
@@ -188,7 +191,7 @@ public static class SyncVersion
 
     internal static bool TryGetPlayerControl(byte playerId, out PlayerControl player)
     {
-        player = PlayerControl.AllPlayerControls.ToArray().FirstOrDefault(p => p.PlayerId == playerId);
+        player = PlayerControl.AllPlayerControls.ToArray().FirstOrDefault(p => p != null && p.PlayerId == playerId);
         return player != null;
     }
 
@@ -206,29 +209,29 @@ public static class SyncVersion
         return SyncErrorType.NotMismatch;
     }
 
-    private static void LogValidationResult(PlayerControl player, SyncErrorType errorType, SyncVersionPayload data)
+    private static void LogValidationResult(string playerName, SyncErrorType errorType, SyncVersionPayload data)
     {
         if (errorType == SyncErrorType.VersionMismatch)
         {
-            Logger.Info($"Error Version: {player.Data.PlayerName}");
+            Logger.Info($"Error Version: {playerName}");
             if (data.Hash == VersionData.CurrentHash)
                 Logger.Info("Hmm... Version is different, but hash is same.");
         }
         else if (errorType == SyncErrorType.HashMismatch)
         {
-            Logger.Info($"Error Hash: {player.Data.PlayerName}");
+            Logger.Info($"Error Hash: {playerName}");
         }
         else if (errorType == SyncErrorType.RpcMapMismatch)
         {
-            Logger.Info($"Error Rpc Map: {player.Data.PlayerName}");
+            Logger.Info($"Error Rpc Map: {playerName}");
         }
         else if (errorType == SyncErrorType.AmongUsVersionMismatch)
         {
-            Logger.Info($"Error Among Us version: {player.Data.PlayerName} reported={data.AmongUsDisplayVersion} int={data.BroadcastVersion}");
+            Logger.Info($"Error Among Us version: {playerName} reported={data.AmongUsDisplayVersion} int={data.BroadcastVersion}");
         }
         else if (errorType == SyncErrorType.NotInstalled)
         {
-            Logger.Info($"Not Received Version: {player.Data.PlayerName}");
+            Logger.Info($"Not Received Version: {playerName}");
         }
     }
     public static void SendSyncVersion()

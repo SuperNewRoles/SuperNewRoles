@@ -57,19 +57,16 @@ class PlayerArrowsAbility : AbilityBase
 
     private Arrow GetArrowFromPool()
     {
-        if (inactiveArrows.Count > 0)
+        while (inactiveArrows.Count > 0)
         {
             Arrow arrow = inactiveArrows.Pop();
+            if (arrow?.arrow == null) continue;
             arrow.arrow.SetActive(true); // 再利用する際にアクティブ化
             return arrow;
         }
-        else
-        {
-            var newArrow = new Arrow(Color.white, forceShowWhenNear);
-            allCreatedArrows.Add(newArrow); // 生成した矢印を追跡リストに追加
-            // newArrow.arrow はデフォルトでアクティブだと仮定
-            return newArrow;
-        }
+        var newArrow = new Arrow(Color.white, forceShowWhenNear);
+        allCreatedArrows.Add(newArrow);
+        return newArrow;
     }
 
     private void ReturnArrowToPool(Arrow arrow)
@@ -97,8 +94,8 @@ class PlayerArrowsAbility : AbilityBase
         // 1. 不要になった矢印を activeArrows から inactiveArrows に戻す
         foreach (KeyValuePair<ExPlayerControl, Arrow> entry in activeArrows)
         {
-            // 追跡対象のままなら、非表示中も同じ矢印を再利用する。
-            if (!targetPlayersSetCache.Contains(entry.Key))
+            // 追跡対象のままなら非表示中も再利用し、破棄済みの矢印だけ作り直す。
+            if (!targetPlayersSetCache.Contains(entry.Key) || entry.Value?.arrow == null)
             {
                 ReturnArrowToPool(entry.Value);
                 playersToRemoveCache.Add(entry.Key);

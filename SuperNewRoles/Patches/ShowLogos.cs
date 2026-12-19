@@ -39,7 +39,7 @@ public static class MainMenuLogos
     }
 
     private static void ShowModStamp() =>
-        FastDestroyableSingleton<ModManager>.Instance.ShowModStamp();
+        LateTask.RunWhenModManagerReady(manager => manager.ShowModStamp(), "MainMenu.ShowModStamp");
 
     private static void CreateMainMenuLogo()
     {

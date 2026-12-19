@@ -127,6 +127,11 @@ public static class AssignRoles
                 Logger.Warning($"Found {disconnectedPlayers.Length} disconnected players during role assignment");
             }
 
+            // 能力生成時に設定値を取り込むため、開始時の遅延同期に依存せず、
+            // 最初の配役RPCより前に同じReliable経路で全役職の設定を送る。
+            if (AmongUsClient.Instance.AmHost)
+                CustomOptionManager.RpcSyncOptionsAll();
+
             CreateTickets();
             AssignedRoleIds.Clear(); // 役職アサイン前にクリア
 
