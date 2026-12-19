@@ -71,6 +71,8 @@ public class RoleOptionBehaviorTests
     [InlineData(TaskTypes.StopCharles, true, false, true, true, false)]
     [InlineData(TaskTypes.FixLights, true, true, false, true, false)]
     [InlineData(TaskTypes.FixComms, true, true, true, false, false)]
+    [InlineData(TaskTypes.FixComms, true, false, false, true, true)]
+    [InlineData(TaskTypes.FixComms, false, true, true, true, false)]
     [InlineData(TaskTypes.FixLights, true, true, true, true, true)]
     [InlineData(TaskTypes.MushroomMixupSabotage, true, false, false, false, true)]
     [InlineData(TaskTypes.ResetReactor, false, true, true, true, false)]

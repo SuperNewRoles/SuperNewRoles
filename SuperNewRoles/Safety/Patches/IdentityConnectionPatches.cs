@@ -125,9 +125,11 @@ internal static class OfficialPlayGate
 
     private static IEnumerator CoDefer(MonoBehaviour runner, MonoBehaviour host, Action resume)
     {
+        int generation = IdentityPreJoinGate.Generation;
         bool allow = false;
         yield return WaitUntilAllowed(runner, value => allow = value).WrapToIl2Cpp();
         _deferring = false;
+        if (generation != IdentityPreJoinGate.Generation) yield break;
         if (!ConductJoinDecision.ShouldResumeDeferredJoin(allow, ConductPopup.WasDeclined))
         {
             ConductDeclineAbort.AbortJoinUi();
@@ -253,8 +255,10 @@ internal static class OfficialPlayGate
 
     public static IEnumerator WrapJoin(AmongUsClient client, Il2CppSystem.Collections.IEnumerator original)
     {
+        int generation = IdentityPreJoinGate.Generation;
         bool allow = false;
         yield return WaitUntilAllowed(client, value => allow = value).WrapToIl2Cpp();
+        if (generation != IdentityPreJoinGate.Generation) yield break;
         if (!ConductJoinDecision.ShouldResumeDeferredJoin(allow, ConductPopup.WasDeclined))
         {
             ConductDeclineAbort.AbortJoinUi();
@@ -367,7 +371,8 @@ public static class GameStartBeginOfficialPlayPatch
 {
     public static bool Prefix(GameStartManager __instance)
     {
-        if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost) return true;
+        if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost ||
+            AmongUsClient.Instance.NetworkMode == NetworkModes.LocalGame) return true;
         return OfficialPlayGate.AllowOrDefer(__instance, __instance.BeginGame);
     }
 }
@@ -404,6 +409,11 @@ internal static class IdentityPreJoinGate
     private static bool _allowOneFailOpenReplay;
     private static int _generation;
 
+    internal static int Generation => _generation;
+
+    internal static bool IsCurrent(InnerNetClient client, int generation) =>
+        generation == _generation && client != null && client.NetworkMode != NetworkModes.LocalGame;
+
     public static void Reset()
     {
         _generation++;
@@ -420,7 +430,9 @@ internal static class IdentityPreJoinGate
 
     public static bool AllowOrDefer(InnerNetClient client, Action replay)
     {
-        if (!OfficialSnrServer.IsIdentityEnabled()) return true;
+        // ローカルでも CurrentRegion は直前のオンラインリージョンのまま。
+        // ローカルサーバーは認証応答を返さないため、HostGame / JoinGame を保留しない。
+        if (client.NetworkMode == NetworkModes.LocalGame || !OfficialSnrServer.IsIdentityEnabled()) return true;
         if (!PlayerIdentityStore.HasKey())
         {
             Logger.Warning("Identity key missing; refusing join/host until conduct consent");
@@ -457,13 +469,8 @@ internal static class IdentityPreJoinGate
     {
         float deadline = Time.realtimeSinceStartup + HandshakeTimeoutSeconds;
         bool helloSent = false;
-        while (generation == _generation && !_accepted && Time.realtimeSinceStartup < deadline)
+        while (IsCurrent(client, generation) && !_accepted && Time.realtimeSinceStartup < deadline)
         {
-            if (client == null)
-            {
-                _pending = false;
-                yield break;
-            }
             if (client.connection != null && !helloSent)
             {
                 OnGameJoinedIdentityPatch.SendIdentityHello();
@@ -472,12 +479,9 @@ internal static class IdentityPreJoinGate
             yield return null;
         }
 
-        if (client == null)
-        {
-            _pending = false;
-            yield break;
-        }
-        _pending = false;
+        // 古い接続のコルーチンから新しい接続の待機状態を解除しない。
+        if (generation == _generation) _pending = false;
+        if (client == null || client.NetworkMode == NetworkModes.LocalGame) yield break;
         ConductJoinDecision.HandshakeJoinAction action = ConductJoinDecision.AfterHandshakeWait(
             generationChanged: generation != _generation,
             declined: ConductPopup.WasDeclined,
@@ -506,26 +510,26 @@ public static class OnGameJoinedIdentityPatch
 
     public static void Postfix(AmongUsClient __instance)
     {
-        if (!OfficialSnrServer.IsIdentityEnabled()) return;
+        if (__instance.NetworkMode == NetworkModes.LocalGame || !OfficialSnrServer.IsIdentityEnabled()) return;
         // Keep the snapshot for this gameId if ParticipantIds already arrived.
         // Drop other lobbies so a reused numeric id cannot keep stale aliases.
         SafetyParticipantIds.Retain(__instance.GameId);
         SendIdentityHello();
         SendIdentityProof();
-        __instance.StartCoroutine(CoHandleBanNotice(__instance).WrapToIl2Cpp());
+        __instance.StartCoroutine(CoHandleBanNotice(__instance, IdentityPreJoinGate.Generation).WrapToIl2Cpp());
     }
 
-    private static System.Collections.IEnumerator CoHandleBanNotice(AmongUsClient client)
+    private static System.Collections.IEnumerator CoHandleBanNotice(AmongUsClient client, int generation)
     {
-        SendIdentityHello();
-        SendIdentityProof();
         ConductResponse conduct = null;
         yield return PlayerSafetyApiClient.GetConduct(result => conduct = result).WrapToIl2Cpp();
+        if (!IdentityPreJoinGate.IsCurrent(client, generation)) yield break;
         ConductGate.Apply(conduct);
         if (conduct == null) yield break;
         if (conduct.Banned)
         {
             yield return BanPopup.WaitUntilDismissed(client).WrapToIl2Cpp();
+            if (!IdentityPreJoinGate.IsCurrent(client, generation)) yield break;
             BanPopup.MarkSwallowDisconnect();
             client.ExitGame(DisconnectReasons.ExitGame);
             yield break;
@@ -536,6 +540,7 @@ public static class OnGameJoinedIdentityPatch
 
     public static void SendIdentityHello()
     {
+        if (AmongUsClient.Instance?.NetworkMode == NetworkModes.LocalGame) return;
         if (!PlayerIdentityStore.HasKey()) return;
         if (AmongUsClient.Instance?.connection == null) return;
         MessageWriter writer = MessageWriter.Get(SendOption.Reliable);
@@ -551,6 +556,7 @@ public static class OnGameJoinedIdentityPatch
     {
         string challenge = _serverChallenge;
         _serverChallenge = null;
+        if (AmongUsClient.Instance?.NetworkMode == NetworkModes.LocalGame) return;
         if (string.IsNullOrEmpty(challenge)) return;
         if (AmongUsClient.Instance?.connection == null) return;
         byte[] body = System.Text.Encoding.UTF8.GetBytes(challenge);
@@ -591,6 +597,7 @@ public static class OnGameJoinedIdentityPatch
 
     public static void SendHostBlockKick(int clientId)
     {
+        if (AmongUsClient.Instance?.NetworkMode == NetworkModes.LocalGame) return;
         if (AmongUsClient.Instance?.connection == null) return;
         MessageWriter writer = MessageWriter.Get(SendOption.Reliable);
         writer.StartMessage(IdentityRoot.Flag);
@@ -605,9 +612,10 @@ public static class OnGameJoinedIdentityPatch
 [HarmonyPatch(typeof(InnerNetClient), nameof(InnerNetClient.HandleMessage))]
 public static class SafetyInboundMessagePatch
 {
-    public static bool Prefix(MessageReader reader)
+    public static bool Prefix(InnerNetClient __instance, MessageReader reader)
     {
         if (reader == null || reader.Tag != IdentityRoot.Flag) return true;
+        if (__instance.NetworkMode == NetworkModes.LocalGame) return false;
         MessageReader clone = null;
         try
         {
@@ -708,18 +716,24 @@ public static class ConnectIdentityProofPatch
 {
     public static void Postfix(InnerNetClient __instance)
     {
-        if (!OfficialSnrServer.IsIdentityEnabled() || __instance == null) return;
+        if (__instance == null) return;
         IdentityPreJoinGate.Reset();
+        if (__instance.NetworkMode == NetworkModes.LocalGame)
+        {
+            SafetyParticipantIds.Clear();
+            return;
+        }
+        if (!OfficialSnrServer.IsIdentityEnabled()) return;
         MonoBehaviour runner = SafetyRuntime.FindCoroutineRunner(__instance);
         if (runner == null) return;
-        runner.StartCoroutine(CoSendWhenConnected(__instance).WrapToIl2Cpp());
+        runner.StartCoroutine(CoSendWhenConnected(__instance, IdentityPreJoinGate.Generation).WrapToIl2Cpp());
     }
 
-    private static System.Collections.IEnumerator CoSendWhenConnected(InnerNetClient client)
+    private static System.Collections.IEnumerator CoSendWhenConnected(InnerNetClient client, int generation)
     {
         for (int i = 0; i < 80; i++)
         {
-            if (client == null) yield break;
+            if (!IdentityPreJoinGate.IsCurrent(client, generation)) yield break;
             if (client.connection != null)
             {
                 OnGameJoinedIdentityPatch.SendIdentityHello();
@@ -738,6 +752,7 @@ public static class HostBlockedDisconnectPatch
 
     public static void Prefix(ref DisconnectReasons reason, ref string stringReason)
     {
+        IdentityPreJoinGate.Reset();
         if (BanNotice.TryParse(stringReason, out BanInfo ban))
             BanPopup.Queue(ban);
         if (BanPopup.SwallowDisconnect || BanPopup.IsOpen || BanNotice.TryParse(stringReason, out _))

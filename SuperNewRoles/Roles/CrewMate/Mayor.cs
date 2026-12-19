@@ -26,6 +26,6 @@ class Mayor : RoleBase<Mayor>
     public override RoleTag[] RoleTags { get; } = [];
     public override RoleOptionMenuType OptionTeam { get; } = RoleOptionMenuType.Crewmate;
 
-    [CustomOptionInt("MayorVoteAdditionalVote", 1, 10, 1, 2)]
+    [CustomOptionInt("MayorVoteAdditionalVote", 1, 100, 1, 2)]
     public static int MayorVoteAdditionalVote;
 }
