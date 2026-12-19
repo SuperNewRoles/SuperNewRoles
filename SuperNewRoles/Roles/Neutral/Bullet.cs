@@ -17,7 +17,8 @@ class Bullet : RoleBase<Bullet>
     public override Color32 RoleColor { get; } = Jackal.Instance.RoleColor;
     public override List<Func<AbilityBase>> Abilities { get; } = [
         () => new JSidekickAbility(canUseVent: WaveCannonJackal.WaveCannonJackalCanUseVent),
-        () => new BulletAbility(WaveCannonJackal.WaveCannonJackalBulletLoadBulletCooltime, WaveCannonJackal.WaveCannonJackalBulletLoadedChargeTime)
+        () => new BulletAbility(WaveCannonJackal.WaveCannonJackalBulletLoadBulletCooltime, WaveCannonJackal.WaveCannonJackalBulletLoadedChargeTime),
+        () => BulletAbility.CreatePositionArrows()
     ];
 
     public override QuoteMod QuoteMod { get; } = QuoteMod.SuperNewRoles;
@@ -52,10 +53,20 @@ public class BulletAbility : TargetCustomButtonBase
     public override Sprite Sprite => AssetManager.GetAsset<Sprite>("BulletLoadBulletButton.png");
 
     protected override KeyType keytype => KeyType.Ability1;
-    public override Func<ExPlayerControl, bool> IsTargetable => (player) => player == _parent?.Player;
+    public override Func<ExPlayerControl, bool> IsTargetable => (player) => player == ParentPlayer;
 
-    private AbilityParentRole _parent;
-    private WaveCannonAbility _waveCannonAbility;
+    // 親の情報は弾の役職付与後に登録され、役職交換時にも移動する。
+    private ExPlayerControl ParentPlayer
+    {
+        get
+        {
+            var parent = Player?.GetAbility<PromoteOnParentDeathAbility>()?.Owner?.Player;
+            return parent?.Player != null && ExPlayerControl.ById(parent.PlayerId) == parent &&
+                parent != Player && parent.Role == RoleId.WaveCannonJackal
+                ? parent : null;
+        }
+    }
+    private WaveCannonAbility _loadedCannon;
 
 
     public BulletAbility(float coolDown, float effectDuration)
@@ -66,12 +77,7 @@ public class BulletAbility : TargetCustomButtonBase
     public override void AttachToAlls()
     {
         base.AttachToAlls();
-        // PromoteOnParentDeathAbilityのアタッチを待つために1F遅延させる
-        new LateTask(() =>
-        {
-            _parent = Player.GetAbility<PromoteOnParentDeathAbility>()?.Owner;
-            _waveCannonAbility = _parent.Player.GetAbility<WaveCannonAbility>();
-        }, 0f, "BulletAbilityAttachParent");
+        SubscribeWithAbility(FixedUpdateEvent.Instance, UpdateParentLink);
         SubscribeWithAbility(PlayerPhysicsFixedUpdateEvent.Instance, OnPlayerPhysicsFixedUpdate);
         SubscribeWithAbility(NameTextUpdateEvent.Instance, OnNameTextUpdate);
         SubscribeWithAbility(MeetingStartEvent.Instance, OnMeetingStart);
@@ -80,39 +86,65 @@ public class BulletAbility : TargetCustomButtonBase
     public override void DetachToAlls()
     {
         base.DetachToAlls();
-        if (_waveCannonAbility != null)
-            _waveCannonAbility.bullet = null;
+        Unload();
     }
     private void OnNameTextUpdate(NameTextUpdateEventData data)
     {
-        if (data.Player == Player || data.Player == _parent?.Player)
+        var parent = ParentPlayer;
+        if (parent != null && ExPlayerControl.ById(Player.PlayerId) == Player &&
+            (data.Player == Player || data.Player == parent))
         {
-            if (Player.AmOwner || _parent?.Player?.AmOwner == true)
+            if (Player.AmOwner || parent.AmOwner)
             {
                 NameText.AddNameText(data.Player, ModHelpers.Cs(Bullet.Instance.RoleColor, "☆"), true);
             }
         }
+    }
 
-        // 親の位置がわかる設定
-        if (WaveCannonJackal.WaveCannonJackalBulletCanSeeParent && data.Player == _parent?.Player && Player.AmOwner)
+    private void UpdateParentLink()
+    {
+        if (_loadedCannon == null) return;
+        var parent = ParentPlayer;
+        if (parent == null || Player?.Player == null || parent.IsDead() || Player.IsDead() ||
+            _loadedCannon.bullet != Player || parent.GetAbility<WaveCannonAbility>() != _loadedCannon)
+            Unload();
+    }
+
+    internal static PlayerArrowsAbility CreatePositionArrows()
+        => new PlayerArrowsAbility(GetPositionTargets, (_) => Jackal.Instance.RoleColor);
+
+    private static IEnumerable<ExPlayerControl> GetPositionTargets()
+    {
+        var viewer = ExPlayerControl.LocalPlayer;
+        if (viewer?.Player == null || viewer.IsDead() || Camera.main == null) yield break;
+
+        if (viewer.Role == RoleId.Bullet && WaveCannonJackal.WaveCannonJackalBulletCanSeeParent)
         {
-            NameText.AddNameText(data.Player, ModHelpers.Cs(Color.yellow, "★"), true);
+            var parent = viewer.GetAbility<BulletAbility>()?.ParentPlayer;
+            if (parent != null && parent.IsAlive()) yield return parent;
+            yield break;
         }
 
-        // 弾の位置がわかる設定
-        if (WaveCannonJackal.WaveCannonJackalCanSeeBullet && data.Player == Player && _parent?.Player?.AmOwner == true)
+        if (viewer.Role != RoleId.WaveCannonJackal || !WaveCannonJackal.WaveCannonJackalCanSeeBullet) yield break;
+        foreach (var bullet in ExPlayerControl.ExPlayerControls)
         {
-            NameText.AddNameText(data.Player, ModHelpers.Cs(Color.cyan, "●"), true);
+            if (bullet?.Player != null && bullet.Role == RoleId.Bullet && bullet.IsAlive() &&
+                bullet.GetAbility<BulletAbility>()?.ParentPlayer == viewer)
+                yield return bullet;
         }
     }
-    private void OnMeetingStart(MeetingStartEventData data)
+    private void OnMeetingStart(MeetingStartEventData data) => Unload();
+
+    private void Unload()
     {
-        if (_waveCannonAbility?.bullet == Player)
-            _waveCannonAbility.bullet = null;
+        // 役職解除で親の情報が先に外れても、装填先を解放できるようにする。
+        if (_loadedCannon != null && _loadedCannon.bullet == Player)
+            _loadedCannon.bullet = null;
+        _loadedCannon = null;
     }
     private void OnEmergencyCheck(EmergencyCheckEventData data)
     {
-        if (_waveCannonAbility?.WaveCannonObject != null && _waveCannonAbility.WaveCannonObject is WaveCannonObjectBullet bulletObject)
+        if (ParentPlayer?.GetAbility<WaveCannonAbility>()?.WaveCannonObject is WaveCannonObjectBullet)
         {
             data.RefEmergencyTexts.Add(ModTranslation.GetString("BulletEmergencyText"));
             data.RefEnabledEmergency = false;
@@ -120,23 +152,29 @@ public class BulletAbility : TargetCustomButtonBase
     }
     private void OnPlayerPhysicsFixedUpdate(PlayerPhysicsFixedUpdateEventData data)
     {
-        if (data.Instance.myPlayer.PlayerId != Player.PlayerId) return;
-        if (Player.IsDead() || _parent?.Player?.IsDead() == true) return;
-        if (_waveCannonAbility?.bullet != null)
-        {
-            Player.transform.position = _parent.Player.transform.position;
-            Player.NetTransform.SnapTo(_parent.Player.transform.position);
-            Player.MyPhysics.body.velocity = Vector2.zero;
-        }
+        if (_loadedCannon == null || _loadedCannon.bullet != Player || data.Instance.myPlayer.PlayerId != Player.PlayerId) return;
+        var parent = ParentPlayer;
+        if (parent == null || parent.IsDead() || Player.IsDead() || parent.GetAbility<WaveCannonAbility>() != _loadedCannon) return;
+        Player.transform.position = parent.transform.position;
+        Player.NetTransform.SnapTo(parent.transform.position);
+        Player.MyPhysics.body.velocity = Vector2.zero;
+    }
+
+    private WaveCannonAbility GetLoadableCannon()
+    {
+        var parent = ParentPlayer;
+        if (parent == null || parent.IsDead() || Player.IsDead()) return null;
+        var cannon = parent.GetAbility<WaveCannonAbility>();
+        return cannon?.Type == WaveCannonType.Bullet ? null : cannon;
     }
 
     public override bool CheckIsAvailable()
     {
-        return Target != null && _waveCannonAbility?.Type != WaveCannonType.Bullet;
+        return Target != null && Target == ParentPlayer && GetLoadableCannon() != null;
     }
     public override bool CheckHasButton()
     {
-        return base.CheckHasButton() && _waveCannonAbility?.Type != WaveCannonType.Bullet;
+        return base.CheckHasButton() && GetLoadableCannon() != null;
     }
 
     public override void OnClick()
@@ -146,8 +184,11 @@ public class BulletAbility : TargetCustomButtonBase
     [CustomRPC]
     public void RpcBullet()
     {
-        _waveCannonAbility.bullet = Player;
-        _waveCannonAbility.bulletDuration = EffectDuration;
-        _waveCannonAbility.Timer = 0.00001f;
+        var cannon = GetLoadableCannon();
+        if (cannon == null) return;
+        _loadedCannon = cannon;
+        cannon.bullet = Player;
+        cannon.bulletDuration = EffectDuration;
+        cannon.Timer = 0.00001f;
     }
 }

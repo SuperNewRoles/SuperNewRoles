@@ -54,19 +54,16 @@ class PlayerArrowsAbility : AbilityBase
 
     private Arrow GetArrowFromPool()
     {
-        if (inactiveArrows.Count > 0)
+        while (inactiveArrows.Count > 0)
         {
             Arrow arrow = inactiveArrows.Pop();
+            if (arrow?.arrow == null) continue;
             arrow.arrow.SetActive(true); // 再利用する際にアクティブ化
             return arrow;
         }
-        else
-        {
-            var newArrow = new Arrow(Color.white); // Arrowのコンストラクタは既存のものを利用
-            allCreatedArrows.Add(newArrow); // 生成した矢印を追跡リストに追加
-            // newArrow.arrow はデフォルトでアクティブだと仮定
-            return newArrow;
-        }
+        var newArrow = new Arrow(Color.white);
+        allCreatedArrows.Add(newArrow);
+        return newArrow;
     }
 
     private void ReturnArrowToPool(Arrow arrow)
@@ -95,7 +92,8 @@ class PlayerArrowsAbility : AbilityBase
         foreach (KeyValuePair<ExPlayerControl, Arrow> entry in activeArrows)
         {
             // ターゲットリストにいない、またはプレイヤーが無効/死亡している場合はプールに戻す
-            if (!targetPlayersSetCache.Contains(entry.Key) || entry.Key == null || !entry.Key.Player.gameObject.activeInHierarchy)
+            if (!targetPlayersSetCache.Contains(entry.Key) || entry.Value?.arrow == null ||
+                entry.Key?.Player == null || !entry.Key.Player.gameObject.activeInHierarchy)
             {
                 ReturnArrowToPool(entry.Value);
                 playersToRemoveCache.Add(entry.Key);
