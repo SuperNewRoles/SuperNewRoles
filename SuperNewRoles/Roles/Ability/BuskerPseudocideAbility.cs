@@ -50,7 +50,7 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
         int id = GetPseudocideId(body);
         if (id == 0) return false;
         var busker = ExPlayerControl.ById(body.ParentId)?.GetAbility<BuskerPseudocideAbility>();
-        busker?.RpcRequestBodyUse(id, user.Player.PlayerId, user.AbilityId, origin, body.TruePosition);
+        busker?.RpcRequestBodyUse(id, user.Player.PlayerId, user.AbilityId, origin, body.transform.position);
         return true;
     }
 

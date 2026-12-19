@@ -1,4 +1,5 @@
 using HarmonyLib;
+using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Events;
 using SuperNewRoles.Modules;
 using UnityEngine;
@@ -12,6 +13,8 @@ public static class MeetingTimerSyncPatch
     private const float SyncInterval = 1f;
     // これくらいのズレは許容する。これ以上のズレがある場合にのみ、ホストのタイマーに合わせる。
     private const float SnapThreshold = 0.35f;
+    // バニラの MeetingHud は残り10秒から lastSecond を1ずつ減らして通知する。
+    private const int CountdownStart = 10;
 
     private static float syncTimer;
 
@@ -61,26 +64,51 @@ public static class MeetingTimerSyncPatch
         if (Mathf.Abs(meetingHud.discussionTimer - hostDiscussionTimer) < SnapThreshold)
             return;
 
+        if (IsVotingPhase(hostState) && TryGetMeetingDuration(out float duration))
+            AlignCountdown(meetingHud, duration, hostDiscussionTimer, GameSettingOptions.GuesserMinimumMeetingTime);
         meetingHud.discussionTimer = hostDiscussionTimer;
     }
 
-    internal static void EnsureMinimumRemainingTime(MeetingHud meetingHud, int minimumSeconds)
+    private static bool TryGetMeetingDuration(out float duration)
     {
-        if (minimumSeconds <= 0 || !IsVotingPhase(meetingHud.state))
-            return;
-
+        duration = 0;
         var options = GameManager.Instance?.LogicOptions?.TryCast<LogicOptionsNormal>();
-        if (options == null) return;
-
+        if (options == null) return false;
         int votingTime = options.GetVotingTime();
-        if (votingTime <= 0) return; // 投票時間が無制限なら延長は不要。
+        if (votingTime <= 0) return false;
+        duration = options.GetDiscussionTime() + votingTime;
+        return true;
+    }
 
-        // discussionTimer は議論開始からの経過時間。バニラと同じ計算で残り時間を求める。
-        float meetingDuration = options.GetDiscussionTime() + votingTime;
-        if (meetingDuration - meetingHud.discussionTimer >= minimumSeconds)
+    private static void AlignCountdown(MeetingHud hud, float duration, float nextTimer, int minimumSeconds)
+    {
+        hud.lastSecond = NextCountdownSecond(hud.lastSecond, duration - hud.discussionTimer,
+            duration - nextTimer, minimumSeconds);
+    }
+
+    internal static int NextCountdownSecond(int lastSecond, float before, float after, int minimumSeconds)
+    {
+        int displayed = System.Math.Clamp((int)System.MathF.Ceiling(after), 0, CountdownStart);
+        // 延長時はホストが整数秒の保障時間をそのまま送信する。通常の同期ずれでは巻き戻さない。
+        if (minimumSeconds > 0 && after == minimumSeconds && System.MathF.Ceiling(before) < after)
+            return displayed;
+
+        // 投票済みの間や同期で飛ばした秒を連続再生せず、再生済みの秒は維持する。
+        return System.Math.Min(lastSecond, displayed);
+    }
+
+    internal static void OnGuesserVotesCleared(MeetingHud meetingHud, int minimumSeconds)
+    {
+        if (!IsVotingPhase(meetingHud.state) || !TryGetMeetingDuration(out float duration))
             return;
 
-        meetingHud.discussionTimer = meetingDuration - minimumSeconds;
+        bool extend = AmongUsClient.Instance.AmHost && minimumSeconds > 0 &&
+            duration - meetingHud.discussionTimer < minimumSeconds;
+        float timer = extend ? duration - minimumSeconds : meetingHud.discussionTimer;
+        AlignCountdown(meetingHud, duration, timer, minimumSeconds);
+        if (!extend) return;
+
+        meetingHud.discussionTimer = timer;
         syncTimer = SyncInterval;
         RpcSyncMeetingTimer(MeetingStartEvent.MeetingCount, meetingHud.state, meetingHud.discussionTimer);
     }

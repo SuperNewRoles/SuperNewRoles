@@ -71,6 +71,7 @@ public sealed class FrankensteinAbility : AbilityBase
     private DeadBody _monsterBody;
     private byte _monsterBodyPlayerId = byte.MaxValue;
     private bool _isMonsterKillInProgress;
+    private float _killReturnDeadline;
     private Vector2 _playerOriginalPosition;
     private Vector2 _bodyOriginalPosition;
 
@@ -118,6 +119,7 @@ public sealed class FrankensteinAbility : AbilityBase
         Player.AddAbility(_impostorVisionAbility, new AbilityParentAbility(this));
 
         SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
+        SubscribeWithAbility(HudUpdateEvent.Instance, FinishKillReturn);
         SubscribeWithAbility(PreCalledMeetingEvent.Instance, OnPreCalledMeeting);
         SubscribeWithAbility(MeetingStartEvent.Instance, OnMeetingStart);
         SubscribeWithAbility(DieEvent.Instance, OnDie);
@@ -125,6 +127,7 @@ public sealed class FrankensteinAbility : AbilityBase
 
     public override void DetachToAlls()
     {
+        _killReturnDeadline = 0f;
         if (Player.AmOwner && IsMonster)
         {
             RpcEndMonster(this, _bodyOriginalPosition, decrementKill: false);
@@ -165,6 +168,7 @@ public sealed class FrankensteinAbility : AbilityBase
 
     private void OnPreCalledMeeting(CalledMeetingEventData data)
     {
+        _killReturnDeadline = 0f;
         // 会議開始時の死体一覧は各クライアントで集計されるため、集計前にその場で復元する。
         if (IsMonster)
             RestoreMonsterBody(_bodyOriginalPosition);
@@ -172,6 +176,7 @@ public sealed class FrankensteinAbility : AbilityBase
 
     private void OnMeetingStart(MeetingStartEventData data)
     {
+        _killReturnDeadline = 0f;
         if (!Player.AmOwner) return;
         if (!IsMonster) return;
 
@@ -180,8 +185,9 @@ public sealed class FrankensteinAbility : AbilityBase
 
     private void OnDie(DieEventData data)
     {
-        if (!Player.AmOwner) return;
         if (data.player?.PlayerId != Player.PlayerId) return;
+        _killReturnDeadline = 0f;
+        if (!Player.AmOwner) return;
         if (!IsMonster) return;
 
         RpcEndMonster(this, _bodyOriginalPosition, decrementKill: false);
@@ -204,6 +210,7 @@ public sealed class FrankensteinAbility : AbilityBase
             if (body == null) continue;
             if (!body.gameObject.activeInHierarchy) continue;
             if (body.Reported) continue;
+            if (GameData.Instance?.GetPlayerById(body.ParentId)?.DefaultOutfit == null) continue;
             if (IsDeadBodyInUse(body)) continue;
 
             Vector2 bodyPos = body.TruePosition;
@@ -264,11 +271,12 @@ public sealed class FrankensteinAbility : AbilityBase
     public static void RpcStartMonster(FrankensteinAbility ability, byte bodyPlayerId, Vector2 playerOriginalPosition, Vector2 bodyOriginalPosition, int pseudocideId)
     {
         if (ability == null || pseudocideId != 0) return;
-        if (ability.IsMonster) return;
+        if (ability.IsMonster || ability.Player.IsDead() || MeetingHud.Instance != null || ExileController.Instance != null) return;
 
+        // 同じIDの死体が複数ある場合も、送信側で選んだ位置に最も近いものを使う。
         DeadBody body = Object.FindObjectsOfType<DeadBody>()
-            .Where(x => x != null && x.ParentId == bodyPlayerId && BuskerPseudocideAbility.GetPseudocideId(x) == pseudocideId)
-            .OrderBy(x => Vector2.SqrMagnitude(x.TruePosition - bodyOriginalPosition))
+            .Where(x => x != null && x.ParentId == bodyPlayerId && BuskerPseudocideAbility.GetPseudocideId(x) == 0)
+            .OrderBy(x => ((Vector2)x.transform.position - bodyOriginalPosition).sqrMagnitude)
             .FirstOrDefault();
         if (body == null) return;
         if (body.Reported) return;
@@ -277,22 +285,23 @@ public sealed class FrankensteinAbility : AbilityBase
         ability.StartMonster(body, playerOriginalPosition, bodyOriginalPosition);
     }
 
-    internal bool CanStartMonster(DeadBody body) => !IsMonster && !IsDeadBodyInUse(body);
+    internal bool CanStartMonster(DeadBody body) => !IsMonster && !Player.IsDead() && MeetingHud.Instance == null &&
+        ExileController.Instance == null && !IsDeadBodyInUse(body) && GameData.Instance?.GetPlayerById(body.ParentId)?.DefaultOutfit != null;
 
     internal void StartMonster(DeadBody body, Vector2 playerOriginalPosition, Vector2 bodyOriginalPosition)
     {
-        if (IsMonster) return;
+        if (IsMonster || Player.IsDead() || MeetingHud.Instance != null || ExileController.Instance != null) return;
+        NetworkedPlayerInfo info = GameData.Instance?.GetPlayerById(body.ParentId);
+        if (info?.DefaultOutfit == null) return;
+
+        Player.Player.setOutfit(info);
+        SetDeadBodyActive(body, active: false);
+        _killReturnDeadline = 0f;
         _playerOriginalPosition = playerOriginalPosition;
         _bodyOriginalPosition = bodyOriginalPosition;
         _monsterBody = body;
         _monsterBodyPlayerId = body.ParentId;
         _isMonsterKillInProgress = false;
-
-        NetworkedPlayerInfo info = GameData.Instance?.GetPlayerById(body.ParentId);
-        if (info != null)
-            Player.Player.setOutfit(info);
-
-        SetDeadBodyActive(body, active: false);
     }
 
     [CustomRPC]
@@ -320,26 +329,47 @@ public sealed class FrankensteinAbility : AbilityBase
         ability._monsterBodyPlayerId = byte.MaxValue;
         ability._isMonsterKillInProgress = false;
 
-        if (ability.Player.AmOwner)
+        // 各端末のキル演出は独立して進む。本人の位置同期が先に届く端末でも
+        // 演出終了後にローカルの移動先を補正する。
+        if (ability.Player.AmOwner || decrementKill)
         {
-            ability.Player.Player.NetTransform.RpcSnapTo(ability._playerOriginalPosition);
-            ability.Player.Player.MyPhysics.body.velocity = Vector2.zero;
-            new LateTask(() =>
-            {
-                ability.Player.Player.transform.position = ability._playerOriginalPosition;
-                ability.Player.Player.NetTransform.RpcSnapTo(ability._playerOriginalPosition);
-                ability.Player.Player.MyPhysics.body.velocity = Vector2.zero;
-            }, 0.1f, "FrankensteinRestorePlayerPosition");
+            ability.ReturnToOrigin();
+            if (decrementKill)
+                ability._killReturnDeadline = Time.time + 3f;
         }
 
         ability._createButton?.ResetTimer();
     }
 
+    private void FinishKillReturn()
+    {
+        if (_killReturnDeadline == 0f) return;
+        if (Time.time >= _killReturnDeadline || Player.Player == null || Player.IsDead() ||
+            MeetingHud.Instance != null || IsMonster || Player.Player.inVent || Player.Player.inMovingPlat || Player.Player.onLadder)
+        {
+            _killReturnDeadline = 0f;
+            return;
+        }
+        if (Player.Player.isKilling || !Player.moveable) return;
+
+        _killReturnDeadline = 0f;
+        if (((Vector2)Player.Player.transform.position - _playerOriginalPosition).sqrMagnitude > 0.01f)
+            ReturnToOrigin();
+    }
+
+    private void ReturnToOrigin()
+    {
+        if (Player.AmOwner)
+            Player.Player.NetTransform.RpcSnapTo(_playerOriginalPosition);
+        else
+            Player.Player.NetTransform.SnapTo(_playerOriginalPosition);
+        Player.Player.MyPhysics.body.velocity = Vector2.zero;
+    }
+
     private void RestoreMonsterBody(Vector2 position)
     {
         DeadBody body = _monsterBody;
-        if (body == null)
-            body = Object.FindObjectsOfType<DeadBody>().FirstOrDefault(x => x != null && x.ParentId == _monsterBodyPlayerId);
+        // 使用した死体が破棄された場合、同じプレイヤーの別の死体は動かさない。
         if (body == null) return;
 
         body.transform.position = new Vector3(position.x, position.y, position.y / 1000f);
@@ -382,10 +412,11 @@ public sealed class FrankensteinCreateMonsterButtonAbility : CustomButtonBase
 
     public override void OnClick()
     {
-        if (_targetBody == null) return;
+        if (_targetBody == null || !_targetBody.gameObject.activeInHierarchy || _targetBody.Reported) return;
 
-        Vector2 playerPos = PlayerControl.LocalPlayer.GetTruePosition();
-        Vector2 bodyPos = _targetBody.TruePosition;
+        // RpcSnapTo は足元ではなく transform の座標を受け取る。
+        Vector2 playerPos = PlayerControl.LocalPlayer.transform.position;
+        Vector2 bodyPos = _targetBody.transform.position;
 
         if (!BuskerPseudocideAbility.RequestBodyUse(_targetBody, _ability, playerPos))
             FrankensteinAbility.RpcStartMonster(_ability, _targetBody.ParentId, playerPos, bodyPos, 0);

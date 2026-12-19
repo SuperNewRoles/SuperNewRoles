@@ -38,9 +38,10 @@ class ControllerManagerUpdatePatch
             throw new NotImplementedException("LogKey not supported");
             // LoggerPlus.SaveLog(via, via);
         }
-        if (!AmongUsClient.Instance.AmHost) return;
+        var client = AmongUsClient.Instance;
+        if (client == null || !client.AmHost) return;
         //　ゲーム中
-        if (AmongUsClient.Instance.GameState == AmongUsClient.GameStates.Started)
+        if (client.GameState == AmongUsClient.GameStates.Started)
         {
             // 廃村
             if (ModHelpers.GetManyKeyDown(HaisonKeyCodes))
@@ -55,15 +56,17 @@ class ControllerManagerUpdatePatch
                 MeetingHud.Instance.RpcClose();
             }
         }
-        else if (AmongUsClient.Instance.GameState == AmongUsClient.GameStates.Joined && GameStartManager.Instance != null)
+        // Joined 直後はロビーの生成前の場合がある。Instance で存在確認すると空の GameStartManager が生成される。
+        else if (client.GameState == AmongUsClient.GameStates.Joined &&
+                 DestroyableSingleton<GameStartManager>.InstanceExists)
         {
             if (Input.GetKeyDown(KeyCode.F7))
             {
-                FastDestroyableSingleton<GameStartManager>.Instance.ResetStartState();
+                GameStartManager.Instance.ResetStartState();
             }
             else if (Input.GetKeyDown(KeyCode.F8))
             {
-                FastDestroyableSingleton<GameStartManager>.Instance.countDownTimer = 0;
+                GameStartManager.Instance.countDownTimer = 0;
             }
         }
     }

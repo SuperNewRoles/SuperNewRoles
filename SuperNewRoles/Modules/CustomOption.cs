@@ -200,15 +200,22 @@ public static class CustomOptionManager
     }
     public static void RpcSyncOptionsAll()
     {
-        var options = CustomOptions.Where(o => !o.IsDefaultValue).ToDictionary(o => o.IndexId, o => o.Selection);
-        int keysMax = options.Keys.Count > 0 ? options.Keys.Max() : 0;
-        for (int i = 0; i <= keysMax; i += 30)
+        foreach (var (options, reset) in BuildSyncChunks(CustomOptions))
+            _RpcSyncOptionsAll(options, reset);
+    }
+
+    internal static IEnumerable<(Dictionary<ushort, byte> Options, bool Reset)> BuildSyncChunks(IEnumerable<CustomOption> options)
+    {
+        // IndexId が離れていても、送信する設定の件数で分割する。
+        bool first = true;
+        foreach (var chunk in options.Where(o => !o.IsDefaultValue).OrderBy(o => o.IndexId).Chunk(30))
         {
-            var partialOptions = options
-                .Where(kvp => kvp.Key >= i && kvp.Key < i + 30)
-                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
-            _RpcSyncOptionsAll(partialOptions, i == 0);
+            yield return (chunk.ToDictionary(o => o.IndexId, o => o.Selection), first);
+            first = false;
         }
+        // 全項目が既定値でも、ゲストに残った前回の設定を解除する。
+        if (first)
+            yield return (new Dictionary<ushort, byte>(), true);
     }
     // カスタムオプションをロードするメソッド
     public static void Load()
@@ -358,7 +365,7 @@ public static class CustomOptionManager
 
     private static void SortAndAssignIntIds()
     {
-        var sortedOptions = CustomOptions.OrderBy(x => x.Id).ToList();
+        var sortedOptions = CustomOptions.OrderBy(x => x.Id, StringComparer.Ordinal).ToList();
         for (int i = 0; i < sortedOptions.Count; i++)
         {
             sortedOptions[i].IndexId = (ushort)i;

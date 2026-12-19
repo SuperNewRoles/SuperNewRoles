@@ -80,6 +80,9 @@ public class TeruteruAbility : AbilityBase
         SubscribeWithAbility(ExileEvent.Instance, OnPlayerExiled);
     }
 
+    internal bool MeetsExileTaskRequirement =>
+        !_data.RequireTaskCompletion || ModHelpers.TaskCompletedData(Player.Data).completed >= _data.RequiredTaskCount;
+
     private void OnPlayerExiled(ExileEventData data)
     {
         if (!AmongUsClient.Instance.AmHost)
@@ -87,19 +90,7 @@ public class TeruteruAbility : AbilityBase
         // プレイヤーが追放された時の処理
         if (data.exiled == null || data.exiled.PlayerId != Player.PlayerId)
             return;
-        // タスク完了が必要な設定がオンの場合
-        if (_data.RequireTaskCompletion)
-        {
-            // タスク数をチェック
-            var (tasksCompleted, tasksTotal) = ModHelpers.TaskCompletedData(Player.Data);
-
-            // 設定された必要タスク数を使用
-            if (tasksCompleted < _data.RequiredTaskCount)
-            {
-                // タスク不足で勝利条件を満たさない
-                return;
-            }
-        }
+        if (!MeetsExileTaskRequirement) return;
 
         // 勝利条件を満たした場合、ゲーム終了
         EndGamer.RpcEndGameWithWinner(CustomGameOverReason.TeruteruWin, WinType.SingleNeutral, [Player], Teruteru.Instance.RoleColor, "Teruteru");

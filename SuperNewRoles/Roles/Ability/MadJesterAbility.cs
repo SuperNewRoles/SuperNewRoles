@@ -30,13 +30,21 @@ public class MadJesterAbility : AbilityBase
         SubscribeWithAbility(AdditionalMeetingExileEvent.Instance, OnPlayerExiled);
     }
 
+    internal bool MeetsExileTaskRequirement
+    {
+        get
+        {
+            var (completed, total) = ModHelpers.TaskCompletedData(Player.Data);
+            return total > 0 && completed == total;
+        }
+    }
+
     private void OnPlayerExiled(WrapUpEventData data)
     {
         if (!AmongUsClient.Instance.AmHost || data.exiled?.PlayerId != Player.PlayerId || !data.exiled.IsDead)
             return;
 
-        var (completed, total) = ModHelpers.TaskCompletedData(Player.Data);
-        if (total > 0 && completed == total)
+        if (MeetsExileTaskRequirement)
             EndGamer.RpcEndGameImpostorWin();
     }
 }

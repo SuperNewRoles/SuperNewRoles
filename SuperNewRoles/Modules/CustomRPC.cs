@@ -23,6 +23,12 @@ public class CustomRPCAttribute : Attribute
     public bool OnlyOtherPlayer { get; }
     public bool HostOnly { get; set; }
     public bool AbilityOwnerOnly { get; set; }
+    /// <summary>
+    /// 本人の分だけを報告するRPC用。受信時に第1引数のExPlayerControlと、
+    /// RPCを受け取ったPlayerControl（送信側が指定したNetId）との不一致を拒否する。
+    /// 通信相手の認証や報告内容の正しさまでは保証しない。
+    /// </summary>
+    public bool RequireSenderAsFirstArgument { get; set; }
     public CustomRPCAttribute(bool onlyOtherPlayer = false)
     {
         OnlyOtherPlayer = onlyOtherPlayer;
@@ -92,6 +98,7 @@ public static class CustomRPCManager
     private static HashSet<MethodBase> InstanceMethodSet = new();
     private static readonly HashSet<MethodBase> HostOnlyMethods = new();
     private static readonly HashSet<MethodBase> AbilityOwnerOnlyMethods = new();
+    private static readonly HashSet<MethodBase> SenderCheckedMethods = new();
 
     private const byte SNRBaseRpcId = byte.MaxValue - 1;
     /// <summary>
@@ -349,6 +356,7 @@ public static class CustomRPCManager
         OnlyOtherFlagsByMethod[method] = attribute.OnlyOtherPlayer;
         if (attribute.HostOnly) HostOnlyMethods.Add(method);
         if (attribute.AbilityOwnerOnly) AbilityOwnerOnlyMethods.Add(method);
+        if (attribute.RequireSenderAsFirstArgument) SenderCheckedMethods.Add(method);
         ParamTypesByMethod[method] = paramTypes; // 事前取得したパラメータ型を使用
         if (!method.IsStatic && typeof(AbilityBase).IsAssignableFrom(method.DeclaringType))
         {
@@ -536,6 +544,9 @@ public static class CustomRPCManager
                         }
 
                         if (__instance == null) return;
+                        if (SenderCheckedMethods.Contains(method) &&
+                            (argsRecv.Length == 0 || argsRecv[0] is not ExPlayerControl sender || sender.Player != __instance))
+                            return;
                         ReceivedRpcMethod = method;
                         try
                         {
