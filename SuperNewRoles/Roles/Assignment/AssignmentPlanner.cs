@@ -8,22 +8,8 @@ namespace SuperNewRoles.Roles.Assignment;
 internal static class AssignmentTransaction
 {
     // 参加者が変わった場合だけ再計算する。送信開始後は二重配役を避けるため再試行しない。
-    internal static bool Run(Func<Action> prepare, Action<string> discard, Action fallback, Action<Exception> publishFailed)
+    internal static bool Run(Func<Action> prepare, Action<string> discard, Action fallback)
     {
-        bool Publish(Action send)
-        {
-            try
-            {
-                send();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                publishFailed(ex);
-                return false;
-            }
-        }
-
         for (int attempt = 0; attempt < 2; attempt++)
         {
             Action publish;
@@ -41,9 +27,11 @@ internal static class AssignmentTransaction
                 discard("ParticipantsChanged");
                 continue;
             }
-            return Publish(publish);
+            // 送信の例外は代替配役も含めて呼び出し元の廃村処理へ渡す。
+            publish();
+            return true;
         }
-        Publish(fallback);
+        fallback();
         return false;
     }
 }

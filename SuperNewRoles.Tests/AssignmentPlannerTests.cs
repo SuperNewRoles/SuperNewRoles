@@ -97,7 +97,7 @@ public class AssignmentPlannerTests
     {
         int attempts = 0, sent = 0, discarded = 0;
         Assert.True(AssignmentTransaction.Run(() => ++attempts == 1 ? null : () => sent++,
-            _ => discarded++, () => throw new Exception(), ex => throw ex));
+            _ => discarded++, () => throw new Exception()));
         Assert.Equal((2, 1, 1), (attempts, sent, discarded));
     }
 
@@ -112,7 +112,7 @@ public class AssignmentPlannerTests
             attempts++;
             if (throws) throw new InvalidOperationException();
             return null;
-        }, _ => { }, () => fallback++, ex => throw ex));
+        }, _ => { }, () => fallback++));
         Assert.Equal((expectedAttempts, 1), (attempts, fallback));
     }
 
@@ -121,14 +121,14 @@ public class AssignmentPlannerTests
     [InlineData(true)]
     public void PublishingFailureDoesNotRetryOrFallBack(bool failDuringFallback)
     {
-        int sent = 0, failures = 0;
+        int sent = 0;
         var failure = new InvalidOperationException();
         void Send() { sent++; throw failure; }
-        Assert.False(AssignmentTransaction.Run(
+        var thrown = Assert.Throws<InvalidOperationException>(() => AssignmentTransaction.Run(
             () => failDuringFallback ? null : Send, _ => { },
-            () => { Assert.True(failDuringFallback); Send(); },
-            ex => { Assert.Same(failure, ex); failures++; }));
-        Assert.Equal((1, 1), (sent, failures));
+            () => { Assert.True(failDuringFallback); Send(); }));
+        Assert.Same(failure, thrown);
+        Assert.Equal(1, sent);
     }
 
     private static AssignmentTicket Single(RoleId id, Team team, int chance = 100, int count = 1) =>
@@ -188,13 +188,16 @@ public class AssignmentPlannerTests
     }
 
     [Fact]
-    public void OnePairSupportsMultipleBreakersButUnplaceablePairDoesNot()
+    public void OnePairSupportsOnlyAsManyBreakersAsRemainingSlots()
     {
         var ticket = Single(RoleId.LoversBreaker, Team.Neutral, 100, 2);
         var valid = Draw([ticket], pairs: 1);
         Assert.Equal(2, valid.Slots.Count(s => s.Role == RoleId.LoversBreaker));
         Assert.Single(valid.Couples);
-        Assert.False(Draw([ticket], crew: 2, pairs: 1).Has(RoleId.LoversBreaker));
+        var limited = Draw([ticket], crew: 2, pairs: 1);
+        Assert.Single(limited.Couples);
+        Assert.Single(limited.Slots.Where(s => s.Role == RoleId.LoversBreaker));
+        Assert.False(Draw([ticket], crew: 1, pairs: 1).Has(RoleId.LoversBreaker));
     }
 
     [Fact]

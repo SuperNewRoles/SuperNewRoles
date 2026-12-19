@@ -39,8 +39,7 @@ public static partial class AssignRoles
         {
             foreach (var player in ConnectedPlayers())
                 AssignRole(player, player.Data.Role?.IsImpostor == true ? RoleId.Impostor : RoleId.Crewmate);
-        },
-        ex => Logger.Error($"新配役の送信中に例外が発生しました。再配役せず試合を続行します: {ex}"));
+        });
 
     private static Action PrepareAssignment()
     {
