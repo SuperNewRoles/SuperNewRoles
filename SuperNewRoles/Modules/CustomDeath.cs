@@ -24,11 +24,6 @@ public static class CustomDeathExtensions
     }
     public static void CustomDeath(this ExPlayerControl player, CustomDeathType deathType, ExPlayerControl source = null, bool suppressKillAnimation = false)
     {
-        // 同じ停止死のRPCが続けて届いても、死亡ログと死体を二重生成しない。
-        if (deathType == CustomDeathType.Tuna &&
-            (player == null || player.Player == null || player.IsDead() || player.FinalStatus == FinalStatus.Tuna))
-            return;
-
         string sourceName = source?.Player?.Data?.PlayerName ?? "NoPlayer";
         string sourceRoleStr = source != null ? source.Role.ToString() : "NoRole";
         Logger.Info($"[Death] {deathType}: {player.PlayerId}:{player.Player.Data.PlayerName}({player.Role}) killed by {source?.PlayerId ?? -1}:{sourceName}({sourceRoleStr})", "SNR.GameState");
