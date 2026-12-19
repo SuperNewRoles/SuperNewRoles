@@ -5,6 +5,7 @@ using SuperNewRoles.Modules;
 using SuperNewRoles.Events;
 using SuperNewRoles.Events.PCEvents;
 using SuperNewRoles.Roles.Crewmate;
+using SuperNewRoles.Roles.Neutral;
 using System.Linq;
 using System.Collections;
 using BepInEx.Unity.IL2CPP.Utils.Collections;
@@ -26,7 +27,7 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
 
     // IButtonEffect implementation
     public bool isEffectActive { get; set; } = false;
-    public Action OnEffectEnds => () => { if (EffectTimer > 0) OnReborn(state.Id); else RpcExpirePseudocide(state.Id); };
+    public Action OnEffectEnds => ResolvePseudocide;
     public float EffectDuration { get; set; }
     public float EffectTimer { get; set; } = 0f;
 
@@ -43,35 +44,94 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
         return busker != null && busker.CurrentDeadbody == body ? busker.state.Id : 0;
     }
 
-    internal static void ConfirmBodyUse(DeadBody body, bool sync = false)
+    // 他の端末では復活と利用の到着順が逆転するため、利用者は結果を先取りしない。
+    internal static bool RequestBodyUse(DeadBody body, AbilityBase user, Vector2 origin = default)
     {
-        if (body == null) return;
+        int id = GetPseudocideId(body);
+        if (id == 0) return false;
         var busker = ExPlayerControl.ById(body.ParentId)?.GetAbility<BuskerPseudocideAbility>();
-        if (busker == null || !busker.state.Active || busker.CurrentDeadbody != body) return;
-
-        // 各端末で実行される死体利用RPCの中からは再送しない。
-        if (sync) busker.RpcConfirmBodyUse(busker.state.Id);
-        else busker.ConfirmDeathFromBodyUse();
+        busker?.RpcRequestBodyUse(id, user.Player.PlayerId, user.AbilityId, origin, body.TruePosition);
+        return true;
     }
 
     [CustomRPC]
-    private void RpcConfirmBodyUse(int id)
+    private void RpcRequestBodyUse(int id, byte userId, ulong abilityId, Vector2 origin, Vector2 bodyPosition)
     {
-        if (id == state.Id) ConfirmDeathFromBodyUse();
+        if (!Player.AmOwner || !state.CanFinish(id)) return;
+        var user = ExPlayerControl.ById(userId);
+        var body = CurrentDeadbody;
+        if (user == null) return;
+        var ability = user.GetAbility(abilityId);
+        bool valid = MeetingHud.Instance == null && !user.IsDead() && body != null &&
+            !body.Reported && body.gameObject.activeInHierarchy && (ability switch
+        {
+            MatryoshkaAbility matryoshka => matryoshka.CanWear(body),
+            FrankensteinAbility monster => monster.CanStartMonster(body),
+            EatDeadBodyAbility or PsychometristReadAbility => true,
+            _ => false
+        });
+        if (valid) RpcResolveBodyUse(id, userId, abilityId, origin, bodyPosition);
+        else if (ability is MatryoshkaAbility matryoshkaUser)
+            RpcRejectWear(id, userId, matryoshkaUser.AbilityId);
     }
 
-    [CustomRPC]
+    [CustomRPC(AbilityOwnerOnly = true)]
+    private void RpcRejectWear(int id, byte userId, ulong abilityId)
+    {
+        if (!state.CanFinish(id) || CurrentDeadbody == null) return;
+        if (ExPlayerControl.ById(userId)?.GetAbility(abilityId) is MatryoshkaAbility matryoshka)
+            matryoshka.CancelPendingWear(CurrentDeadbody);
+    }
+
+    internal void ApproveOwlStorage(OwlDeadBodyTransportAbility owl, int id)
+    {
+        if (!Player.AmOwner || !state.CanFinish(id) || CurrentDeadbody == null ||
+            CurrentDeadbody != owl.DeadBodyInTransport) return;
+        RpcResolveBodyUse(id, owl.Player.PlayerId, owl.AbilityId, default, default);
+    }
+
+    [CustomRPC(AbilityOwnerOnly = true)]
+    private void RpcResolveBodyUse(int id, byte userId, ulong abilityId, Vector2 origin, Vector2 bodyPosition)
+    {
+        // 利用者が切断・役職変更済みでも、本人が確定した死亡は全端末で反映する。
+        if (!state.TryFinish(id)) return;
+        var body = CurrentDeadbody;
+        CurrentDeadbody = null;
+        FinishDeath();
+        if (body == null) return;
+        var user = ExPlayerControl.ById(userId);
+        if (user == null || user.IsDead() || MeetingHud.Instance != null) return;
+        switch (user.GetAbility(abilityId))
+        {
+            case MatryoshkaAbility matryoshka:
+                matryoshka.WearBody(Player, body);
+                break;
+            case FrankensteinAbility monster:
+                monster.StartMonster(body, origin, bodyPosition);
+                break;
+            case EatDeadBodyAbility vulture:
+                vulture.EatConfirmedBody(body);
+                break;
+            case PsychometristReadAbility reader when user.AmOwner:
+                reader.AnalyzeBody(body);
+                break;
+            case OwlDeadBodyTransportAbility owl:
+                owl.StoreBody(body);
+                break;
+        }
+    }
+
+    [CustomRPC(AbilityOwnerOnly = true)]
     private void RpcExpirePseudocide(int id)
     {
         if (id == state.Id) OnPseudocideEnd();
     }
 
-    private void ConfirmDeathFromBodyUse()
+    private void ResolvePseudocide()
     {
-        if (!state.Active || CurrentDeadbody == null) return;
-        // 死体の管理を利用側に渡す。着用解除などで再表示されても復活させない。
-        CurrentDeadbody = null;
-        OnPseudocideEnd();
+        if (!Player.AmOwner || !state.Active) return;
+        if (EffectTimer > 0 && CurrentDeadbody != null) OnReborn(state.Id);
+        else RpcExpirePseudocide(state.Id);
     }
 
     private DisibleHauntAbility _disableHauntAbility;
@@ -106,7 +166,7 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
         if (isEffectActive)
         {
             // 復活処理
-            OnReborn(state.Id);
+            ResolvePseudocide();
         }
         else
         {
@@ -144,7 +204,7 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
         CurrentDeadbody = null;
     }
 
-    [CustomRPC]
+    [CustomRPC(AbilityOwnerOnly = true)]
     private void StartPseudocide(int id)
     {
         if (!state.TryStart(id)) return;
@@ -164,11 +224,11 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
 
     }
 
-    [CustomRPC]
+    [CustomRPC(AbilityOwnerOnly = true)]
     private void OnReborn(int id)
     {
         // キャンセル時は共通ボタン側で先に isEffectActive が false になる。
-        if (CurrentDeadbody == null || !state.TryFinish(id)) return;
+        if (!state.TryFinish(id)) return;
 
         // 偽装死エフェクトを終了
         isEffectActive = false;
@@ -199,7 +259,11 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
     {
         // 共通ボタンが時間切れ時に先に isEffectActive を落とすため、確定済みかは別に判定する。
         if (!state.TryFinish(state.Id)) return;
+        FinishDeath();
+    }
 
+    private void FinishDeath()
+    {
         // 偽装死エフェクトを終了
         isEffectActive = false;
         EffectTimer = 0f;
@@ -225,7 +289,7 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
 
     public override void OnMeetingEnds()
     {
-        OnPseudocideEnd();
+        EndForMeeting();
         base.OnMeetingEnds();
     }
 
@@ -243,7 +307,15 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
 
     private void OnMeetingStart(MeetingStartEventData data)
     {
-        OnPseudocideEnd();
+        EndForMeeting();
+    }
+
+    private void EndForMeeting()
+    {
+        // 会議開始が復活通知を追い越しても、他端末で先に死亡を確定しない。
+        if (!state.Active) return;
+        if (Player.AmOwner) RpcExpirePseudocide(state.Id);
+        else if (Player.Data?.Disconnected == true) OnPseudocideEnd();
     }
 
     public override string buttonText => isEffectActive ?
@@ -270,9 +342,11 @@ internal struct PseudocideState
         return true;
     }
 
+    public bool CanFinish(int id) => Active && id == Id;
+
     public bool TryFinish(int id)
     {
-        if (!Active || id != Id) return false;
+        if (!CanFinish(id)) return false;
         Active = false;
         return true;
     }

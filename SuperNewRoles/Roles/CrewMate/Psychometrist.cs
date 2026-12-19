@@ -301,7 +301,11 @@ public sealed class PsychometristReadAbility : CustomButtonBase, IButtonEffect
         if (target == null) return;
         if (MeetingHud.Instance != null) return;
         if (target.Reported) return;
+        if (!BuskerPseudocideAbility.RequestBodyUse(target, this)) AnalyzeBody(target);
+    }
 
+    internal void AnalyzeBody(DeadBody target)
+    {
         // 死亡時刻の誤差を計算
         int deviation = 0;
         int devRange = Data.TimeDeviation;
@@ -331,9 +335,6 @@ public sealed class PsychometristReadAbility : CustomButtonBase, IButtonEffect
         {
             _deathInfoTexts[target.ParentId] = (target, existing.text, deviation);
         }
-
-        // 読み取り完了は本人の端末でのみ実行される。対象を選んだだけでは確定しない。
-        BuskerPseudocideAbility.ConfirmBodyUse(target, sync: true);
 
         // 報告ブロックの設定
         if (!Data.IsReportCheckedDeadBody)

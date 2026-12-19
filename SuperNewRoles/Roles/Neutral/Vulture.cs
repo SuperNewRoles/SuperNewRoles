@@ -140,7 +140,8 @@ public class EatDeadBodyAbility : CustomButtonBase
     private void EatDeadBody(DeadBody deadBody)
     {
         // 死体を消す
-        RpcEatDeadBody(deadBody.ParentId, this, BuskerPseudocideAbility.GetPseudocideId(deadBody));
+        if (BuskerPseudocideAbility.RequestBodyUse(deadBody, this)) return;
+        RpcEatDeadBody(deadBody.ParentId, this, 0);
 
         // 勝利条件を確認
         CheckWinCondition();
@@ -159,6 +160,7 @@ public class EatDeadBodyAbility : CustomButtonBase
     [CustomRPC]
     public static void RpcEatDeadBody(int parentId, EatDeadBodyAbility ability, int pseudocideId)
     {
+        if (pseudocideId != 0) return;
         bool ateOrpheusRitualCorpse = false;
         bool ateDeadBody = false;
         foreach (DeadBody deadBody in UnityEngine.Object.FindObjectsOfType<DeadBody>())
@@ -168,7 +170,6 @@ public class EatDeadBodyAbility : CustomButtonBase
             {
                 ateDeadBody = true;
                 ateOrpheusRitualCorpse |= OrpheusMainAbility.IsManagedCorpseBody(deadBody);
-                BuskerPseudocideAbility.ConfirmBodyUse(deadBody);
                 GameObject.Destroy(deadBody.gameObject);
             }
         }
@@ -177,5 +178,12 @@ public class EatDeadBodyAbility : CustomButtonBase
         if (ateOrpheusRitualCorpse)
             OrpheusMainAbility.MarkCorpseUnavailableFromExternalUse((byte)parentId);
         ability._eatenBodies++;
+    }
+
+    internal void EatConfirmedBody(DeadBody body)
+    {
+        GameObject.Destroy(body.gameObject);
+        _eatenBodies++;
+        if (Player.AmOwner) CheckWinCondition();
     }
 }

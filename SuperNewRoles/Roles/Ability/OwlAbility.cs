@@ -311,7 +311,7 @@ public class OwlDeadBodyTransportAbility : CustomButtonBase, IButtonEffect
             RpcCancelHide(ability, id, pseudocideId);
             return;
         }
-        RpcHideDeadBody(ability, id, pseudocideId);
+        ExPlayerControl.LocalPlayer.GetAbility<BuskerPseudocideAbility>()?.ApproveOwlStorage(ability, pseudocideId);
     }
 
     [CustomRPC]
@@ -327,11 +327,15 @@ public class OwlDeadBodyTransportAbility : CustomButtonBase, IButtonEffect
     {
         // 同じ ParentId の複製を取り直さず、現在掴んでいる死体だけを収納する。
         var body = ability?.DeadBodyInTransport;
-        if (body == null || body.ParentId != id || BuskerPseudocideAbility.GetPseudocideId(body) != pseudocideId) return;
-        ability.ReleaseBody();
+        if (pseudocideId != 0 || body == null || body.ParentId != id || BuskerPseudocideAbility.GetPseudocideId(body) != 0) return;
+        ability.StoreBody(body);
+    }
+
+    internal void StoreBody(DeadBody body)
+    {
+        if (DeadBodyInTransport == body) ReleaseBody();
         body.transform.position = DeadBodyVisibility.HiddenPosition;
-        BuskerPseudocideAbility.ConfirmBodyUse(body);
-        if (ability.Player.AmOwner) ability._deadBodyCountIncrement();
+        if (Player.AmOwner) _deadBodyCountIncrement();
     }
 }
 
