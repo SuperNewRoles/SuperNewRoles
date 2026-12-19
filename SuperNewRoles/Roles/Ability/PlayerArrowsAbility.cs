@@ -9,7 +9,7 @@ namespace SuperNewRoles.Roles.Ability;
 
 class PlayerArrowsAbility : AbilityBase
 {
-    public bool ShowWhenNear { get; init; }
+    private readonly bool forceShowWhenNear;
     private Func<IEnumerable<ExPlayerControl>> getPlayers;
     private Func<ExPlayerControl, Color32> getColor;
 
@@ -21,10 +21,12 @@ class PlayerArrowsAbility : AbilityBase
     private readonly HashSet<ExPlayerControl> targetPlayersSetCache = new();
 
 
-    public PlayerArrowsAbility(Func<IEnumerable<ExPlayerControl>> getPlayers, Func<ExPlayerControl, Color32> getColor)
+    public PlayerArrowsAbility(Func<IEnumerable<ExPlayerControl>> getPlayers, Func<ExPlayerControl, Color32> getColor,
+        bool forceShowWhenNear = false)
     {
         this.getPlayers = getPlayers;
         this.getColor = getColor;
+        this.forceShowWhenNear = forceShowWhenNear;
     }
 
     public override void AttachToLocalPlayer()
@@ -63,7 +65,7 @@ class PlayerArrowsAbility : AbilityBase
         }
         else
         {
-            var newArrow = new Arrow(Color.white) { ShowWhenNear = this.ShowWhenNear };
+            var newArrow = new Arrow(Color.white, forceShowWhenNear);
             allCreatedArrows.Add(newArrow); // 生成した矢印を追跡リストに追加
             // newArrow.arrow はデフォルトでアクティブだと仮定
             return newArrow;

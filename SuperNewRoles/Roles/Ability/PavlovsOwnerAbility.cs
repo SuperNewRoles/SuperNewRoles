@@ -47,8 +47,9 @@ public class PavlovsOwnerAbility : AbilityBase
                 arrowTargets[0] = GetLivingDog();
                 return arrowTargets;
             },
-            _ => PavlovsDog.Instance.RoleColor
-        ) { ShowWhenNear = true }, parentAbility);
+            _ => PavlovsDog.Instance.RoleColor,
+            forceShowWhenNear: true
+        ), parentAbility);
     }
 
     private CustomSidekickButtonAbility CreateSidekickAbility(PlayerControl player)
