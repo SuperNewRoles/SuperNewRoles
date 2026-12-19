@@ -650,7 +650,7 @@ public static class RoleOptionMenu
     {
         if (AmongUsClient.Instance == null || AmongUsClient.Instance.GameState != InnerNet.InnerNetClient.GameStates.Joined)
             return;
-        if (GameStartManager.Instance == null)
+        if (!DestroyableSingleton<GameStartManager>.InstanceExists)
             return;
         var maskArea = GameStartManager.Instance.transform.FindChild("StartGameArea/Host Info/Content/Player Area/MaskArea");
         if (maskArea != null)

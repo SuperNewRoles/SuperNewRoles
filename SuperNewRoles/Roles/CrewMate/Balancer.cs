@@ -89,6 +89,9 @@ class BalancerAbility : AbilityBase, IAbilityCount
     private byte leftCandidateId;
     private byte rightCandidateId;
     private static (int Meeting, byte Candidate)? pendingAdditionalExile;
+    internal static ExPlayerControl AdditionalExileCandidate =>
+        pendingAdditionalExile is { } pending && pending.Meeting == MeetingStartEvent.MeetingCount
+            ? ExPlayerControl.ById(pending.Candidate) : null;
     private bool isDoubleExile = false;
     public bool isOnePlayerDead = false;
     private bool isNoPlayerToExile = false;
