@@ -65,9 +65,14 @@ class Tuna : RoleBase<Tuna>
 
         private void OnUpdate()
         {
-            // 死亡している場合は何もしない
-            if (Player.Data.IsDead)
+            // 死亡直後にIsDeadが一時的に戻っても、蘇生で死因が解除されるまで再送しない。
+            if (Player.IsDead() || Player.FinalStatus == FinalStatus.Tuna)
+            {
+                _stopTimer = 0f;
+                isMoveStarted = false;
+                _lastPosition = Player.transform.position;
                 return;
+            }
 
             // 会議中は何もしない
             if (MeetingHud.Instance != null)
@@ -143,14 +148,12 @@ class Tuna : RoleBase<Tuna>
 
         private void KillPlayer()
         {
-            if (Player.Data.IsDead) return;
+            if (!Player.AmOwner || Player.IsDead() || Player.FinalStatus == FinalStatus.Tuna) return;
 
-            // プレイヤーを殺す
-            if (Player.AmOwner)
-            {
-                // 自分自身の場合は直接死亡処理
-                ((ExPlayerControl)Player).RpcCustomDeath(CustomDeathType.Tuna);
-            }
+            // RPCのローカル実行より先に今回の停止判定を消費する。
+            _stopTimer = 0f;
+            isMoveStarted = false;
+            Player.RpcCustomDeath(CustomDeathType.Tuna);
         }
 
     }
