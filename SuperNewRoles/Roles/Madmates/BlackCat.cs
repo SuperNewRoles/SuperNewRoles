@@ -78,7 +78,7 @@ public class RevengeExileAbility : AbilityBase
         if (alivePlayers.Count > 0)
         {
             ExPlayerControl randomPlayer = alivePlayers[UnityEngine.Random.Range(0, alivePlayers.Count)];
-            randomPlayer.RpcCustomDeath(CustomDeathType.Exile);
+            randomPlayer.RpcExiledCustom();
         }
     }
 }
