@@ -1,4 +1,5 @@
 using HarmonyLib;
+using SuperNewRoles.Modules;
 using SuperNewRoles.Modules.Events.Bases;
 
 namespace SuperNewRoles.Events;
@@ -36,8 +37,10 @@ public class PlayerPhysicsRpcEnterVentPrefixEvent : EventTargetBase<PlayerPhysic
 [HarmonyPatch(typeof(PlayerPhysics), nameof(PlayerPhysics.RpcEnterVent))]
 public static class VentUsePatch
 {
-    public static bool Prefix(int ventId)
+    public static bool Prefix(PlayerPhysics __instance, int ventId)
     {
+        ExPlayerControl player = __instance.myPlayer;
+        if (player?.IsVentEntryBlocked == true) return false;
         PlayerPhysicsRpcEnterVentPrefixEvent.Invoke(ventId, out bool result);
         return result;
     }

@@ -79,6 +79,7 @@ public class ExPlayerControlTests
         SetField(ex, "_playerAbilities", new List<AbilityBase>());
         SetField(ex, "_abilitiesById", new Dictionary<ulong, AbilityBase>());
         SetField(ex, "_issuedAbilityIds", new HashSet<ulong>());
+        SetField(ex, "ventEntryBlockers", new HashSet<AbilityBase>());
 
         // Initialize optimized caches
         SetField(ex, "_typeIdAbilityCache", new Dictionary<int, AbilityBase>());

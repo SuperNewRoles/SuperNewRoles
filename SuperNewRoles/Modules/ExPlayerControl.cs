@@ -975,6 +975,27 @@ public class ExPlayerControl
         (int complete, int all) result = ModHelpers.TaskCompletedData(Data);
         return (result.complete, ResolveRequiredTaskCount(result.all));
     }
+    // 複数の能力が同時に制限している場合は、最後の能力が解除されるまで進入を禁止する。
+    private readonly HashSet<AbilityBase> ventEntryBlockers = new();
+    private bool requestedVentExit;
+    internal bool IsVentEntryBlocked => ventEntryBlockers.Count != 0;
+    internal void BlockVentEntry(AbilityBase source) => ventEntryBlockers.Add(source);
+    internal void UnblockVentEntry(AbilityBase source)
+    {
+        ventEntryBlockers.Remove(source);
+        if (!IsVentEntryBlocked) requestedVentExit = false;
+    }
+
+    internal void ExitVentIfEntryBlocked()
+    {
+        if (!AmOwner || !IsVentEntryBlocked || requestedVentExit || Player.Visible || Player.walkingToVent) return;
+        var vent = Vent.currentVent;
+        if (vent == null) return;
+        requestedVentExit = true;
+        vent.SetButtons(false);
+        MyPhysics.RpcExitVent(vent.Id);
+    }
+
     public bool CanUseVent()
         => TryGetVentDecision(out _, out var decision) ? decision : CanUseVentVanilla();
     public bool ShowVanillaVentButton()
@@ -992,6 +1013,12 @@ public class ExPlayerControl
 
     private bool TryGetVentDecision(out CustomVentAbility source, out bool decision)
     {
+        if (IsVentEntryBlocked && !Player.inVent)
+        {
+            source = null;
+            decision = false;
+            return true;
+        }
         var abilities = GetPrioritizedAbilities<CustomVentAbility>();
         if (abilities != null)
         {
