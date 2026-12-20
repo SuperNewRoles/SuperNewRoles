@@ -198,6 +198,7 @@ public partial class SuperNewRolesPlugin : BasePlugin
 
         HarmonyPatchAllTask?.Wait();
         CustomRPCManagerLoadTask?.Wait();
+        AddComponent<ApplicationQuitObserver>();
         ReportLoadStage("RPC patching / pending patch waits");
 
         Logger.LogInfo("SuperNewRoles loaded");
