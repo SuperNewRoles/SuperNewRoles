@@ -284,6 +284,8 @@ public abstract class WaveCannonObjectBase
         WaveCannonObjectBase obj = ability?.WaveCannonObject;
         if (obj == null || obj.ShotId != id || obj.checkedWiseman) return;
         obj._touchedWiseman = wiseMan;
+        if (wiseMan != null && wiseMan.TryGetAbility<WiseManAbility>(out var wiseManAbility))
+            wiseManAbility.Guarded = true;
         if (!obj.isShootingStarted)
             obj.OnAnimationShoot();
         obj.isShootingStarted = true;
@@ -294,10 +296,6 @@ public abstract class WaveCannonObjectBase
         RoleEffectAnimation roleEffectAnimation = GameObject.Instantiate<RoleEffectAnimation>(DestroyableSingleton<RoleManager>.Instance.protectAnim, wiseMan.Player.gameObject.transform);
         roleEffectAnimation.SetMaskLayerBasedOnWhoShouldSee(shouldBeVisible: true);
         roleEffectAnimation.Play(wiseMan, null, wiseMan.cosmetics.FlipX, RoleEffectAnimation.SoundType.Global);
-        if (wiseMan.TryGetAbility<WiseManAbility>(out var wiseManAbility))
-        {
-            wiseManAbility.Guarded = true;
-        }
     }
     [CustomRPC]
     public static void RpcWaveCannonNoWiseMan(WaveCannonAbility ability, int id)
