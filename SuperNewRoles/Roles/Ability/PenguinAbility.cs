@@ -41,6 +41,7 @@ public class PenguinAbility : TargetCustomButtonBase, IButtonEffect
     public override bool OnlyCrewmates => true;
 
     private ExPlayerControl targetPlayer;
+    internal bool IsCarrying(PlayerControl target) => targetPlayer?.Player == target;
 
     private KillableAbility customKillButtonAbility;
     private bool CanDefaultKill;
