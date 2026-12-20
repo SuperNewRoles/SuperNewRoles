@@ -268,31 +268,40 @@ public sealed class FrankensteinAbility : AbilityBase
     }
 
     [CustomRPC]
-    public static void RpcStartMonster(FrankensteinAbility ability, byte bodyPlayerId, Vector2 playerOriginalPosition, Vector2 bodyOriginalPosition)
+    public static void RpcStartMonster(FrankensteinAbility ability, byte bodyPlayerId, Vector2 playerOriginalPosition, Vector2 bodyOriginalPosition, int pseudocideId)
     {
-        if (ability == null) return;
+        if (ability == null || pseudocideId != 0) return;
         if (ability.IsMonster || ability.Player.IsDead() || MeetingHud.Instance != null || ExileController.Instance != null) return;
 
         // 同じIDの死体が複数ある場合も、送信側で選んだ位置に最も近いものを使う。
         DeadBody body = Object.FindObjectsOfType<DeadBody>()
-            .Where(x => x != null && x.ParentId == bodyPlayerId)
+            .Where(x => x != null && x.ParentId == bodyPlayerId && BuskerPseudocideAbility.GetPseudocideId(x) == 0)
             .OrderBy(x => ((Vector2)x.transform.position - bodyOriginalPosition).sqrMagnitude)
             .FirstOrDefault();
         if (body == null) return;
         if (body.Reported) return;
         if (IsDeadBodyInUse(body)) return;
 
-        NetworkedPlayerInfo info = GameData.Instance?.GetPlayerById(bodyPlayerId);
+        ability.StartMonster(body, playerOriginalPosition, bodyOriginalPosition);
+    }
+
+    internal bool CanStartMonster(DeadBody body) => !IsMonster && !Player.IsDead() && MeetingHud.Instance == null &&
+        ExileController.Instance == null && !IsDeadBodyInUse(body) && GameData.Instance?.GetPlayerById(body.ParentId)?.DefaultOutfit != null;
+
+    internal void StartMonster(DeadBody body, Vector2 playerOriginalPosition, Vector2 bodyOriginalPosition)
+    {
+        if (IsMonster || Player.IsDead() || MeetingHud.Instance != null || ExileController.Instance != null) return;
+        NetworkedPlayerInfo info = GameData.Instance?.GetPlayerById(body.ParentId);
         if (info?.DefaultOutfit == null) return;
 
-        ability.Player.Player.setOutfit(info);
+        Player.Player.setOutfit(info);
         SetDeadBodyActive(body, active: false);
-        ability._killReturnDeadline = 0f;
-        ability._playerOriginalPosition = playerOriginalPosition;
-        ability._bodyOriginalPosition = bodyOriginalPosition;
-        ability._monsterBody = body;
-        ability._monsterBodyPlayerId = bodyPlayerId;
-        ability._isMonsterKillInProgress = false;
+        _killReturnDeadline = 0f;
+        _playerOriginalPosition = playerOriginalPosition;
+        _bodyOriginalPosition = bodyOriginalPosition;
+        _monsterBody = body;
+        _monsterBodyPlayerId = body.ParentId;
+        _isMonsterKillInProgress = false;
     }
 
     [CustomRPC]
@@ -409,6 +418,7 @@ public sealed class FrankensteinCreateMonsterButtonAbility : CustomButtonBase
         Vector2 playerPos = PlayerControl.LocalPlayer.transform.position;
         Vector2 bodyPos = _targetBody.transform.position;
 
-        FrankensteinAbility.RpcStartMonster(_ability, _targetBody.ParentId, playerPos, bodyPos);
+        if (!BuskerPseudocideAbility.RequestBodyUse(_targetBody, _ability, playerPos))
+            FrankensteinAbility.RpcStartMonster(_ability, _targetBody.ParentId, playerPos, bodyPos, 0);
     }
 }
