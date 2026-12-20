@@ -75,7 +75,7 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
             RpcRejectWear(id, userId, matryoshkaUser.AbilityId);
     }
 
-    [CustomRPC(AbilityOwnerOnly = true)]
+    [CustomRPC]
     private void RpcRejectWear(int id, byte userId, ulong abilityId)
     {
         if (!state.CanFinish(id) || CurrentDeadbody == null) return;
@@ -90,7 +90,7 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
         RpcResolveBodyUse(id, owl.Player.PlayerId, owl.AbilityId, default, default);
     }
 
-    [CustomRPC(AbilityOwnerOnly = true)]
+    [CustomRPC]
     private void RpcResolveBodyUse(int id, byte userId, ulong abilityId, Vector2 origin, Vector2 bodyPosition)
     {
         // 利用者が切断・役職変更済みでも、本人が確定した死亡は全端末で反映する。
@@ -121,7 +121,7 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
         }
     }
 
-    [CustomRPC(AbilityOwnerOnly = true)]
+    [CustomRPC]
     private void RpcExpirePseudocide(int id)
     {
         if (id == state.Id) OnPseudocideEnd();
@@ -204,7 +204,7 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
         CurrentDeadbody = null;
     }
 
-    [CustomRPC(AbilityOwnerOnly = true)]
+    [CustomRPC]
     private void StartPseudocide(int id)
     {
         if (!state.TryStart(id)) return;
@@ -224,7 +224,7 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
 
     }
 
-    [CustomRPC(AbilityOwnerOnly = true)]
+    [CustomRPC]
     private void OnReborn(int id)
     {
         // キャンセル時は共通ボタン側で先に isEffectActive が false になる。
