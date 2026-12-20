@@ -419,6 +419,7 @@ public class EndGameManagerSetUpPatch
             if (!string.IsNullOrEmpty(endGameCondition.IndependentAdditionalWinText))
                 upperText += "\n" + endGameCondition.IndependentAdditionalWinText;
             textRenderer.text = upperText + (upperText.Contains('\n') ? "\n" : " ") + endGameCondition.winText;
+            DiscordResultWebhook.OnResult(endGameCondition, textRenderer);
             __instance.BackgroundBar.material.SetColor("_Color", endGameCondition.UpperTextColor);
         }
 
@@ -639,6 +640,13 @@ public static class OnGameEndPatch
     {
         // エンドゲームの結果からゲームオーバー理由を一時データに保存します。
         AdditionalTempData.gameOverReason = endGameResult.GameOverReason;
+        Logger.Info($"Match ended: host={AmongUsClient.Instance.AmHost}, mode={AmongUsClient.Instance.NetworkMode}, " +
+            $"reason={endGameResult.GameOverReason}, enabled={ConfigRoles.SendDiscordResults?.Value}, " +
+            $"configured={DiscordResultWebhook.Configured}", "Discord");
+        DiscordResultWebhook.CaptureHost(AmongUsClient.Instance.AmHost,
+            AmongUsClient.Instance.NetworkMode == NetworkModes.FreePlay,
+            endGameResult.GameOverReason == (GameOverReason)CustomGameOverReason.Haison,
+            ConfigRoles.SendDiscordResults?.Value == true ? ConfigRoles.DiscordWebhookUrl?.Value : null);
         if (AdditionalTempData.gameOverReason == (GameOverReason)CustomGameOverReason.Haison)
             endGameResult.GameOverReason = GameOverReason.ImpostorDisconnect;
         // ゲームオーバー理由の整数値が10以上の場合、理由をImpostorsByKillに上書きします。

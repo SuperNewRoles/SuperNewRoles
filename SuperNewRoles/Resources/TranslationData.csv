@@ -267,6 +267,15 @@ ClientOptions.IsNotUsingBlood,血の色を黒にする,Make blood black,将血�
 ClientOptions.IsLightAndDarker,会議で明暗アイコンを表示,Show light/dark icon in meetings,会议中显示明暗图标,會議中顯示明暗圖示
 ClientOptions.CompressCosmetics,コスメ画像を圧縮,Compress cosmetic images,压缩装扮图片,壓縮裝扮圖片
 ClientOptions.IsMuteLobbyBGM,ロビーBGMを再生しない,Disable lobby BGM,不播放大厅BGM,不播放大廳BGM
+ClientOptions.PasteWebhook,Discord Webhook URLを貼り付け,Paste Discord Webhook URL,粘贴Discord Webhook网址,貼上Discord Webhook網址
+ClientOptions.ReplaceWebhook,Discord Webhook URLを変更,Change Discord Webhook URL,更改Discord Webhook网址,變更Discord Webhook網址
+ClientOptions.WebhookHint,入力欄を選択してURLを貼り付けてください（PCではCtrl＋V）,Select the field and paste the URL (Ctrl+V on PC),请选择输入框并粘贴网址（电脑端按Ctrl+V）,請選取輸入框並貼上網址（電腦版按Ctrl+V）
+ClientOptions.WebhookNotice,新しいURLの保存後に「{0}」をONにしてください,Enable “{0}” after saving a new URL,保存新网址后请开启“{0}”,儲存新網址後請開啟「{0}」
+ClientOptions.WebhookSave,保存,Save,保存,儲存
+ClientOptions.WebhookCancel,キャンセル,Cancel,取消,取消
+ClientOptions.InvalidWebhook,URLが無効です（貼り付け直してください）,Invalid URL. Please paste it again.,网址无效。请重新粘贴,網址無效。請重新貼上
+ClientOptions.ClearWebhook,Discord Webhook URLを削除,Remove Discord Webhook URL,删除Discord Webhook网址,刪除Discord Webhook網址
+ClientOptions.SendDiscordResults,試合結果をDiscordに送信（ホスト時）,Post results to Discord as host,作为房主发送结果至Discord,作為房主傳送結果至Discord
 ClientOptions.CanUseDataConnection,モバイル回線でコスメを取得,Download cosmetics on mobile data,使用移动数据下载装扮,使用行動資料下載裝扮
 ClientOptions.CPUProcessorAffinity,CPU使用コアを制限,Limit CPU cores,限制CPU核心使用,限制CPU核心使用
 ClientOptions.ProcessorAffinityMask,使用するCPUコア数,CPU cores to use,要使用的CPU核心数,要使用的CPU核心數

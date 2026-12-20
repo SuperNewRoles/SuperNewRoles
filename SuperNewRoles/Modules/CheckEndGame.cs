@@ -44,6 +44,7 @@ public static class CoStartGamePatch
     {
         CheckGameEndPatch.CouldCheckEndGame = true;
         EndGamer.ResetPendingWin();
+        DiscordResultWebhook.BeginMatch();
         SuperNewRoles.Events.PostMeetingSpawnTracker.Reset();
     }
 }

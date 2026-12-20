@@ -82,6 +82,8 @@ class Pastepatch
 
     static void Postfix()
     {
+        // 設定の背後にチャットが開いていてもWebhookの認証情報を貼り付けない。
+        if (SuperNewRoles.Modules.ClientOptions.WebhookEditorOpen) return;
         if (FastDestroyableSingleton<HudManager>.Instance.Chat.IsOpenOrOpening)
         {
             if (ModHelpers.GetManyKeyDown(PasteKeyCodes))

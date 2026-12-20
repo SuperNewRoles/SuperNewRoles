@@ -20,6 +20,8 @@ public static class ConfigRoles
     public static ConfigEntry<bool> _isCustomCosmeticsCacheResetRequested;
 
     public static ConfigEntry<bool> NotifyHostWhenBlockedJoin;
+    public static ConfigEntry<bool> SendDiscordResults;
+    public static ConfigEntry<string> DiscordWebhookUrl;
     public static ConfigEntry<bool> _isCPUProcessorAffinity;
     public static ConfigEntry<ulong> _ProcessorAffinityMask;
 
@@ -90,6 +92,8 @@ public static class ConfigRoles
         IsSendAnalytics = config.Bind("Default", "IsSendAnalyticsSNR2", true, "アナリティクスを送信するかどうか(Send analytics?)");
         IsSendAnalyticsPopupViewd = config.Bind("Default", "IsSendAnalyticsPopupViewd", false, "アナリティクスのポップアップが表示されたかどうか(Has the analytics popup been viewed?)");
         IsOnboardingViewd = config.Bind("Default", "IsOnboardingViewd", false, "初回起動時のオンボーディングが完了したかどうか(Has the first-launch onboarding been completed?)");
+        SendDiscordResults = config.Bind("Discord", "SendResults", false, "ホスト時に試合結果を投稿する");
+        DiscordWebhookUrl = config.Bind("Discord", "WebhookUrl", "", "秘密情報です。設定ファイルを共有しないでください。");
         IsMuteLobbyBGM = config.Bind("Custom", "IsMutedLobbyBGM", false, "ロビーBGMをミュートするかどうか(Mute lobby BGM?)");
         AutoCopyGameCode = config.Bind("Custom", "Auto Copy Game Code", true, "ゲームコードを自動でコピーするかどうか(Auto copy game code?)");
         IsModCosmeticsAreNotLoaded = config.Bind("Custom", "IsModCosmeticsAreNotLoaded", false, "カスタムコスメティックを読み込まないかどうか(Do not load custom cosmetics?)");

@@ -34,7 +34,7 @@ class ModifierGuesser : ModifierBase<ModifierGuesser>
     public override RoleTag[] RoleTags => [];
 
     public override short IntroNum => 1;
-    public override Func<ExPlayerControl, string> ModifierMark => (player) => "{0}" + ModHelpers.Cs(RoleColor, "⊕");
+    public override string ModifierSymbol => "⊕";
     public override bool AssignFilter => true;
 
     public override RoleId[] DoNotAssignRoles => [RoleId.God, RoleId.NiceGuesser, RoleId.EvilGuesser, RoleId.Balancer, RoleId.ShiftActor, RoleId.PartTimer, RoleId.OrientalShaman, RoleId.Safecracker, RoleId.Medium, RoleId.MeetingSheriff, RoleId.Datahacker, RoleId.Moira];
