@@ -33,4 +33,7 @@ internal class NiceRedRidingHood : RoleBase<NiceRedRidingHood>
     [CustomOptionBool("NiceRedRidingHoodIsKillerDeathRevive", true)]
     public static bool NiceRedRidingHoodIsKillerDeathRevive;
 
+    [CustomOptionBool("NiceRedRidingHoodHideGhostChat", false)]
+    public static bool NiceRedRidingHoodHideGhostChat;
+
 }

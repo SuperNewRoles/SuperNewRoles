@@ -1,6 +1,7 @@
 using SuperNewRoles.Events;
 using SuperNewRoles.Events.PCEvents;
 using SuperNewRoles.Modules;
+using SuperNewRoles.Roles.Crewmate;
 using AmongUs.GameOptions;
 
 namespace SuperNewRoles.Roles.Ability;
@@ -12,6 +13,22 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
     public ExPlayerControl Killer { get; private set; }
     public bool IsRevivable => Killer != null && HasCount;
     public int RemainingReviveCount => Count;
+    private bool resolvingKiller;
+    private byte? pendingExileId;
+    private bool awaitingExileRevive;
+
+    internal bool ShouldHideGhostChat()
+    {
+        bool killerBeingExiled = awaitingExileRevive || (Killer != null &&
+            (pendingExileId == Killer.PlayerId || BalancerAbility.AdditionalExileCandidate?.PlayerId == Killer.PlayerId));
+        return ShouldHideGhostChat(RemainingReviveCount, resolvingKiller, IsRevivable,
+            Killer?.IsAlive() == true, NiceRedRidingHoodIsKillerDeathRevive, killerBeingExiled);
+    }
+
+    internal static bool ShouldHideGhostChat(int remaining, bool resolving, bool revivable,
+        bool killerAlive, bool reviveOnDeath, bool killerBeingExiled) =>
+        remaining > 0 && (resolving || (revivable && (killerAlive || reviveOnDeath || killerBeingExiled)));
+
     public int NiceRedRidingHoodCount { get; set; }
     public bool NiceRedRidingHoodIsKillerDeathRevive { get; set; }
 
@@ -28,11 +45,15 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
     public override void AttachToAlls()
     {
         base.AttachToAlls();
+        Player.AttachAbility(new HideGhostChatAbility(
+            () => NiceRedRidingHood.NiceRedRidingHoodHideGhostChat && ShouldHideGhostChat()),
+            new AbilityParentAbility(this));
 
         // イベントリスナーの登録
         SubscribeWithAbility(MurderEvent.Instance, OnMurderEvent);
+        SubscribeWithAbility(VotingCompleteEvent.Instance, data => pendingExileId = data.Exiled?.PlayerId);
         SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUpEvent);
-        SubscribeWithAbility(AdditionalMeetingExileEvent.Instance, OnWrapUpEvent);
+        SubscribeWithAbility(AdditionalMeetingExileEvent.Instance, HandleExile);
     }
 
     public override void DetachToAlls()
@@ -45,6 +66,9 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
     private void ClearPendingRevive()
     {
         deathVersion++;
+        resolvingKiller = false;
+        pendingExileId = null;
+        awaitingExileRevive = false;
         Killer = null;
     }
 
@@ -59,6 +83,7 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
 
         // 一部のカスタム死亡は MurderEvent 上では自殺扱いになるため、
         // CustomDeath 側の MurderData 登録後に実キラーを解決する。
+        resolvingKiller = true;
         int version = deathVersion;
         new LateTask(() =>
         {
@@ -75,10 +100,21 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
 
     private void OnWrapUpEvent(WrapUpEventData data)
     {
-        // 全端末で会議終了イベントを受け取るため、復活通知はホストだけが送る。
-        if (!AmongUsClient.Instance.AmHost || !CanRevive) return;
+        pendingExileId = null;
+        HandleExile(data);
+    }
+
+    internal static bool KeepWaitingForRevive(bool waiting, byte killerId, byte? exiledId)
+        => waiting || exiledId == killerId;
+
+    private void HandleExile(WrapUpEventData data)
+    {
+        if (!CanRevive) return;
         // NetworkedPlayerInfo と PlayerControl は同じプレイヤーでも別のオブジェクト。
         byte? exiledId = data.exiled != null ? data.exiled.PlayerId : null;
+        // 通常追放と天秤の追加追放はどちらが先でも、復活通知まで待機を解除しない。
+        awaitingExileRevive = KeepWaitingForRevive(awaitingExileRevive, Killer.PlayerId, exiledId);
+        if (!AmongUsClient.Instance.AmHost) return;
         if (!ShouldRevive(Killer.PlayerId, exiledId, Killer.IsDead())) return;
         Logger.Info($"復活判定: 対象={Player.PlayerId}, キラー={Killer.PlayerId}, 追放={exiledId}", "NiceRedRidingHood");
         Revive();
@@ -95,10 +131,10 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
         // FinalStatusを更新
         FinalStatusManager.SetFinalStatus(Player, FinalStatus.Alive);
 
+        Player.Data.IsDead = false;
         Count--;
         ClearPendingRevive();
         MurderDataManager.RevivedMurderData(Player);
-        Player.Data.IsDead = false;
         GhostAssignRole.ReleaseGhostRole(Player, Player.GhostRole);
         if (Player.AmOwner)
             NameText.UpdateAllNameInfo();
@@ -118,6 +154,7 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
 
     private void TrySetKillerFromMurderData()
     {
+        resolvingKiller = false;
         if (IsRevivable || RemainingReviveCount <= 0 || Player.IsAlive())
             return;
 
