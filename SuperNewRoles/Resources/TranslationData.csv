@@ -429,6 +429,12 @@ ModifyGapRoomOneWayShadow,昇降機の影変更,Modify Gap Room Shadow,修改升
 GapRoomShadowIgnoresImpostors,インポスターの視界を持つプレイヤーは下から上を見られる,Players with Impostor Vision Can See Up from Below,拥有伪装者视野的玩家可以从下方看到上方,擁有內鬼視野的玩家可以從下方看到上方
 DisableGapRoomShadowForNonImpostor,インポスターの視界を持たないプレイヤーは上から下を見られない,Block Downward View Without Impostor Vision,没有伪装者视野的玩家无法从上方看到下方,沒有內鬼視野的玩家無法從上方看到下方
 PresetDefault,プリセット {0},Preset {0},预设 {0},預設 {0}
+PresetDiscardAndLoad,編集を破棄して「{0}」を読み込む,Discard edits and load {0},放弃编辑并载入 {0},放棄編輯並載入 {0}
+PresetConflictPrompt,読み取り専用または別のゲームで更新されたため保存できません。編集を破棄して切り替えるには同じボタンをもう一度押してください。,The preset is read-only or was changed elsewhere. Press the same button again to discard edits and switch.,预设为只读或已在其他游戏中更新。再次点击同一按钮将放弃编辑并切换。,預設為唯讀或已在其他遊戲中更新。再次點選同一按鈕將放棄編輯並切換。
+PresetRecoverFrom,プリセット {0} から一覧を復旧,Recover list from preset {0},从预设 {0} 恢复列表,從預設 {0} 復原清單
+PresetConfirmRecovery,プリセット {0} で復旧を実行,Confirm recovery with preset {0},确认用预设 {0} 恢复,確認用預設 {0} 復原
+PresetRecoveryPrompt,Options.dataを読み込めません。もう一度同じボタンを押すと既存ファイルを退避し、読み込めるプリセットから一覧を再作成します。名前は初期化され、未保存の編集は破棄されます。,Cannot read Options.data. Press again to back up the existing file and rebuild the list from readable presets. Names will reset and unsaved edits will be lost.,无法读取Options.data。再次点击将备份原文件并从可读预设重建列表。名称将重置且未保存的编辑将丢失。,無法讀取Options.data。再次點選將備份原檔並從可讀預設重建清單。名稱將重設且未儲存的編輯將遺失。
+PresetRecoveryUnavailable,Options.dataを読み込めません。復旧元のプリセットがありません。,Cannot read Options.data. No preset files are available for recovery.,无法读取Options.data。没有可用于恢复的预设文件。,無法讀取Options.data。沒有可用於復原的預設檔案。
 PresetSelected,プリセット {0},Preset {0},预设 {0},預設 {0}
 AddPreset,プリセットを追加,Add Preset,新增预设,新增預設
 PresetImportButton,インポート,Import,导入,匯入

@@ -146,6 +146,7 @@ public class ModifierOptionMenuObjectData : OptionMenuBase
     public override void UpdateOptionDisplay()
     {
         if (CurrentCategory == null || CurrentOptionMenu == null) return;
+        ModifierOptionMenu.RefreshFilterButton(this);
 
         // カテゴリーのオプションを更新
         if (CategoryOptionUIData.TryGetValue(CurrentCategory.Name, out var optionUIDataList))
@@ -251,7 +252,8 @@ public class ModifierOptionMenuObjectData : OptionMenuBase
         public string Name { get; set; }
         public IEnumerable<CustomOption> Options { get; set; }
         public bool HiddenOption { get; set; } = false;
-        public bool AssignFilter { get; set; } = false;
+        public abstract bool AssignFilter { get; }
+        public virtual bool SupportsAssignFilter => AssignFilter;
         public virtual Func<List<RoleId>> AssignFilterList { get; } = () => [];
         public virtual AssignedTeamType[] ModifierAssignFilterTeam { get; } = [];
         public virtual RoleId[] ModifierDoNotAssignRoles { get; } = [];
@@ -259,7 +261,7 @@ public class ModifierOptionMenuObjectData : OptionMenuBase
     }
     public class ModifierCategoryDataCategory : ModifierCategoryDataBase
     {
-        private List<RoleId> _assignFilterList;
+        public override bool AssignFilter { get; }
         public override Func<List<RoleId>> AssignFilterList { get; }
         public override AssignedTeamType[] ModifierAssignFilterTeam { get; } = [];
         public override RoleId[] ModifierDoNotAssignRoles { get; } = [];
@@ -270,55 +272,31 @@ public class ModifierOptionMenuObjectData : OptionMenuBase
             Options = category.Options;
             Logger.Info(category.GetType().Name);
             AssignFilter = category.HasModifierAssignFilter;
-            _assignFilterList = category.ModifierAssignFilter;
-            AssignFilterList = () => _assignFilterList;
+            AssignFilterList = () => category.ModifierAssignFilter;
             ModifierAssignFilterTeam = category.ModifierAssignFilterTeam;
             ModifierDoNotAssignRoles = category.ModifierDoNotAssignRoles;
-            OnUpdateAssignFilter = (list) =>
-            {
-                _assignFilterList = list;
-                category.ModifierAssignFilter = list;
-            };
+            OnUpdateAssignFilter = list => category.ModifierAssignFilter = list;
         }
     }
     public class ModifierCategoryDataModifier : ModifierCategoryDataBase
     {
+        private readonly IModifierBase modifierData;
+        public override bool AssignFilter => modifierData?.AssignFilter == true;
+        public override bool SupportsAssignFilter => modifierData?.SupportsAssignFilter == true;
         public RoleOptionManager.ModifierRoleOption ModifierOption { get; }
-        private List<RoleId> _assignFilterList;
         public override Func<List<RoleId>> AssignFilterList { get; }
         public override Action<List<RoleId>> OnUpdateAssignFilter { get; }
-        public override AssignedTeamType[] ModifierAssignFilterTeam { get; } = [];
-        public override RoleId[] ModifierDoNotAssignRoles { get; } = [];
+        public override AssignedTeamType[] ModifierAssignFilterTeam => modifierData?.AssignedTeams.ToArray() ?? [];
+        public override RoleId[] ModifierDoNotAssignRoles => modifierData?.DoNotAssignRoles ?? [];
 
         public ModifierCategoryDataModifier(RoleOptionManager.ModifierRoleOption modifier)
         {
             ModifierOption = modifier;
             Name = ModHelpers.CsWithTranslation(ModifierOption.RoleColor, modifier.ModifierRoleId.ToString());
             Options = modifier.Options;
-            if (CustomRoleManager.TryGetModifierById(modifier.ModifierRoleId, out var modifierData))
-            {
-                AssignFilter = modifierData.AssignFilter;
-                var option = RoleOptionManager.ModifierRoleOptions.FirstOrDefault(x => x.ModifierRoleId == modifier.ModifierRoleId);
-                _assignFilterList = option?.AssignFilterList ?? new List<RoleId>();
-                ModifierAssignFilterTeam = modifierData.AssignedTeams.ToArray();
-                ModifierDoNotAssignRoles = modifierData.DoNotAssignRoles;
-            }
-            else
-            {
-                AssignFilter = false;
-                _assignFilterList = new List<RoleId>();
-            }
-
-            AssignFilterList = () => _assignFilterList;
-            OnUpdateAssignFilter = (list) =>
-            {
-                _assignFilterList = list;
-                // CustomRoleManager にも変更を反映する必要があるか確認
-                if (CustomRoleManager.TryGetModifierById(modifier.ModifierRoleId, out var modDataToUpdate))
-                {
-                    RoleOptionManager.ModifierRoleOptions.FirstOrDefault(x => x.ModifierRoleId == modifier.ModifierRoleId).AssignFilterList = list;
-                }
-            };
+            CustomRoleManager.TryGetModifierById(modifier.ModifierRoleId, out modifierData);
+            AssignFilterList = () => modifier.AssignFilterList;
+            OnUpdateAssignFilter = list => modifier.AssignFilterList = list;
         }
     }
 }

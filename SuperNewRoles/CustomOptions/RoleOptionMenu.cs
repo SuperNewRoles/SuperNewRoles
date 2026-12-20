@@ -642,8 +642,8 @@ public static class RoleOptionMenu
         {
             UpdateHostInfoMaskArea(true);
             // 設定を保存
-            if (CustomOptionSaver.IsLoaded)
-                CustomOptionSaver.Save();
+            if (CustomOptionSaver.IsLoaded && !CustomOptionSaver.Save(out string error) && error != null)
+                HudManager.Instance?.ShowPopUp(error);
         }
     }
     public static void UpdateHostInfoMaskArea(bool active)

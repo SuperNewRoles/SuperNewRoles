@@ -505,18 +505,21 @@ public class CustomOption
     }
 
     public virtual void UpdateSelection(byte value)
+        => SetSelection(value, hostSelection: IsRemoteClient());
+
+    internal void RestoreLocalSelection(byte value) => SetSelection(value, hostSelection: false);
+
+    private void SetSelection(byte value, bool hostSelection)
     {
         if (value >= Selections.Length)
         {
             Logger.Warning($"Invalid selection value {value} for option {Id}. Using default.");
-            value = 0;
+            value = DefaultSelection;
         }
 
         try
         {
-            // isHostであれば保存されなくなる
-            bool isHost = IsRemoteClient();
-            if (isHost)
+            if (hostSelection)
             {
                 _selection_Host = value;
                 _value_Host = Selections[value];
@@ -528,7 +531,8 @@ public class CustomOption
                 _value_My = Selections[value];
                 _hasLocalSelection = true;
             }
-            ApplyValueToField(Value);
+            if (hostSelection || !IsRemoteClient() || !_hasHostSelection)
+                ApplyValueToField(Value);
         }
         catch (Exception ex)
         {
@@ -623,7 +627,7 @@ public static class RoleOptionManager
     public static List<ExclusivityData> LocalExclusivitySettings { get; } = new();
     public static List<ExclusivityData> HostExclusivitySettings { get; } = new();
 
-    private static bool IsRemoteClient()
+    internal static bool IsRemoteClient()
     {
         try
         {
@@ -643,6 +647,9 @@ public static class RoleOptionManager
 
     public class RoleOption
     {
+        internal byte LocalNumberOfCrews { get => _numberOfCrews_My; set => _numberOfCrews_My = value; }
+        internal int LocalPercentage { get => _percentage_My; set => _percentage_My = value; }
+
         public RoleId RoleId { get; }
         public AssignedTeamType AssignTeam { get; }
         private byte _numberOfCrews_My;
@@ -715,6 +722,15 @@ public static class RoleOptionManager
     }
     public class ModifierRoleOption
     {
+        internal byte LocalNumberOfCrews { get => _numberOfCrews_My; set => _numberOfCrews_My = value; }
+        internal int LocalPercentage { get => _percentage_My; set => _percentage_My = value; }
+        internal int LocalMaxImpostors { get => _maxImpostors_My; set => _maxImpostors_My = value; }
+        internal int LocalImpostorChance { get => _impostorChance_My; set => _impostorChance_My = value; }
+        internal int LocalMaxNeutrals { get => _maxNeutrals_My; set => _maxNeutrals_My = value; }
+        internal int LocalNeutralChance { get => _neutralChance_My; set => _neutralChance_My = value; }
+        internal int LocalMaxCrewmates { get => _maxCrewmates_My; set => _maxCrewmates_My = value; }
+        internal int LocalCrewmateChance { get => _crewmateChance_My; set => _crewmateChance_My = value; }
+
         public ModifierRoleId ModifierRoleId { get; }
         private byte _numberOfCrews_My;
         private byte _numberOfCrews_Host;
@@ -755,7 +771,13 @@ public static class RoleOptionManager
         }
         public CustomOption[] Options { get; }
         public Color32 RoleColor { get; }
-        public List<RoleId> AssignFilterList { get; set; } = new();
+        internal List<RoleId> LocalAssignFilterList { get; set; } = new();
+        internal List<RoleId> HostAssignFilterList { get; set; } = new();
+        public List<RoleId> AssignFilterList
+        {
+            get => IsRemoteClient() ? HostAssignFilterList : LocalAssignFilterList;
+            set { if (IsRemoteClient()) HostAssignFilterList = value; else LocalAssignFilterList = value; }
+        }
         private int _maxImpostors_My;
         private int _maxImpostors_Host;
         public int MaxImpostors
@@ -911,6 +933,9 @@ public static class RoleOptionManager
     }
     public class GhostRoleOption
     {
+        internal byte LocalNumberOfCrews { get => _numberOfCrews_My; set => _numberOfCrews_My = value; }
+        internal int LocalPercentage { get => _percentage_My; set => _percentage_My = value; }
+
         public GhostRoleId RoleId { get; } // RoleId -> GhostRoleId
         private byte _numberOfCrews_My;
         private byte _numberOfCrews_Host;
@@ -1336,6 +1361,30 @@ public static class RoleOptionManager
             o => (o.NumberOfCrews, o.Percentage));
         _RpcSyncGhostRoleOptionsAll(ghostRoleOptions); // GhostRole用
         RpcSyncExclusivitySettingsAll();
+        SyncAssignFilters();
+    }
+
+    internal static void SyncAssignFilters()
+    {
+        if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost) return;
+        var data = new AssignFiltersRpcData();
+        foreach (var option in ModifierRoleOptions)
+            if (option.LocalAssignFilterList.Count > 0)
+                data.Modifiers[option.ModifierRoleId] = option.LocalAssignFilterList;
+        foreach (var category in CustomOptionManager.OptionCategories)
+            if (category.HasModifierAssignFilter && category.LocalModifierAssignFilter.Count > 0)
+                data.Categories[category.Name] = category.LocalModifierAssignFilter;
+        RpcSyncAssignFilters(data);
+    }
+
+    [CustomRPC(onlyOtherPlayer: true, HostOnly = true)]
+    public static void RpcSyncAssignFilters(AssignFiltersRpcData data)
+    {
+        foreach (var option in ModifierRoleOptions)
+            option.HostAssignFilterList = data.Modifiers.TryGetValue(option.ModifierRoleId, out var roles) ? roles : new();
+        foreach (var category in CustomOptionManager.OptionCategories.Where(c => c.HasModifierAssignFilter))
+            category.HostModifierAssignFilter = data.Categories.TryGetValue(category.Name, out var roles) ? roles : new();
+        SuperNewRoles.CustomOptions.ModifierOptionMenu.RefreshOpenAssignFilter();
     }
 
     public static void RpcSyncExclusivitySettingsAll(bool notifyChanges = false)
@@ -1482,7 +1531,7 @@ public static class RoleOptionManager
 public static partial class CustomOptionSaver
 {
     private static readonly IOptionStorage Storage;
-    private const byte CurrentVersion = 1;
+    internal const byte CurrentVersion = 1;
     /// <summary>
     /// 保存できるプリセットスロット数（0〜MaxPresetCount-1 が有効）
     /// </summary>
@@ -1524,32 +1573,114 @@ public static partial class CustomOptionSaver
         return true;
     }
 
-    public static void RemovePreset(int preset)
+    public static void RemovePreset(int preset) => RemovePreset(preset, Storage);
+    public static string TryRemovePreset(int preset) => RemovePreset(preset, Storage);
+    internal static string TryRemovePreset(int preset, string displayedName) => RemovePreset(preset, Storage, displayedName);
+
+    internal static string RemovePreset(int preset, IOptionStorage storage, string displayedName = null)
     {
-        if (preset < 0 || preset >= MaxPresetCount) return;
-        if (!presetNames.ContainsKey(preset)) return;
-
-        string _;
-        presetNames.Remove(preset, out _);
-
-        Save();
-        // 削除対象が現在のプリセットの場合
-        if (preset == CurrentPreset)
+        try
         {
-            // プリセットIDの中で、削除対象より小さい中で一番大きいものを探す
-            // なければ、削除対象より大きい中で一番小さいものを探す
-            int newPreset = presetNames.Keys
-                .Where(id => id < preset)
-                .DefaultIfEmpty(
-                    presetNames.Keys
-                        .Where(id => id > preset)
-                        .DefaultIfEmpty(0)
-                        .Min()
-                )
-                .Max();
-            Logger.Info($"新しいプリセットID: {newPreset}");
-            LoadPreset(newPreset);
+            using var presetLock = BeginPresetUpdate(storage);
+            if (presetNames.Count <= 1 || !presetNames.ContainsKey(preset)) return "Cannot remove this preset.";
+            if (displayedName != null && presetNames[preset] != displayedName)
+                return "The preset list changed. Check the updated name before deleting.";
+            var names = new Dictionary<int, string>(presetNames);
+            names.Remove(preset);
+            int next = CurrentPreset;
+            PresetSnapshot replacement = null;
+            if (storage.IsPresetReadOnly(preset))
+                throw new IOException($"Preset {preset} is read-only.");
+            if (preset == CurrentPreset)
+            {
+                if (!currentPresetUnreadable && storage is FileOptionStorage files)
+                    files.CheckPresetUnchanged(preset);
+                next = names.Keys.Where(id => id < preset).DefaultIfEmpty(names.Keys.Min()).Max();
+                var (loaded, snapshot) = storage.LoadPresetSnapshot(next);
+                if (!loaded) throw new IOException($"Could not load replacement preset {next}.");
+                replacement = snapshot;
+            }
+            CommitPresetSelection(next, replacement, names, storage, preset);
+            return null;
         }
+        catch (Exception ex)
+        {
+            Logger.Error($"Preset removal failed: {ex.Message}");
+            return ex.Message;
+        }
+    }
+
+    public static bool TryCreatePreset(int preset, string name) => TryCreatePreset(preset, name, Storage, out _);
+    public static bool TryCreatePreset(int preset, string name, out string error) => TryCreatePreset(preset, name, Storage, out error);
+
+    internal static bool TryCreatePreset(int preset, string name, IOptionStorage storage, out string error)
+    {
+        error = null;
+        if (currentPresetUnreadable || preset < 0 ||
+            !PresetRawDataLimits.IsPresetNameWithinLimits(name))
+        {
+            error = "Cannot create this preset. Check the current preset, name length and available slots.";
+            return false;
+        }
+
+        int originalPreset = CurrentPreset;
+        bool createdOriginal = false;
+        IDisposable presetLock = null;
+        try
+        {
+            presetLock = BeginPresetUpdate(storage);
+            if (presetNames.Count >= PresetRawDataLimits.MaxPresetNames)
+                throw new InvalidOperationException("No free preset name slots.");
+            bool readOnly = storage.IsPresetReadOnly(originalPreset);
+            if (!readOnly)
+                createdOriginal = SaveCurrentPresetBody(storage, originalPreset);
+            if (!readOnly && preset == CurrentPreset && !presetNames.ContainsKey(preset))
+            {
+                var firstNames = new Dictionary<int, string>(presetNames) { [preset] = name };
+                storage.SaveOptionData(CurrentVersion, preset, firstNames);
+                presetNames = firstNames;
+                return true;
+            }
+            var usedIds = new HashSet<int>(storage.GetExistingPresetDataIds());
+            usedIds.UnionWith(presetNames.Keys);
+            long candidate = preset;
+            preset = PresetImportExportService.GetNextFreePresetId(usedIds, ref candidate);
+
+            var names = new Dictionary<int, string>(presetNames);
+            if (!names.ContainsKey(CurrentPreset))
+                names.Add(CurrentPreset, GetPresetName(CurrentPreset));
+            names.Add(preset, name);
+            PresetRawDataLimits.ValidatePresetNamesForWrite(names);
+            var files = storage as FileOptionStorage;
+            var options = CustomOptionManager.GetCustomOptions();
+            (byte[] settings, byte[] file) saved = default;
+            if (files != null)
+                saved = files.SavePresetSettings(preset, options);
+            else
+                storage.SavePresetData(preset, options);
+            try
+            {
+                storage.SaveOptionData(CurrentVersion, preset, names);
+            }
+            catch
+            {
+                storage.DeletePresetRawData(preset);
+                throw;
+            }
+            presetNames = names;
+            CurrentPreset = preset;
+            files?.RememberLoadedSettings(preset, saved.settings, saved.file);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            if (createdOriginal)
+                RemoveUncommittedPreset(storage, originalPreset);
+            error = ex.Message;
+            Logger.Error($"Preset creation failed: {error}");
+            return false;
+        }
+        finally { presetLock?.Dispose(); }
     }
 
     static CustomOptionSaver()
@@ -1561,97 +1692,261 @@ public static partial class CustomOptionSaver
         );
     }
 
-    public static void SaverLoad()
+    private static bool currentPresetUnreadable;
+    private static readonly HashSet<string> failedRestoreSections = new();
+
+    internal static void RequireRecoverySections(PresetSnapshot snapshot, IEnumerable<string> sections)
     {
+        foreach (string section in sections)
+        {
+            if ((section == nameof(snapshot.ExclusivitySettings) && !snapshot.HasExclusivitySettingsSection) ||
+                (section == nameof(snapshot.CategoryAssignFilters) && !snapshot.HasCategoryAssignFilterSection && snapshot.CategoryAssignFilters.Count == 0))
+                throw new InvalidDataException($"Select a preset containing {section} to resume saving.");
+        }
+    }
+
+    public static void SaverLoad() => SaverLoad(Storage);
+
+    internal static void SaverLoad(IOptionStorage storage)
+    {
+        currentPresetUnreadable = true;
         try
         {
-            Storage.EnsureStorageExists();
-            // ReadAndApplyLoadedOptionsAndGetPresetIdから、読み込み成功の可否と、成功した場合のプリセット番号を取得
-            var (loadSuccessful, loadedPresetId) = ReadAndApplyLoadedOptionsAndGetPresetId();
-            if (loadSuccessful)
+            using var presetLock = (storage as FileOptionStorage)?.AcquirePresetLock(waitForWriter: true);
+            storage.EnsureStorageExists();
+            var (success, version, preset) = storage.LoadOptionData();
+            if (!success)
             {
-                CurrentPreset = loadedPresetId; // 正常にロードできた場合のみCurrentPresetを更新
+                if (storage is FileOptionStorage { NeedsDirectoryRecovery: true })
+                {
+                    Logger.Warning("Options.data could not be read. Select a preset in the preset menu to recover it.");
+                    return;
+                }
+                ApplyLoadedOptions(new Dictionary<string, byte>());
+                if (storage is FileOptionStorage freshStorage)
+                    freshStorage.RememberLoadedSettings(CurrentPreset, null, null);
+                currentPresetUnreadable = failedRestoreSections.Count != 0;
+                return;
             }
 
-            // presetNamesのロードは、Storage.LoadOptionDataが呼ばれた後に行う必要がある
-            // なぜなら、FileOptionStorage.LoadOptionData内でpresetNamesが設定されるため
-            LoadPresetNames();
-            IsLoaded = true;
+            CurrentPreset = preset;
+            var (loaded, snapshot) = storage.LoadPresetSnapshot(preset);
+            if (!loaded)
+            {
+                Logger.Warning($"Could not load preset {preset}. Select a readable preset to resume saving.");
+                ApplyLoadedOptions(new Dictionary<string, byte>());
+                return;
+            }
+            RequireRecoverySections(snapshot, failedRestoreSections);
+            var failures = new List<string>();
+            PresetSnapshotRuntimeApplier.Apply(snapshot, (section, message) =>
+            {
+                failedRestoreSections.Add(section);
+                failures.Add(message);
+            });
+            if (failures.Count != 0)
+                throw new InvalidDataException(string.Join("; ", failures));
+            ApplyLoadedOptions(snapshot.Options, throwOnFailure: true);
+            if (storage is FileOptionStorage files)
+                files.RememberLoadedSettings(preset, FileOptionStorage.SerializeSettings(CustomOptionManager.GetCustomOptions()), snapshot.SourceFile);
+            currentPresetUnreadable = false;
+            failedRestoreSections.Clear();
         }
         catch (Exception ex)
         {
             Logger.Error($"Option loading failed: {ex.Message}");
-            IsLoaded = true; // 元のコードに合わせてtrueにするが、falseの方が安全かもしれない
+        }
+        finally
+        {
+            IsLoaded = true;
         }
     }
 
-    // 元の ReadAndApplyOptions を改名し、戻り値で成功/失敗と読み込んだプリセットIDを返す
-    // (bool success, int loadedPresetId)
-    private static (bool, int) ReadAndApplyLoadedOptionsAndGetPresetId()
+    public static void LoadPreset(int preset) => SelectPreset(preset, Storage, out _);
+    internal static bool CurrentPresetFileExists() => Storage.PresetDataExists(CurrentPreset);
+    internal static bool NeedsDirectoryRecovery => Storage is FileOptionStorage { NeedsDirectoryRecovery: true };
+    internal static IEnumerable<int> RecoveryCandidates() => Storage.GetExistingPresetDataIds()
+        .Where(id => id >= 0 && id < MaxPresetCount).Distinct().OrderBy(id => id);
+
+    internal static bool TryRecoverDirectory(int preset, out string error)
+        => TryRecoverDirectory(preset, (FileOptionStorage)Storage, out error);
+
+    internal static bool TryRecoverDirectory(int preset, FileOptionStorage files, out string error)
     {
-        var (optionDataSuccess, version, presetIdFromOptionData) = Storage.LoadOptionData();
-
-        if (!optionDataSuccess) // LoadOptionData自体が失敗 (ファイルなし、チェックサムエラーなど)
-        {
-            Logger.Warning($"Loading OptionData failed. Using default settings.");
-            ApplyLoadedOptions(new Dictionary<string, byte>()); // 全オプションをデフォルトに
-            // presetNames は Storage.LoadOptionData 内でクリアされているはず
-            return (false, 0); // 失敗。返すプリセットIDは便宜上0 (CurrentPresetの初期値と同じ)
-        }
-        if (version != CurrentVersion) // バージョン不一致
-        {
-            Logger.Warning($"Invalid option data version: {version}. Expected: {CurrentVersion}. Using default settings.");
-            ApplyLoadedOptions(new Dictionary<string, byte>()); // 全オプションをデフォルトに
-            // presetNames は Storage.LoadOptionData 内で読み込めているかもしれないが、バージョンが違うので使わない方が安全か。
-            // Storage.LoadOptionData は version が違っても presetIdFromOptionData と presetNames を返すが、
-            // ここではバージョン不一致の場合はプリセットデータも読まず、失敗扱いとする。
-            return (false, presetIdFromOptionData); // 失敗。読み込もうとしたプリセットIDは返す。
-        }
-
-        // Options.data は正常に読み込めた。次に、記録されていたプリセットのデータを読み込む。
-        var (presetDataSuccess, options) = Storage.LoadPresetData(presetIdFromOptionData);
-        if (!presetDataSuccess)
-        {
-            Logger.Warning($"Preset data loading failed for preset {presetIdFromOptionData}. Using default settings.");
-            ApplyLoadedOptions(new Dictionary<string, byte>()); // 該当プリセットのデータが読めなかったのでデフォルトに
-            return (false, presetIdFromOptionData); // 失敗。読み込もうとしたプリセットIDは返す。
-        }
-
-        ApplyLoadedOptions(options); // 正常に読み込めたオプションを適用
-        return (true, presetIdFromOptionData); // 成功。読み込んだプリセットIDを返す。
-    }
-
-    private static void LoadPresetNames()
-    {
-        var (success, names) = Storage.LoadPresetNames();
-        if (success)
-        {
-            presetNames = names;
-        }
-    }
-
-    public static void LoadPreset(int preset)
-    {
-        if (preset < 0 || preset >= MaxPresetCount) return;
-        CurrentPreset = preset;
+        error = null;
         try
         {
-            var (optionsSuccess, options) = Storage.LoadPresetData(preset);
-            if (!optionsSuccess)
+            using var presetLock = files.AcquirePresetLock();
+            if (!files.NeedsDirectoryRecovery || preset < 0 || preset >= MaxPresetCount)
+                throw new InvalidOperationException("Preset recovery is not available.");
+            var (loaded, selected) = files.LoadPresetSnapshot(preset);
+            if (!loaded) throw new InvalidDataException($"Cannot recover from preset {preset}.");
+            var names = new Dictionary<int, string>();
+            foreach (int id in files.GetExistingPresetDataIds().Distinct().OrderBy(id => id))
             {
-                Logger.Warning("Preset data loading failed. Using default settings.");
-                return;
+                if (id < 0 || id >= MaxPresetCount) continue;
+                try
+                {
+                    if (id != preset && !files.LoadPresetSnapshot(id).success) continue;
+                }
+                catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or PresetImportExportException)
+                {
+                    Logger.Warning($"Skipping invalid preset {id}: {ex.Message}");
+                    continue;
+                }
+                names.Add(id, $"Preset {id + 1}");
             }
-            ApplyLoadedOptions(options);
-            Storage.SaveOptionData(CurrentVersion, CurrentPreset);
+            if (!names.ContainsKey(preset)) throw new IOException("Recovery source disappeared.");
+            PresetRawDataLimits.ValidatePresetNamesForWrite(names);
+            CommitPresetSelection(preset, selected, names, files, recoverDirectory: true);
+            return true;
         }
         catch (Exception ex)
         {
-            Logger.Error($"Preset loading failed: {ex.Message}");
+            error = ex.Message;
+            Logger.Error($"Preset recovery failed: {error}");
+            return false;
         }
     }
 
-    private static void ApplyLoadedOptions(Dictionary<string, byte> options)
+    internal static bool TrySwitchPreset(int preset, IOptionStorage storage)
+        => TrySwitchPreset(preset, storage, out _);
+
+    internal static bool TrySwitchPreset(int preset, IOptionStorage storage, out string error)
+        => TrySwitchPreset(preset, storage, out error, out _);
+
+    internal static bool TrySwitchPreset(int preset, IOptionStorage storage, out string error, out bool conflict)
+    {
+        return SelectPreset(preset, storage, out error, out conflict, saveCurrent: !currentPresetUnreadable, discardEdits: false);
+    }
+
+    public static bool TrySwitchPreset(int preset) => TrySwitchPreset(preset, Storage);
+    public static bool TrySwitchPreset(int preset, out string error) => TrySwitchPreset(preset, Storage, out error);
+    internal static bool TrySwitchPreset(int preset, out string error, out bool conflict)
+        => TrySwitchPreset(preset, Storage, out error, out conflict);
+    internal static bool ReloadPresetDiscardingEdits(int preset, out string error)
+        => SelectPreset(preset, Storage, out error, discardEdits: true);
+
+    internal static bool SelectPreset(int preset, IOptionStorage storage, out string error, bool discardEdits = false)
+        => SelectPreset(preset, storage, out error, out _, saveCurrent: false, discardEdits);
+
+    private static bool SelectPreset(int preset, IOptionStorage storage, out string error, out bool conflict, bool saveCurrent, bool discardEdits)
+    {
+        error = null;
+        conflict = false;
+        try
+        {
+            if (preset < 0 || preset >= MaxPresetCount)
+                throw new ArgumentOutOfRangeException(nameof(preset));
+            using var presetLock = BeginPresetUpdate(storage, discardEdits);
+            if (saveCurrent)
+                SaveUnderLock(storage);
+            var (success, snapshot) = storage.LoadPresetSnapshot(preset);
+            if (!success)
+                throw new IOException(storage.PresetDataExists(preset) ? "Invalid preset checksum." : "Preset file is missing.");
+            CommitPresetSelection(preset, snapshot, presetNames, storage);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            conflict = ex is PresetConflictException;
+            string name = presetNames.TryGetValue(preset, out var savedName) ? savedName : $"Preset {preset}";
+            error = $"Could not switch to '{name}' (ID {preset}): {ex.Message}";
+            Logger.Error(error);
+            return false;
+        }
+    }
+
+    private static void CommitPresetSelection(int next, PresetSnapshot replacement, Dictionary<int, string> names,
+        IOptionStorage storage, int? removedPreset = null, bool recoverDirectory = false)
+    {
+        if (replacement != null)
+            RequireRecoverySections(replacement, failedRestoreSections);
+        PresetSnapshot previous = null;
+        string[] sectionsWithoutBackup = null;
+        if (replacement != null)
+        {
+            try
+            {
+                previous = FileOptionStorage.CaptureCurrentSettings(CurrentPreset);
+            }
+            catch (Exception ex) when (currentPresetUnreadable)
+            {
+                sectionsWithoutBackup = new[] { nameof(replacement.ExclusivitySettings), nameof(replacement.CategoryAssignFilters) };
+                Logger.Warning($"Could not capture preset {CurrentPreset} for rollback: {ex.Message}");
+                RequireRecoverySections(replacement, sectionsWithoutBackup);
+            }
+        }
+        byte[] nextSettings = null;
+        bool directorySaved = false;
+        try
+        {
+            if (replacement != null)
+            {
+                PresetSnapshotRuntimeApplier.Apply(replacement);
+                ApplyLoadedOptions(replacement.Options, throwOnFailure: true);
+                nextSettings = FileOptionStorage.SerializeSettings(CustomOptionManager.GetCustomOptions());
+            }
+            if (recoverDirectory)
+                ((FileOptionStorage)storage).RecoverDirectory(CurrentVersion, next, names);
+            else
+                storage.SaveOptionData(CurrentVersion, next, names);
+            directorySaved = true;
+            if (removedPreset.HasValue)
+                storage.DeletePresetRawData(removedPreset.Value);
+        }
+        catch (Exception selectionError)
+        {
+            if (sectionsWithoutBackup != null)
+                failedRestoreSections.UnionWith(sectionsWithoutBackup);
+            var failures = new List<string>();
+            if (previous != null)
+            {
+                PresetSnapshotRuntimeApplier.Apply(previous, (section, message) =>
+                {
+                    failedRestoreSections.Add(section);
+                    failures.Add(message);
+                });
+                foreach (var option in CustomOptionManager.GetCustomOptions())
+                    try
+                    {
+                        option.RestoreLocalSelection(previous.Options.TryGetValue(option.Id, out var value) ? value : option.DefaultSelection);
+                    }
+                    catch (Exception ex)
+                    {
+                        failures.Add($"{option.Id}: {ex.Message}");
+                    }
+            }
+            if (directorySaved)
+            {
+                try
+                {
+                    storage.SaveOptionData(CurrentVersion, CurrentPreset, presetNames);
+                }
+                catch (Exception ex)
+                {
+                    failures.Add($"Options.data: {ex.Message}");
+                }
+            }
+            if (failures.Count > 0)
+            {
+                currentPresetUnreadable = true;
+                throw new InvalidOperationException($"{selectionError.Message} Restoration failed: {string.Join("; ", failures)}. Select a readable preset to resume saving.", selectionError);
+            }
+            throw;
+        }
+        if (replacement != null)
+        {
+            if (storage is FileOptionStorage files)
+                files.RememberLoadedSettings(next, nextSettings, replacement.SourceFile);
+            currentPresetUnreadable = false;
+            failedRestoreSections.Clear();
+            CurrentPreset = next;
+        }
+        presetNames = names;
+    }
+
+    private static void ApplyLoadedOptions(Dictionary<string, byte> options, bool throwOnFailure = false)
     {
         foreach (var option in CustomOptionManager.GetCustomOptions())
         {
@@ -1659,30 +1954,93 @@ public static partial class CustomOptionSaver
             {
                 try
                 {
-                    option.UpdateSelection(value);
+                    option.RestoreLocalSelection(value);
                 }
-                catch
+                catch when (!throwOnFailure)
                 {
                     Logger.Warning($"Failed to apply option {option.Id}. Using default.");
                 }
             }
             else
             {
-                option.UpdateSelection(option.DefaultSelection);
+                option.RestoreLocalSelection(option.DefaultSelection);
             }
         }
     }
 
-    public static void Save()
+    public static bool Save() => Save(Storage);
+
+    internal static bool Save(IOptionStorage storage)
+        => Save(storage, out _);
+
+    private static IDisposable BeginPresetUpdate(IOptionStorage storage, bool discardEdits = false)
     {
+        if (storage is not FileOptionStorage files) return null;
+        var presetLock = files.AcquirePresetLock();
         try
         {
-            Storage.SaveOptionData(CurrentVersion, CurrentPreset);
-            Storage.SavePresetData(CurrentPreset, CustomOptionManager.GetCustomOptions());
+            presetNames = files.ReadPresetNamesForUpdate(CurrentVersion, CurrentPreset, presetNames, discardEdits) ?? presetNames;
+            return presetLock;
         }
         catch (Exception ex)
         {
-            Logger.Error($"Option saving failed: {ex.Message}");
+            presetLock.Dispose();
+            if (ex is PresetConflictException { LatestNames: not null } conflict)
+                presetNames = conflict.LatestNames;
+            throw;
+        }
+    }
+
+    private static bool SaveCurrentPresetBody(IOptionStorage storage, int preset)
+    {
+        bool existed = storage.PresetDataExists(preset);
+        storage.SavePresetData(preset, CustomOptionManager.GetCustomOptions());
+        return !existed;
+    }
+
+    private static void RemoveUncommittedPreset(IOptionStorage storage, int preset)
+    {
+        try { storage.DeletePresetRawData(preset); }
+        catch (Exception ex) { Logger.Error($"Could not roll back preset {preset}: {ex.Message}"); }
+    }
+
+    private static void SaveUnderLock(IOptionStorage storage)
+    {
+        int preset = CurrentPreset;
+        bool created = SaveCurrentPresetBody(storage, preset);
+        try
+        {
+            storage.SaveOptionData(CurrentVersion, preset);
+        }
+        catch
+        {
+            if (created)
+                RemoveUncommittedPreset(storage, preset);
+            throw;
+        }
+    }
+
+    internal static bool Save(out string error) => Save(Storage, out error);
+
+    private static bool Save(IOptionStorage storage, out string error)
+    {
+        error = null;
+        if (currentPresetUnreadable)
+        {
+            error = "Settings could not be saved. Load a readable preset first.";
+            return false;
+        }
+        try
+        {
+            using var presetLock = BeginPresetUpdate(storage);
+            SaveUnderLock(storage);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = $"Option saving failed: {ex.Message}";
+            Logger.Error(error);
+            return false;
         }
     }
 }
@@ -1702,6 +2060,7 @@ public interface IOptionStorage
     void SavePresetSnapshot(int preset, PresetSnapshot snapshot);
     void SavePresetRawData(int preset, byte[] data);
     void DeletePresetRawData(int preset);
+    bool IsPresetReadOnly(int preset);
     bool PresetDataExists(int preset);
     IReadOnlyCollection<int> GetExistingPresetDataIds();
 }
@@ -1729,38 +2088,86 @@ public partial class FileOptionStorage : IOptionStorage
         }
     }
 
+    private bool optionDataUnreadable;
+    internal bool NeedsDirectoryRecovery => optionDataUnreadable;
+    private Dictionary<int, string> lastDirectoryNames;
+
+    private void EnsureOptionsWritable()
+    {
+        if (optionDataUnreadable)
+            throw new IOException("Cannot save presets until Options.data has been successfully reloaded.");
+    }
+
+    // Called under the preset lock, after applying the selected snapshot successfully.
+    internal void RecoverDirectory(byte version, int preset, Dictionary<int, string> names)
+    {
+        lock (FileLocker)
+        {
+            if (!optionDataUnreadable) throw new InvalidOperationException("Options.data is already loaded.");
+            var bytes = BuildOptionDataBytes(version, preset, names);
+            try
+            {
+                using var reader = new BinaryReader(File.OpenRead(_optionFileName));
+                if (reader.ReadByte() == version && ValidateChecksum(reader))
+                {
+                    PresetRawDataLimits.ReadPresetDirectory(reader);
+                    throw new IOException("Options.data has been repaired. Restart to load it.");
+                }
+            }
+            catch (Exception ex) when (ex is EndOfStreamException or InvalidDataException or FileNotFoundException)
+            {
+                // Truncated, malformed or missing. Other I/O errors must abort recovery.
+            }
+            string backup = _optionFileName + "." + Guid.NewGuid().ToString("N") + ".bak";
+            bool backedUp = false;
+            try
+            {
+                File.Copy(_optionFileName, backup);
+                backedUp = true;
+            }
+            catch (FileNotFoundException)
+            {
+                // A missing index can be created, but never overwrite a file without a backup.
+            }
+            WriteAtomically(_optionFileName, stream => stream.Write(bytes), overwrite: backedUp);
+            lastDirectoryNames = new(names);
+            optionDataUnreadable = false;
+        }
+    }
+
     public (bool success, byte version, int preset) LoadOptionData()
     {
         lock (FileLocker)
         {
-            if (!File.Exists(_optionFileName))
+            optionDataUnreadable = true;
+            FileStream fileStream;
+            try
             {
+                fileStream = File.OpenRead(_optionFileName);
+            }
+            catch (FileNotFoundException)
+            {
+                if (GetExistingPresetDataIds().Count != 0)
+                    throw new IOException("Options.data is missing while preset files exist. Restore Options.data before saving.");
+                optionDataUnreadable = false;
+                lastDirectoryNames = null;
                 CustomOptionSaver.presetNames.Clear(); // ファイルがない場合は内部のpresetNamesもクリア
                 return (false, 0, 0);
             }
 
-            using var fileStream = new FileStream(_optionFileName, FileMode.Open);
             using var reader = new BinaryReader(fileStream);
 
             byte version = reader.ReadByte();
-            if (!ValidateChecksum(reader))
+            if (version != CustomOptionSaver.CurrentVersion || !ValidateChecksum(reader))
             {
-                CustomOptionSaver.presetNames.Clear(); // チェックサム不正でも内部のpresetNamesをクリア
                 return (false, version, 0);
             }
 
-            int preset = reader.ReadInt32();
+            var (preset, names) = PresetRawDataLimits.ReadPresetDirectory(reader);
 
-            // プリセット名を読み込む (this.presetNames を更新)
-            CustomOptionSaver.presetNames.Clear();
-            int nameCount = PresetRawDataLimits.ReadCount(reader, PresetRawDataLimits.MaxPresetNames, "preset name count");
-            for (int i = 0; i < nameCount; i++)
-            {
-                int presetId = reader.ReadInt32();
-                string name = PresetRawDataLimits.ReadPresetName(reader);
-                CustomOptionSaver.presetNames[presetId] = name;
-            }
-
+            CustomOptionSaver.presetNames = names;
+            lastDirectoryNames = new(names);
+            optionDataUnreadable = false;
             return (true, version, preset);
         }
     }
@@ -1812,32 +2219,96 @@ public partial class FileOptionStorage : IOptionStorage
     {
         lock (FileLocker)
         {
+            EnsureOptionsWritable();
             EnsureStorageExists();
-            File.WriteAllBytes(_optionFileName, BuildOptionDataBytes(version, preset, presetNames));
+            WriteAtomically(_optionFileName, stream => stream.Write(BuildOptionDataBytes(version, preset, presetNames)));
+            lastDirectoryNames = new(presetNames);
         }
+    }
+
+    private int rememberedPreset = -1;
+    private byte[] rememberedSettings;
+    private byte[] rememberedFile;
+
+    internal void RememberLoadedSettings(int preset, byte[] settings, byte[] file)
+    {
+        rememberedFile = file;
+        rememberedSettings = settings;
+        rememberedPreset = preset;
+    }
+
+    internal static byte[] SerializeSettings(IEnumerable<CustomOption> options)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        WriteOptions(writer, options);
+        WriteRoleOptionsData(writer);
+        WriteExclusivitySettingsData(writer);
+        WriteModifierRoleOptionsData(writer);
+        WriteGhostRoleOptionsData(writer);
+        WriteCategoryAssignFilterData(writer);
+        return stream.ToArray();
     }
 
     public void SavePresetData(int preset, IEnumerable<CustomOption> options)
+        => SavePresetSettings(preset, options);
+
+    internal void CheckPresetUnchanged(int preset)
+    {
+        if (rememberedPreset != preset) return;
+        var (exists, currentFile) = LoadPresetRawData(preset);
+        if (exists != (rememberedFile != null) || exists && !currentFile.AsSpan().SequenceEqual(rememberedFile))
+            throw new PresetConflictException($"Preset {preset} has changed on disk. Reload it before saving changes.");
+    }
+
+    internal (byte[] settings, byte[] file) SavePresetSettings(int preset, IEnumerable<CustomOption> options)
     {
         lock (FileLocker)
         {
+            EnsureOptionsWritable();
             EnsureStorageExists();
             string fileName = $"{_presetFileNameBase}{preset}.data";
-            using var fileStream = new FileStream(fileName, FileMode.Create);
-            using var writer = new BinaryWriter(fileStream);
-
-            WriteChecksum(writer);
-            WriteOptions(writer, options);
-
-            WriteRoleOptionsData(writer);
-            WriteExclusivitySettingsData(writer);
-            WriteModifierRoleOptionsData(writer);
-            WriteGhostRoleOptionsData(writer);
-            WriteCategoryAssignFilterData(writer);
+            byte[] settings = SerializeSettings(options);
+            if (rememberedPreset == preset)
+            {
+                if (rememberedFile != null && File.Exists(fileName) && settings.AsSpan().SequenceEqual(rememberedSettings))
+                    return (settings, rememberedFile);
+                CheckPresetUnchanged(preset);
+            }
+            if (File.Exists(fileName) && (File.GetAttributes(fileName) & FileAttributes.ReadOnly) != 0)
+                throw new PresetConflictException($"Preset {preset} is read-only.");
+            using var buffer = new MemoryStream();
+            using (var writer = new BinaryWriter(buffer, System.Text.Encoding.UTF8, leaveOpen: true))
+            {
+                WriteChecksum(writer);
+                writer.Write(settings);
+            }
+            byte[] file = buffer.ToArray();
+            WriteAtomically(fileName, stream => stream.Write(file), PresetImportExportService.MaxPresetEntryBytes);
+            if (preset == CustomOptionSaver.CurrentPreset)
+                RememberLoadedSettings(preset, settings, file);
+            return (settings, file);
         }
     }
 
-    private void WriteRoleOptionsData(BinaryWriter writer)
+    internal static void WriteAtomically(string path, Action<FileStream> write, int? maxBytes = null, bool overwrite = true)
+    {
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                write(stream);
+            if (maxBytes.HasValue && new FileInfo(temporary).Length > maxBytes.Value)
+                throw new PresetImportExportException("Preset exceeds the file size limit.");
+            File.Move(temporary, path, overwrite: overwrite);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
+    private static void WriteRoleOptionsData(BinaryWriter writer)
     {
         var roleOptions = RoleOptionManager.RoleOptions;
         // テスト環境などで未初期化の場合に備えてnullセーフに処理
@@ -1851,15 +2322,15 @@ public partial class FileOptionStorage : IOptionStorage
         foreach (var roleOption in roleOptions)
         {
             writer.Write(roleOption.RoleId.ToString());
-            writer.Write(roleOption.NumberOfCrews);
-            writer.Write(roleOption.Percentage);
+            writer.Write(roleOption.LocalNumberOfCrews);
+            writer.Write(roleOption.LocalPercentage);
         }
     }
 
-    private void WriteExclusivitySettingsData(BinaryWriter writer)
+    private static void WriteExclusivitySettingsData(BinaryWriter writer)
     {
         var exclusivitySettings = RoleOptionManager.LocalExclusivitySettings;
-        writer.Write(exclusivitySettings.Count);
+        WriteExclusivityCount(writer, exclusivitySettings.Count);
         foreach (var setting in exclusivitySettings)
         {
             writer.Write(setting.MaxAssign);
@@ -1871,7 +2342,7 @@ public partial class FileOptionStorage : IOptionStorage
         }
     }
 
-    private void WriteModifierRoleOptionsData(BinaryWriter writer)
+    private static void WriteModifierRoleOptionsData(BinaryWriter writer)
     {
         var modifierRoleOptions = RoleOptionManager.ModifierRoleOptions;
         if (modifierRoleOptions == null)
@@ -1883,23 +2354,23 @@ public partial class FileOptionStorage : IOptionStorage
         foreach (var roleOption in modifierRoleOptions)
         {
             writer.Write(roleOption.ModifierRoleId.ToString());
-            writer.Write(roleOption.NumberOfCrews);
-            writer.Write(roleOption.Percentage);
+            writer.Write(roleOption.LocalNumberOfCrews);
+            writer.Write(roleOption.LocalPercentage);
 
             // 陣営別設定を保存
-            writer.Write(roleOption.MaxImpostors);
-            writer.Write(roleOption.ImpostorChance);
-            writer.Write(roleOption.MaxNeutrals);
-            writer.Write(roleOption.NeutralChance);
-            writer.Write(roleOption.MaxCrewmates);
-            writer.Write(roleOption.CrewmateChance);
+            writer.Write(roleOption.LocalMaxImpostors);
+            writer.Write(roleOption.LocalImpostorChance);
+            writer.Write(roleOption.LocalMaxNeutrals);
+            writer.Write(roleOption.LocalNeutralChance);
+            writer.Write(roleOption.LocalMaxCrewmates);
+            writer.Write(roleOption.LocalCrewmateChance);
 
             // AssignFilterListの保存
             var roleBase = CustomRoleManager.AllModifiers.FirstOrDefault(r => r.ModifierRole == roleOption.ModifierRoleId);
-            if (roleBase != null && roleBase.AssignFilter)
+            if (roleOption.LocalAssignFilterList.Count > 0 || roleBase?.SupportsAssignFilter == true)
             {
-                writer.Write(roleOption.AssignFilterList.Count);
-                foreach (var roleId in roleOption.AssignFilterList)
+                writer.Write(roleOption.LocalAssignFilterList.Count);
+                foreach (var roleId in roleOption.LocalAssignFilterList)
                 {
                     writer.Write(roleId.ToString());
                 }
@@ -1907,7 +2378,7 @@ public partial class FileOptionStorage : IOptionStorage
         }
     }
 
-    private void WriteGhostRoleOptionsData(BinaryWriter writer)
+    private static void WriteGhostRoleOptionsData(BinaryWriter writer)
     {
         var ghostRoleOptions = RoleOptionManager.GhostRoleOptions;
         if (ghostRoleOptions == null)
@@ -1919,20 +2390,20 @@ public partial class FileOptionStorage : IOptionStorage
         foreach (var roleOption in ghostRoleOptions)
         {
             writer.Write(roleOption.RoleId.ToString());
-            writer.Write(roleOption.NumberOfCrews);
-            writer.Write(roleOption.Percentage);
+            writer.Write(roleOption.LocalNumberOfCrews);
+            writer.Write(roleOption.LocalPercentage);
         }
     }
 
-    private void WriteCategoryAssignFilterData(BinaryWriter writer)
+    private static void WriteCategoryAssignFilterData(BinaryWriter writer)
     {
         var categories = CustomOptionManager.OptionCategories.Where(c => c.HasModifierAssignFilter).ToList();
         writer.Write(categories.Count);
         foreach (var category in categories)
         {
             writer.Write(category.Name);
-            writer.Write(category.ModifierAssignFilter.Count);
-            foreach (var roleId in category.ModifierAssignFilter)
+            writer.Write(category.LocalModifierAssignFilter.Count);
+            foreach (var roleId in category.LocalModifierAssignFilter)
             {
                 writer.Write(roleId.ToString());
             }
@@ -1959,7 +2430,7 @@ public partial class FileOptionStorage : IOptionStorage
 
     private static void WriteOptions(BinaryWriter writer, IEnumerable<CustomOption> options)
     {
-        var optionsList = options.Where(o => !o.IsDefaultValue).ToList();
+        var optionsList = options.Where(o => o.MySelection != o.DefaultSelection).ToList();
         writer.Write(optionsList.Count);
 
         foreach (var option in optionsList)
@@ -2205,7 +2676,13 @@ public class CustomOptionCategory
     private List<CustomOption> _options = new();
     public bool IsModifier { get; }
     public bool HasModifierAssignFilter { get; }
-    public List<RoleId> ModifierAssignFilter { get; set; } = new();
+    internal List<RoleId> LocalModifierAssignFilter { get; set; } = new();
+    internal List<RoleId> HostModifierAssignFilter { get; set; } = new();
+    public List<RoleId> ModifierAssignFilter
+    {
+        get => RoleOptionManager.IsRemoteClient() ? HostModifierAssignFilter : LocalModifierAssignFilter;
+        set { if (RoleOptionManager.IsRemoteClient()) HostModifierAssignFilter = value; else LocalModifierAssignFilter = value; }
+    }
     public ModifierRoleId ModifierRoleId { get; }
     public AssignedTeamType[] ModifierAssignFilterTeam { get; set; } = Array.Empty<AssignedTeamType>();
     public RoleId[] ModifierDoNotAssignRoles { get; set; } = Array.Empty<RoleId>();
@@ -2218,7 +2695,7 @@ public class CustomOptionCategory
         IsModifier = isModifier;
         HasModifierAssignFilter = hasModifierAssignFilter;
         ModifierRoleId = modifierRoleId;
-        ModifierAssignFilter = modifierAssignFilter ?? new();
+        LocalModifierAssignFilter = modifierAssignFilter ?? new();
         ModifierAssignFilterTeam = modifierAssignFilterTeam ?? Array.Empty<AssignedTeamType>();
         ModifierDoNotAssignRoles = modifierDoNotAssignRoles ?? Array.Empty<RoleId>();
     }
@@ -2252,6 +2729,54 @@ public class ExclusivityData
     {
         MaxAssign = maxAssign;
         Roles = roles.Select(role => Enum.Parse<RoleId>(role)).ToList();
+    }
+}
+
+public sealed class AssignFiltersRpcData : ICustomRpcObject
+{
+    public Dictionary<ModifierRoleId, List<RoleId>> Modifiers { get; } = new();
+    public Dictionary<string, List<RoleId>> Categories { get; } = new();
+
+    public void Serialize(MessageWriter writer)
+    {
+        writer.Write((ushort)Modifiers.Count);
+        foreach (var (id, roles) in Modifiers)
+        {
+            writer.Write((ushort)id);
+            WriteRoles(writer, roles);
+        }
+        writer.Write((ushort)Categories.Count);
+        foreach (var (name, roles) in Categories)
+        {
+            writer.Write(name);
+            WriteRoles(writer, roles);
+        }
+    }
+
+    public void Deserialize(MessageReader reader)
+    {
+        Modifiers.Clear();
+        Categories.Clear();
+        int modifiers = reader.ReadUInt16();
+        for (int i = 0; i < modifiers; i++)
+            Modifiers[(ModifierRoleId)reader.ReadUInt16()] = ReadRoles(reader);
+        int categories = reader.ReadUInt16();
+        for (int i = 0; i < categories; i++)
+            Categories[reader.ReadString()] = ReadRoles(reader);
+    }
+
+    private static void WriteRoles(MessageWriter writer, List<RoleId> roles)
+    {
+        writer.Write((ushort)roles.Count);
+        foreach (var role in roles) writer.Write((ushort)role);
+    }
+
+    private static List<RoleId> ReadRoles(MessageReader reader)
+    {
+        int count = reader.ReadUInt16();
+        var roles = new List<RoleId>(count);
+        for (int i = 0; i < count; i++) roles.Add((RoleId)reader.ReadUInt16());
+        return roles;
     }
 }
 
