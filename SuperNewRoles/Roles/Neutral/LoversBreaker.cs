@@ -6,6 +6,7 @@ using SuperNewRoles.Modules;
 using SuperNewRoles.Events;
 using SuperNewRoles.Events.PCEvents;
 using SuperNewRoles.Roles.Ability;
+using SuperNewRoles.Roles.Assignment;
 using UnityEngine;
 using SuperNewRoles.Roles.Ability.CustomButton;
 using SuperNewRoles.Patches;
@@ -13,8 +14,10 @@ using System.Linq;
 
 namespace SuperNewRoles.Roles.Neutral;
 
-class LoversBreaker : RoleBase<LoversBreaker>
+class LoversBreaker : RoleBase<LoversBreaker>, IAssignmentDependency
 {
+    bool IAssignmentDependency.IsSatisfied(AssignmentPlan plan) => plan.HasLoverSource;
+
     public override RoleId Role { get; } = RoleId.LoversBreaker;
     public override Color32 RoleColor { get; } = new Color32(199, 21, 133, 255); // 紫色
     public override List<Func<AbilityBase>> Abilities { get; } = [

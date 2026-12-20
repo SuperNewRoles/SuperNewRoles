@@ -540,6 +540,7 @@ MadRolesSubIntro,この命は我が主たるインポスターのために,This 
 FriendRolesSubIntro,ジャッカルに寄り添いし者,One who stands by the jackal.,帮助豺狼获得胜利,豺狼之友，同生共死。
 
 # AssignRoles
+UseNewAssignmentLogic,新しい配役方式を使用する,Use new role assignment,使用新职业分配方式,使用新職業分配方式
 AssignRoles_MaxImpostors,最大 インポスター 選出数,Max Impostors,最大 伪装者 数,最大內鬼數
 AssignRoles_MaxCrews,最大 クルーメイト 選出数,Max Crewmates,最大 船员 数,最大船員數
 AssignRoles_MaxNeutrals,最大   第三陣営   選出数,Max Neutrals,最大 中立阵营 数,最大第三陣營數
