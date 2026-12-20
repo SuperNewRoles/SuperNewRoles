@@ -285,34 +285,23 @@ public final class PresetFilePickerBridge {
         }
 
         private void copyToUri(ContentResolver resolver, Uri uri, String sourcePath) throws Exception {
-            InputStream input = null;
-            OutputStream output = null;
-            try {
-                input = new FileInputStream(sourcePath);
-                output = resolver.openOutputStream(uri, "wt");
+            try (InputStream input = new FileInputStream(sourcePath);
+                 OutputStream output = resolver.openOutputStream(uri, "wt")) {
                 if (output == null) {
                     throw new IllegalStateException("Could not open output stream.");
                 }
                 copy(input, output, MAX_COPY_BYTES);
-            } finally {
-                closeQuietly(input);
-                closeQuietly(output);
             }
         }
 
         private void copyFromUri(ContentResolver resolver, Uri uri, String targetPath) throws Exception {
-            InputStream input = null;
-            OutputStream output = null;
-            try {
-                input = resolver.openInputStream(uri);
+            try (InputStream input = resolver.openInputStream(uri)) {
                 if (input == null) {
                     throw new IllegalStateException("Could not open input stream.");
                 }
-                output = new FileOutputStream(targetPath, false);
-                copy(input, output, MAX_COPY_BYTES);
-            } finally {
-                closeQuietly(input);
-                closeQuietly(output);
+                try (OutputStream output = new FileOutputStream(targetPath, false)) {
+                    copy(input, output, MAX_COPY_BYTES);
+                }
             }
         }
 
@@ -328,16 +317,6 @@ public final class PresetFilePickerBridge {
                 output.write(buffer, 0, read);
             }
             output.flush();
-        }
-
-        private static void closeQuietly(java.io.Closeable closeable) {
-            if (closeable == null) {
-                return;
-            }
-            try {
-                closeable.close();
-            } catch (Exception ignored) {
-            }
         }
 
         private void removeSelf() {

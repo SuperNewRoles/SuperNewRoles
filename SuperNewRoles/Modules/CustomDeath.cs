@@ -53,7 +53,7 @@ public static class CustomDeathExtensions
             case CustomDeathType.Kill:
                 if (source == null)
                     throw new Exception("Source is null");
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 MurderResultFlags resultFlags = GetNormalKillResultFlags(source, player);
                 source.Player.MurderPlayer(player.Player, resultFlags);
@@ -65,7 +65,7 @@ public static class CustomDeathExtensions
             case CustomDeathType.KillWithoutKillAnimation:
                 if (source == null)
                     throw new Exception("Source is null");
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 if (IsProtectedByGuardianThisRound(player))
                     break;
@@ -79,7 +79,7 @@ public static class CustomDeathExtensions
             case CustomDeathType.KilLWithoutDeadbodyAndTeleport:
                 if (source == null)
                     throw new Exception("Source is null");
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 Vector2 pos = source.Player.GetTruePosition();
                 MurderResultFlags teleportKillFlags = GetNormalKillResultFlags(source, player);
@@ -111,7 +111,7 @@ public static class CustomDeathExtensions
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.LoversSuicide);
                 break;
             case CustomDeathType.WaveCannon:
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 if (IsProtectedByGuardianThisRound(player))
                     break;
@@ -120,7 +120,7 @@ public static class CustomDeathExtensions
                 MurderDataManager.AddMurderData(source, player);
                 break;
             case CustomDeathType.WaveCannonSanta:
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 if (IsProtectedByGuardianThisRound(player))
                     break;
@@ -141,7 +141,7 @@ public static class CustomDeathExtensions
                 MurderDataManager.AddMurderData(source, player);
                 break;
             case CustomDeathType.Samurai:
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 if (IsProtectedByGuardianThisRound(player))
                     break;
@@ -153,7 +153,7 @@ public static class CustomDeathExtensions
                 MurderDataManager.AddMurderData(source, player);
                 break;
             case CustomDeathType.BombBySelfBomb:
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 if (IsProtectedByGuardianThisRound(player))
                     break;
@@ -170,7 +170,7 @@ public static class CustomDeathExtensions
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.Tuna);
                 break;
             case CustomDeathType.Push:
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 player.Player.Exiled();
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.Push);
@@ -181,7 +181,7 @@ public static class CustomDeathExtensions
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.Ignite);
                 break;
             case CustomDeathType.FalseCharges:
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 MurderResultFlags falseChargesFlags = GetNormalKillResultFlags(source, player);
                 source.Player.MurderPlayer(player.Player, falseChargesFlags);
@@ -191,14 +191,14 @@ public static class CustomDeathExtensions
                 MurderDataManager.AddMurderData(source, player);
                 break;
             case CustomDeathType.LaunchByRocket:
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 player.Player.Exiled();
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.LaunchByRocket);
                 MurderDataManager.AddMurderData(source, player);
                 break;
             case CustomDeathType.VampireKill:
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 if (IsProtectedByGuardianThisRound(player))
                     break;
@@ -215,7 +215,7 @@ public static class CustomDeathExtensions
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.VampireWithDead);
                 break;
             case CustomDeathType.PenguinAfterMeeting:
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 player.Player.Exiled();
                 MurderEvent.Invoke(source, player, MurderResultFlags.Succeeded);
@@ -231,7 +231,7 @@ public static class CustomDeathExtensions
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.Suicide);
                 break;
             case CustomDeathType.BansheeWhisper:
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 if (IsProtectedByGuardianThisRound(player))
                     break;
@@ -240,7 +240,7 @@ public static class CustomDeathExtensions
                 MurderDataManager.AddMurderData(source, player);
                 break;
             case CustomDeathType.HappyGatling:
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 if (IsProtectedByGuardianThisRound(player))
                     break;
@@ -256,7 +256,7 @@ public static class CustomDeathExtensions
             case CustomDeathType.SluggerSlug:
                 if (source == null)
                     throw new Exception("Source is null");
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 player.Player.Exiled();
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.SluggerSlug);
@@ -265,7 +265,7 @@ public static class CustomDeathExtensions
             case CustomDeathType.ConjurerMagic:
                 if (source == null)
                     throw new Exception("Source is null");
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 if (IsProtectedByGuardianThisRound(player))
                     break;
@@ -276,7 +276,7 @@ public static class CustomDeathExtensions
             case CustomDeathType.RocketLauncher:
                 if (source == null)
                     throw new Exception("Source is null");
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 if (IsProtectedByGuardianThisRound(player))
                     break;
@@ -289,7 +289,7 @@ public static class CustomDeathExtensions
             case CustomDeathType.KnifeKill:
                 if (source == null)
                     throw new Exception("Source is null");
-                if (!TryKillEvent.Invoke(source, ref player).RefSuccess)
+                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
                     break;
                 if (IsProtectedByGuardianThisRound(player))
                     break;

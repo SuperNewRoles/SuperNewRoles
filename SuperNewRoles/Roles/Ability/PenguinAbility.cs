@@ -21,17 +21,20 @@ public class PenguinAbility : TargetCustomButtonBase, IButtonEffect
     public float EffectDuration => effectDuration;
     public Action OnEffectEnds => () =>
     {
+        if (meeting.InMeeting || MeetingHud.Instance != null) return;
         if (Player == null || Player.IsDead() || targetPlayer == null || targetPlayer.IsDead())
         {
-            RpcEndPenguin();
+            EndPenguin();
             return;
         }
-        RpcKillPenguinTarget(Player, this, targetPlayer, false);
+        RpcRequestTimeout(grab.Id);
     };
     public bool isEffectActive { get; set; }
     public float EffectTimer { get; set; }
     public bool effectCancellable => false;
-    private bool meetingKill;
+    private readonly bool meetingKill;
+    private PenguinMeetingState meeting;
+    private PenguinGrabState grab;
     public override Sprite Sprite => _sprite;
     public override string buttonText => ModTranslation.GetString("PenguinButtonText");
     protected override KeyType keytype => KeyType.Ability1;
@@ -41,6 +44,7 @@ public class PenguinAbility : TargetCustomButtonBase, IButtonEffect
     public override bool OnlyCrewmates => true;
 
     private ExPlayerControl targetPlayer;
+    internal bool IsCarrying(PlayerControl target) => targetPlayer?.Player == target;
 
     private KillableAbility customKillButtonAbility;
     private bool CanDefaultKill;
@@ -56,11 +60,12 @@ public class PenguinAbility : TargetCustomButtonBase, IButtonEffect
 
     public override void OnClick()
     {
-        if (isEffectActive) return;
-        if (Target == null || Target.IsDead()) return;
-        targetPlayer = Target;
-        RpcStartPenguin(targetPlayer);
-        new LateTask(() => ExPlayerControl.LocalPlayer.SetKillTimerUnchecked(0.00001f, 0.00001f), 0f, "PenguinAbilitySetKillTimer");
+        RpcStartPenguin(Target, grab.Id + 1);
+        new LateTask(() =>
+        {
+            if (targetPlayer != null && Player?.AmOwner == true && !meeting.InMeeting && MeetingHud.Instance == null)
+                Player.SetKillTimerUnchecked(0.00001f, 0.00001f);
+        }, 0f, "PenguinAbilitySetKillTimer");
         ResetTimer();
     }
     private void OnFixedUpdate()
@@ -72,24 +77,40 @@ public class PenguinAbility : TargetCustomButtonBase, IButtonEffect
             EndPenguin();
             return;
         }
-        // ここに来た時点で誰か掴んでる
+        if (meeting.InMeeting || MeetingHud.Instance != null || ExileController.Instance != null) return;
+        // 拉致通知とベント進入が行き違った場合は、退出が済むまで移動を上書きしない。
+        if (targetPlayer.Player.inVent || targetPlayer.Player.walkingToVent)
+        {
+            targetPlayer.ExitVentIfEntryBlocked();
+            return;
+        }
         targetPlayer.NetTransform.SnapTo(Player.transform.position);
     }
     public override bool CheckIsAvailable()
     {
-        return PlayerControl.LocalPlayer.CanMove && Target != null && Target.IsAlive();
+        return targetPlayer == null && !meeting.InMeeting && MeetingHud.Instance == null && ExileController.Instance == null &&
+            PlayerControl.LocalPlayer.CanMove && Target != null && Target.IsAlive() &&
+            !Target.Player.inVent && !Target.Player.walkingToVent;
     }
     public override void AttachToAlls()
     {
         base.AttachToAlls();
         SyncKillCoolTimeAbility.CreateAndAttach(this);
         SubscribeWithAbility(PreCalledMeetingEvent.Instance, OnPreCalledMeeting);
+        SubscribeWithAbility(MeetingStartEvent.Instance, OnMeetingStarted);
         customKillButtonAbility = new KillableAbility(() => CanDefaultKill || (targetPlayer != null && targetPlayer.IsAlive()));
         Player.AttachAbility(customKillButtonAbility, new AbilityParentAbility(this));
         SubscribeWithAbility(FixedUpdateEvent.Instance, OnFixedUpdate);
         SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
         SubscribeWithAbility(DieEvent.Instance, OnDie);
         SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
+    }
+
+    public override void DetachToAlls()
+    {
+        meeting = default;
+        EndPenguin();
+        base.DetachToAlls();
     }
 
     private void OnTryKill(TryKillEventData data)
@@ -103,69 +124,147 @@ public class PenguinAbility : TargetCustomButtonBase, IButtonEffect
         if (targetPlayer == null) return;
         ExPlayerControl deadPlayer = data.player;
         if (deadPlayer != Player && deadPlayer != targetPlayer) return;
-        RpcEndPenguin();
+        // 死亡通知は全端末で発生する。別の拉致に遅れて解除通知が届かないようローカルで解除する。
+        EndPenguin();
     }
 
     private void OnPreCalledMeeting(CalledMeetingEventData data)
     {
-        if (!AmongUsClient.Instance.AmHost)
-            return;
-        if (targetPlayer != null && Player.IsAlive() && targetPlayer.IsAlive() && meetingKill)
-        {
-            RpcKillPenguinTargetBeforeMeeting(Player, this, targetPlayer);
-        }
-    }
-    private void OnWrapUp(WrapUpEventData data)
-    {
-        if (targetPlayer == null) return;
-        if (data.exiled?.PlayerId == Player.PlayerId || Player.IsDead())
-            EndPenguin();
-        else if (Player.AmOwner)
-        {
-            RpcKillPenguinTarget(Player, this, targetPlayer, true);
-        }
-    }
-    [CustomRPC]
-    public void RpcStartPenguin(PlayerControl target)
-    {
-        targetPlayer = target;
+        meeting.OnCalled();
+        TryMeetingKill();
     }
 
-    [CustomRPC]
-    public void RpcEndPenguin()
+    private void OnMeetingStarted(MeetingStartEventData data)
     {
-        EndPenguin();
+        meeting.OnStarted();
+        TryMeetingKill();
+    }
+
+    private void TryMeetingKill()
+    {
+        if (!meetingKill || meeting.Handled || !AmongUsClient.Instance.AmHost || targetPlayer == null ||
+            Player.IsDead() || targetPlayer.IsDead()) return;
+
+        RpcResolveGrab(grab.Id, targetPlayer, CustomDeathType.KillWithoutKillAnimation);
+    }
+
+    private void OnWrapUp(WrapUpEventData data)
+    {
+        meeting = default;
+        if (targetPlayer == null) return;
+        if (meetingKill || data.exiled?.PlayerId == Player.PlayerId || Player.IsDead() || targetPlayer.IsDead())
+            EndPenguin();
+        else if (AmongUsClient.Instance.AmHost)
+            RpcResolveGrab(grab.Id, targetPlayer, CustomDeathType.PenguinAfterMeeting);
+    }
+    [CustomRPC]
+    public void RpcStartPenguin(PlayerControl target, int id)
+    {
+        ExPlayerControl victim = target;
+        var hud = MeetingHud.Instance;
+        if (!grab.TryStart(id)) return;
+        if (victim == null || victim.IsDead() || Player.IsDead() || ExileController.Instance != null ||
+            !meeting.CanAcceptGrab(hud != null, hud != null && hud.state == MeetingHud.MeetingStates.Animating))
+        {
+            // 開始通知が遅れてホストで受理できなかった場合も、対象のベント制限を残さない。
+            if (AmongUsClient.Instance.AmHost) RpcEndPenguin(id);
+            return;
+        }
+        if (targetPlayer != victim)
+        {
+            targetPlayer?.UnblockVentEntry(this);
+            targetPlayer = victim;
+            victim.BlockVentEntry(this);
+        }
+        // 通報処理の後にゲストの拉致開始通知が届いた場合も、会議導入中ならキルを判定する。
+        if (meeting.InMeeting || hud != null)
+            TryMeetingKill();
+    }
+
+    [CustomRPC(HostOnly = true)]
+    private void RpcEndPenguin(int id)
+    {
+        if (grab.TryResolve(id)) EndPenguin();
     }
 
     private void EndPenguin()
     {
+        targetPlayer?.UnblockVentEntry(this);
         targetPlayer = null;
         isEffectActive = false;
         EffectTimer = EffectDuration;
     }
 
+    // 時間切れも会議招集もホストで順序を決める。会議中は会議設定に従う。
     [CustomRPC]
-    public static void RpcKillPenguinTargetBeforeMeeting(ExPlayerControl source, PenguinAbility ability, ExPlayerControl target)
+    private void RpcRequestTimeout(int id)
     {
-        if (source != null && source.IsAlive() && target != null && target.IsAlive())
+        if (!AmongUsClient.Instance.AmHost || id != grab.Id || grab.Resolved) return;
+        if (targetPlayer == null)
         {
-            // 会議開始時の死体集計に間に合わせるため、通常キルアニメーションを経由せず死体を生成する
-            target.CustomDeath(CustomDeathType.KillWithoutKillAnimation, source: source);
+            RpcEndPenguin(id);
+            return;
         }
-        ability?.EndPenguin();
+        if (meeting.InMeeting || MeetingHud.Instance != null || ExileController.Instance != null) return;
+        RpcResolveGrab(id, targetPlayer, CustomDeathType.Kill);
     }
 
-    [CustomRPC]
-    public static void RpcKillPenguinTarget(ExPlayerControl source, PenguinAbility ability, ExPlayerControl target, bool afterMeeting)
+    [CustomRPC(HostOnly = true)]
+    private void RpcResolveGrab(int id, ExPlayerControl target, CustomDeathType cause)
     {
+        // 防御で生き残った場合や死亡イベントから再入した場合も再攻撃しない。
+        if (!grab.TryResolve(id)) return;
+        if (cause == CustomDeathType.KillWithoutKillAnimation)
+            meeting.TryHandle();
+        var source = Player;
+        EndPenguin();
         if (source != null && source.IsAlive() && target != null && target.IsAlive())
-        {
-            if (afterMeeting)
-                target.CustomDeath(CustomDeathType.PenguinAfterMeeting, source: source);
-            else
-                target.CustomDeath(CustomDeathType.Kill, source: source);
-        }
-        ability?.EndPenguin();
+            target.CustomDeath(cause, source: source);
+    }
+}
+
+// 会議終了時にも番号を保持し、前の拉致の通知が次の拉致に作用しないようにする。
+internal struct PenguinGrabState
+{
+    public int Id { get; private set; }
+    public bool Resolved { get; private set; }
+
+    public bool TryStart(int id)
+    {
+        if (id <= Id) return false;
+        Id = id;
+        Resolved = false;
+        return true;
+    }
+
+    public bool TryResolve(int id)
+    {
+        // 他ゲストではホストの確定通知がペンギンの開始通知を追い越すことがある。
+        if (id <= 0 || id < Id || (id == Id && Resolved)) return false;
+        Id = id;
+        Resolved = true;
+        return true;
+    }
+}
+
+internal struct PenguinMeetingState
+{
+    public bool InMeeting { get; private set; }
+    public bool Handled { get; private set; }
+    private bool hudStarted;
+
+    public void OnCalled() => InMeeting = true;
+    public void OnStarted() => InMeeting = hudStarted = true;
+
+    // 通報から HUD 初期化までの間と開始演出中は、通報直前の拉致が届くことがある。
+    public bool CanAcceptGrab(bool hasHud, bool animating)
+        => !Handled && (animating || (!hudStarted && (!hasHud || InMeeting)));
+
+    public bool TryHandle()
+    {
+        if (Handled) return false;
+        InMeeting = Handled = true;
+        return true;
     }
 }
 

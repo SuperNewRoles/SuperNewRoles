@@ -13,7 +13,7 @@ using UnityEngine.Events;
 
 namespace SuperNewRoles.Modules;
 
-public static class ClientOptions
+public static partial class ClientOptions
 {
     private const string DialogObjectName = "SNR_ClientOptionsDialog";
     private const string MenuObjectName = "SNR_ClientOptionsMenu";
@@ -136,7 +136,19 @@ public static class ClientOptions
                 ClientOptionEntry.Toggle(
                     () => "ClientOptions.NotifyHostWhenBlockedJoin",
                     () => ConfigRoles.NotifyHostWhenBlockedJoin.Value,
-                    value => ConfigRoles.NotifyHostWhenBlockedJoin.Value = value)
+                    value => ConfigRoles.NotifyHostWhenBlockedJoin.Value = value),
+                ClientOptionEntry.Button(
+                    () => DiscordResultWebhook.Configured ? "ClientOptions.ReplaceWebhook" : "ClientOptions.PasteWebhook",
+                    OpenWebhookEditor),
+                ClientOptionEntry.Toggle(
+                    () => "ClientOptions.SendDiscordResults",
+                    () => ConfigRoles.SendDiscordResults.Value,
+                    value => ConfigRoles.SendDiscordResults.Value = value,
+                    () => DiscordResultWebhook.Configured),
+                ClientOptionEntry.Button(
+                    () => "ClientOptions.ClearWebhook",
+                    DiscordResultWebhook.ClearUrl,
+                    () => DiscordResultWebhook.Configured)
             ]),
         new(
             "ClientOptions.Category.Performance",
@@ -199,6 +211,11 @@ public static class ClientOptions
         if (_dialogObject == null || !_dialogObject.activeSelf || _isClosing)
             return;
 
+        if (_webhookEditor != null)
+        {
+            CloseWebhookEditor();
+            return;
+        }
         _isClosing = true;
         StartDialogAnimation(_dialogObject.transform.localScale, Vector3.zero, () =>
         {
@@ -215,6 +232,7 @@ public static class ClientOptions
 
     public static void CloseImmediate()
     {
+        DestroyWebhookEditor();
         StopDialogAnimation();
         _isClosing = false;
 
@@ -234,6 +252,7 @@ public static class ClientOptions
 
     public static void DestroyMenu()
     {
+        DestroyWebhookEditor();
         StopDialogAnimation();
         RestoreMainMenuScreenMask();
 
@@ -725,7 +744,11 @@ public static class ClientOptions
 
         var passiveButton = optionObject.AddComponent<PassiveButton>();
         passiveButton.Colliders = new Collider2D[] { optionObject.GetComponent<BoxCollider2D>() };
-        ConfigureButtonOptionButton(passiveButton, optionObject, () => { option.Invoke(); RefreshCurrentCategory(); });
+        ConfigureButtonOptionButton(passiveButton, optionObject, () =>
+        {
+            option.Invoke();
+            if (_webhookEditor == null) RefreshCurrentCategory();
+        });
 
         return optionObject;
     }

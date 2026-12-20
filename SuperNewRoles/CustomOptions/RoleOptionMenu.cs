@@ -642,15 +642,15 @@ public static class RoleOptionMenu
         {
             UpdateHostInfoMaskArea(true);
             // 設定を保存
-            if (CustomOptionSaver.IsLoaded)
-                CustomOptionSaver.Save();
+            if (CustomOptionSaver.IsLoaded && !CustomOptionSaver.Save(out string error) && error != null)
+                HudManager.Instance?.ShowPopUp(error);
         }
     }
     public static void UpdateHostInfoMaskArea(bool active)
     {
         if (AmongUsClient.Instance == null || AmongUsClient.Instance.GameState != InnerNet.InnerNetClient.GameStates.Joined)
             return;
-        if (GameStartManager.Instance == null)
+        if (!DestroyableSingleton<GameStartManager>.InstanceExists)
             return;
         var maskArea = GameStartManager.Instance.transform.FindChild("StartGameArea/Host Info/Content/Player Area/MaskArea");
         if (maskArea != null)

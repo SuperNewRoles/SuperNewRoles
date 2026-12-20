@@ -91,6 +91,18 @@ public class WaveCannonObjectTank : WaveCannonObjectBase
         _tankObj.transform.Find("Shooting").gameObject.SetActive(true);
     }
 
+    private Transform incomingBeam;
+    private float reflectionX;
+
+    protected override bool IsContact(Collider2D collider, ExPlayerControl target)
+    {
+        if (!base.IsContact(collider, target)) return false;
+        // SpriteRendererの長さだけでは元のポリゴンが反射点より先にも残る場合がある。
+        if (incomingBeam == null || !collider.transform.IsChildOf(incomingBeam)) return true;
+        float origin = _gameObject.transform.position.x;
+        return (target.Player.GetTruePosition().x - reflectionX) * (reflectionX - origin) <= 0f;
+    }
+
     public override void OnAnimationWiseMan(float distanceX, Vector3 position, float angle)
     {
         // Shooting/wavecannon_beamオブジェクトを取得
@@ -99,6 +111,9 @@ public class WaveCannonObjectTank : WaveCannonObjectBase
 
         var wavecannonBeam = shootingObj.Find("wavecannon_beam");
         if (wavecannonBeam == null) return;
+
+        incomingBeam = wavecannonBeam;
+        reflectionX = position.x;
 
         // wavecannon_beamを複製
         var clonedBeam = GameObject.Instantiate(wavecannonBeam.gameObject, shootingObj);

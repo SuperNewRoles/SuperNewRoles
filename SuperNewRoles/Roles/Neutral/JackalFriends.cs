@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using SuperNewRoles.Roles.Assignment;
 using AmongUs.GameOptions;
 using SuperNewRoles.CustomOptions;
 using SuperNewRoles.Modules;
@@ -8,8 +10,11 @@ using UnityEngine;
 
 namespace SuperNewRoles.Roles.Neutral;
 
-class JackalFriends : RoleBase<JackalFriends>
+class JackalFriends : RoleBase<JackalFriends>, IAssignmentDependency
 {
+    bool IAssignmentDependency.IsSatisfied(AssignmentPlan plan) =>
+        !JackalFriendsDontAssignIfJackalNotAssigned || plan.Slots.Any(s => s.IsJackal);
+
     public override RoleId Role { get; } = RoleId.JackalFriends;
     public override Color32 RoleColor { get; } = Jackal.Instance.RoleColor;
     public override List<Func<AbilityBase>> Abilities { get; } = [

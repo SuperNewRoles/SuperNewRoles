@@ -78,8 +78,26 @@ public static class RoleManagerSelectRolesPatch
     {
         if (ModeManager.IsMode(ModeId.BattleRoyal))
             return;
-        bool succeeded = AssignRoles.AssignCustomRoles();
-        RoleAssignmentFairnessRuntime.FinishAssignment(succeeded);
+        if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost) return;
+        bool succeeded = false;
+        try
+        {
+            // ホストの設定フィールドと各端末の設定を揃えてから配役方式を選ぶ。
+            CustomOptionManager.ApplyLocalOptionValuesToFields();
+            CustomOptionManager.RpcSyncOptionsAll();
+            RoleOptionManager.RpcSyncRoleOptionsAll();
+            succeeded = AssignRoles.UseNewAssignmentLogic
+                ? AssignRoles.AssignPlannedRoles()
+                : AssignRoles.AssignCustomRoles();
+        }
+        catch (Exception ex)
+        {
+            AssignRoles.AbortGameOnAssignmentFailure(ex);
+        }
+        finally
+        {
+            RoleAssignmentFairnessRuntime.FinishAssignment(succeeded);
+        }
     }
     public static Exception Finalizer(Exception __exception, bool __state)
     {
@@ -89,8 +107,10 @@ public static class RoleManagerSelectRolesPatch
     }
 }
 
-public static class AssignRoles
+public static partial class AssignRoles
 {
+    [CustomOptionBool("UseNewAssignmentLogic", false, parentFieldName: nameof(Categories.GeneralSettings))]
+    public static bool UseNewAssignmentLogic;
     [CustomOptionInt("AssignRoles_MaxImpostors", 0, 15, 1, 2, parentFieldName: nameof(Categories.GeneralSettings))]
     public static int MaxImpostors;
     [CustomOptionInt("AssignRoles_MaxCrews", 0, 15, 1, 2, parentFieldName: nameof(Categories.GeneralSettings))]
@@ -103,6 +123,14 @@ public static class AssignRoles
     private static Dictionary<AssignedTeamType, List<AssignTickets>> AssignTickets_HundredPercent = new();
     private static Dictionary<AssignedTeamType, List<AssignTickets>> AssignTickets_NotHundredPercent = new();
     private static List<RoleId> AssignedRoleIds = new(); // 既にアサインされた役職のIDを追跡
+
+    internal static void AbortGameOnAssignmentFailure(Exception ex)
+    {
+        Logger.Error($"設定同期または配役送信に失敗したため廃村します: {ex}");
+        if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost) return;
+        EndGamer.RpcHaison();
+        if (ShipStatus.Instance != null) ShipStatus.Instance.enabled = false;
+    }
 
     public static bool AssignCustomRoles()
     {
@@ -126,6 +154,11 @@ public static class AssignRoles
             {
                 Logger.Warning($"Found {disconnectedPlayers.Length} disconnected players during role assignment");
             }
+
+            // 能力生成時に設定値を取り込むため、開始時の遅延同期に依存せず、
+            // 最初の配役RPCより前に同じReliable経路で全役職の設定を送る。
+            if (AmongUsClient.Instance.AmHost)
+                CustomOptionManager.RpcSyncOptionsAll();
 
             CreateTickets();
             AssignedRoleIds.Clear(); // 役職アサイン前にクリア
@@ -185,9 +218,7 @@ public static class AssignRoles
         }
         catch (Exception ex)
         {
-            Logger.Error($"Error in AssignCustomRoles: {ex.Message}\n{ex.StackTrace}");
-            // エラーが発生してもゲームを続行できるようにする
-            return false;
+            throw new InvalidOperationException("従来配役に失敗しました。", ex);
         }
     }
     private static void CreateTickets()
@@ -414,7 +445,6 @@ public static class AssignRoles
         }
 
         List<PlayerControl> picked;
-        bool mustStopAfterRoleRpcFailure = RoleAssignmentFairnessRuntime.MustStopAfterRoleRpcFailure;
         bool usedFairness = RoleAssignmentFairnessRuntime.TrySelectTeamRolePlayers(
                 targetPlayers,
                 teamRole,
@@ -447,19 +477,8 @@ public static class AssignRoles
         catch (Exception ex)
         {
             Logger.Error($"Failed to assign team role {roleId}: {ex}");
-            if (mustStopAfterRoleRpcFailure)
-            {
-                // 公平抽選から従来抽選へ戻した場合も含め、RPC開始後は
-                // 配役全体を中止し、外側ループからの再試行を防ぐ。
-                RoleAssignmentFairnessRuntime.AbortAssignment(
-                    "TeamRoleAssignmentFailed",
-                    RoleAssignmentCategory.CustomMainRole);
-                throw;
-            }
-
-            // 公平化OFFまたは対象外モードでは、従来の失敗処理を維持する。
-            targetPlayers.AddRange(picked);
-            return false;
+            // 一部のメンバーへの送信が完了している可能性があるため再抽選しない。
+            throw;
         }
 
         maxBeans -= teamSize;
@@ -526,7 +545,8 @@ public static class AssignRoles
                     continue;
                 }
                 List<ExPlayerControl> targetPlayers = ExPlayerControl.ExPlayerControls
-                    .Where(x => modifierBase.AssignedTeams.Count <= 0 || modifierBase.AssignedTeams.Contains(x.roleBase.AssignedTeam))
+                    .Where(x => modifierBase.AssignedTeams.Count <= 0 || modifierBase.AssignedTeams.Contains(
+                        x.roleBase?.AssignedTeam ?? (x.IsImpostor() ? AssignedTeamType.Impostor : AssignedTeamType.Crewmate)))
                     .Where(x => !IsRoleFilteredByAssignFilter(x.Role, modifierRoleOption.AssignFilterList))
                     .Where(x => modifierBase.DoNotAssignRoles.Length == 0 || !modifierBase.DoNotAssignRoles.Contains(x.Role))
                     // .Where(x => modifierBase.ModifierAssignFilterTeam.Length == 0 || modifierBase.ModifierAssignFilterTeam.Contains(x.roleBase.AssignedTeam))

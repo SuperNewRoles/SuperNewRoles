@@ -16,6 +16,7 @@ public static class HudManagerPatch
     {
         WallHackUpdate();
         UpdateNoGameEndText(__instance);
+        OutOfBoundsReturnButton.Update(__instance);
     }
 
     public static void CreateNoGameEndText(HudManager hudManager)

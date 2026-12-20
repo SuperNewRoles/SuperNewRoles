@@ -26,6 +26,9 @@ public static class GeneralSettingOptions
     [CustomOptionBool("PetOnlyMe", true, parentFieldName: nameof(Categories.GeneralSettings))]
     public static bool PetOnlyMe;
 
+    [CustomOptionBool("EnableOutOfBoundsReturn", true, parentFieldName: nameof(Categories.GeneralSettings))]
+    public static bool EnableOutOfBoundsReturn;
+
     [CustomOptionBool("AdvancedRandom", true, parentFieldName: nameof(Categories.GeneralSettings))]
     public static bool AdvancedRandom;
 

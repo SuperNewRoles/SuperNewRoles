@@ -20,6 +20,18 @@ public class LateTask
     public Action Action { get; }
     private readonly bool logEnabled;
 
+    // Instance は未生成時に空の ModManager を作るため、正規の LateUpdate が始まるまで待つ。
+    internal static void RunWhenModManagerReady(Action<ModManager> action, string name)
+    {
+        if (DestroyableSingleton<ModManager>.InstanceExists)
+        {
+            action(ModManager.Instance);
+            return;
+        }
+
+        new LateTask(() => RunWhenModManagerReady(action, name), 0f, name, log: false);
+    }
+
     /// <summary>遅延タスクコンストラクタ</summary>
     /// <param name="action">実行アクション</param>
     /// <param name="delayTime">遅延時間（秒）</param>

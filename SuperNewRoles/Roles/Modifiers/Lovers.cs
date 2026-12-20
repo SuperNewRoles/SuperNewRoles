@@ -51,7 +51,8 @@ class Lovers : ModifierBase<Lovers>
     public override RoleTag[] RoleTags => [];
 
     public override short IntroNum => 1;
-    public override Func<ExPlayerControl, string> ModifierMark => (_) => "{0}";// (player) => "{0}" + ModHelpers.Cs(player.AmOwner && player.IsAlive() && player.Role != RoleId.God ? RoleColor : player.GetAbility<LoversAbility>().HeartColor, "♥");
+    public override string ModifierSymbol => "♥";
+    public override Func<ExPlayerControl, string> ModifierMark => _ => "{0}";
     public override bool HiddenOption => true;
 
     [Modifier(ModifierRoleId.Lovers)]

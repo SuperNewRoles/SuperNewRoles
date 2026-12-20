@@ -638,7 +638,6 @@ public static class AssetManager
     public static class OnActiveSceneChangePatch
     {
         private static int _pendingUnloadVersion;
-        private const float DeferredUnloadFallbackDelaySeconds = 0.05f;
 
         public static bool Prefix(ref bool __state)
         {
@@ -649,7 +648,7 @@ public static class AssetManager
                 // UI処理は維持し、回収だけを下のModキャッシュ解放とまとめる。
                 string sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
                 if (sceneName != "SplashIntro" && sceneName != "EarlyInitialization" &&
-                    DestroyableSingleton<FriendsListManager>.Instance != null)
+                    DestroyableSingleton<FriendsListManager>.InstanceExists)
                     DestroyableSingleton<FriendsListManager>.Instance.CloseUI();
 
                 __state = true;
@@ -664,42 +663,35 @@ public static class AssetManager
 
         public static void Postfix(bool __state)
         {
+            int version = ++_pendingUnloadVersion;
+            var client = AmongUsClient.Instance;
+            if (client != null)
+                ScheduleUnload(client, version, __state);
+            else
+                LateTask.RunWhenModManagerReady(manager => ScheduleUnload(manager, version, __state),
+                    "AssetManager.DeferredUnload");
+        }
+
+        private static void ScheduleUnload(MonoBehaviour runner, int version, bool collectGarbage)
+        {
+            if (version != _pendingUnloadVersion) return;
+
             // 即座のキャッシュ解放は、新シーンが非同期初期化中に必要なアセットを
             // 破棄することがある (Reports #2002 / #1819 / #1761)。既存の3フレーム待機を維持する。
             try
             {
-                int version = ++_pendingUnloadVersion;
-                MonoBehaviour runner = GetCoroutineRunner();
-                if (runner != null)
-                {
-                    runner.StartCoroutine(UnloadAllAssetsDeferred(version, __state).WrapToIl2Cpp());
-                    return;
-                }
-
-                // シーン遷移直後は AmongUsClient が未生成のことがあるため LateTask で遅延実行する
-                new LateTask(
-                    () => RunDeferredUnloadIfCurrent(version, __state),
-                    DeferredUnloadFallbackDelaySeconds,
-                    "AssetManager.DeferredUnload",
-                    log: false);
+                runner.StartCoroutine(UnloadAllAssetsDeferred(version, collectGarbage).WrapToIl2Cpp());
             }
             catch (Exception e)
             {
                 Logger.Error($"Failed to schedule deferred asset unload: {e}", "AssetManager");
-                if (__state)
+                if (collectGarbage)
                 {
                     // 本体を省略したのに予約できなかった場合は、本体相当の回収を実行する。
                     Resources.UnloadUnusedAssets();
                     Il2CppSystem.GC.Collect();
                 }
             }
-        }
-
-        private static MonoBehaviour GetCoroutineRunner()
-        {
-            if (AmongUsClient.Instance != null)
-                return AmongUsClient.Instance;
-            return ModManager.Instance;
         }
 
         private static void RunDeferredUnloadIfCurrent(int version, bool collectGarbage)
@@ -724,10 +716,7 @@ public static class AssetManager
             for (int i = 0; i < 3; i++)
                 yield return null;
 
-            // 待機中に次のシーン遷移が始まった場合は、最新の予約に任せて何もしない
-            if (version != _pendingUnloadVersion)
-                yield break;
-
+            // 待機中に次のシーン遷移が始まった場合は、最新の予約に任せる。
             RunDeferredUnloadIfCurrent(version, collectGarbage);
         }
     }

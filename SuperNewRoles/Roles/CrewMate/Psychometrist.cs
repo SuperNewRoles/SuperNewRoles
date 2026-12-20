@@ -301,7 +301,11 @@ public sealed class PsychometristReadAbility : CustomButtonBase, IButtonEffect
         if (target == null) return;
         if (MeetingHud.Instance != null) return;
         if (target.Reported) return;
+        if (!BuskerPseudocideAbility.RequestBodyUse(target, this)) AnalyzeBody(target);
+    }
 
+    internal void AnalyzeBody(DeadBody target)
+    {
         // 死亡時刻の誤差を計算
         int deviation = 0;
         int devRange = Data.TimeDeviation;
