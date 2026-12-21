@@ -187,15 +187,24 @@ public class EndGameCondition
 public class EndGameManagerSetUpPatch
 {
     public static GameObject fadeObject;
+    internal static bool GameEnded { get; set; }
+    internal static bool ResultFinalized => GameEnded || endGameCondition != null;
+
+    internal static void ResetResult()
+    {
+        GameEnded = false;
+        endGameCondition = null;
+        fadeObject = null;
+    }
+
     [CustomRPC]
     public static void RpcEndGameWithCondition(GameOverReason reason, List<byte> winners, string UpperText, List<string> additionalWinTexts, Color UpperTextColor, bool IsHaison, string winText = "WinText")
     {
-        if (fadeObject != null) return;
         EndGameWithCondition(reason, winners, UpperText, additionalWinTexts, UpperTextColor, IsHaison, winText);
     }
     public static void EndGameWithCondition(GameOverReason reason, List<byte> winners, string UpperText, List<string> additionalWinTexts, Color UpperTextColor, bool IsHaison, string winText = "WinText", bool validTranslation = true)
     {
-        if (fadeObject != null) return;
+        if (ResultFinalized || AmongUsClient.Instance == null) return;
         string opportunistKey = nameof(RoleId.Opportunist);
         bool separateOpportunist = validTranslation && additionalWinTexts.Contains(opportunistKey);
         EndGameCondition newCond = new(
@@ -212,6 +221,17 @@ public class EndGameManagerSetUpPatch
         if (separateOpportunist)
             newCond.IndependentAdditionalWinText = ModTranslation.GetString(opportunistKey);
         EndGameManagerSetUpPatch.endGameCondition = newCond;
+        // 終了確定後は再判定しないため、演出の生成より先に終了を予約する。
+        if (AmongUsClient.Instance.AmHost)
+        {
+            if (ShipStatus.Instance != null) ShipStatus.Instance.enabled = false;
+            new LateTask(() =>
+            {
+                if (!GameEnded && endGameCondition == newCond && AmongUsClient.Instance != null &&
+                    AmongUsClient.Instance.AmHost && GameManager.Instance != null)
+                    GameManager.Instance.RpcEndGame(newCond.reason, false);
+            }, 0.3f, "EndGameSceneRpcEndGame");
+        }
 
         // 黒いフェードアウト用オブジェクトを作成
         fadeObject = GameObject.Instantiate(AssetManager.GetAsset<GameObject>("EndgameOverlay"), HudManager.Instance.transform);
@@ -219,9 +239,6 @@ public class EndGameManagerSetUpPatch
         HudManager.Instance.StartCoroutine(FadeOutCoroutine(fadeObject.GetComponent<SpriteRenderer>(), 0.5f, () =>
         {
         }).WrapToIl2Cpp());
-
-        if (AmongUsClient.Instance.AmHost)
-            new LateTask(() => GameManager.Instance.RpcEndGame(newCond.reason, false), 0.3f, "EndGameSceneRpcEndGame");
     }
 
     // Imageのアルファ値を変更するコルーチン
@@ -638,6 +655,7 @@ public static class OnGameEndPatch
 {
     public static void Prefix([HarmonyArgument(0)] ref EndGameResult endGameResult)
     {
+        EndGameManagerSetUpPatch.GameEnded = true;
         // エンドゲームの結果からゲームオーバー理由を一時データに保存します。
         AdditionalTempData.gameOverReason = endGameResult.GameOverReason;
         Logger.Info($"Match ended: host={AmongUsClient.Instance.AmHost}, mode={AmongUsClient.Instance.NetworkMode}, " +
@@ -663,13 +681,24 @@ public static class OnGameEndPatch
 
         CollectPlayerRoleData(gameOverReason);
 
-        EndGameResult.CachedWinners = new Il2CppSystem.Collections.Generic.List<CachedPlayerData>();
-        foreach (var winner in EndGameManagerSetUpPatch.endGameCondition.winners)
-            EndGameResult.CachedWinners.Add(new CachedPlayerData(GameData.Instance.GetPlayerById(winner)));
-
         AdditionalTempData.gameOverReason = gameOverReason;
-
-        EndGameEvent.Invoke(AdditionalTempData.gameOverReason, EndGameManagerSetUpPatch.endGameCondition.winners.Select(x => ExPlayerControl.ById(x)).ToList());
+        var winners = EndGameManagerSetUpPatch.endGameCondition?.winners;
+        if (winners != null)
+        {
+            var cached = new Il2CppSystem.Collections.Generic.List<CachedPlayerData>();
+            foreach (var winner in winners)
+            {
+                var player = GameData.Instance.GetPlayerById(winner);
+                if (player != null) cached.Add(new CachedPlayerData(player));
+            }
+            EndGameResult.CachedWinners = cached;
+            EndGameEvent.Invoke(gameOverReason, winners.Select(x => ExPlayerControl.ById(x)).Where(x => x != null).ToList());
+        }
+        else
+        {
+            // 通知が欠けた場合はバニラの勝者を残し、不確かな勝者でトロフィー判定を行わない。
+            Logger.Warning($"SNR winner data missing, keeping vanilla winners. reason={gameOverReason}");
+        }
 
         // ModeManagerのゲーム終了処理を呼び出す
         SuperNewRoles.Mode.ModeManager.OnGameEnd();
