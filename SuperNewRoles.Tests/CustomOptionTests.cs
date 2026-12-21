@@ -7,6 +7,7 @@ using FluentAssertions;
 using SuperNewRoles.CustomOptions;
 using SuperNewRoles.Modules;
 using SuperNewRoles.CustomOptions.Categories;
+using SuperNewRoles.Patches;
 using Xunit;
 
 namespace SuperNewRoles.Tests;
@@ -15,6 +16,27 @@ namespace SuperNewRoles.Tests;
 // 既定値/範囲/イベント通知、MD5 ユーティリティを検証するテスト。
 public class CustomOptionTests
 {
+    [Fact]
+    public void LobbySyncRequiresMatchingRepliesFromEachClientForCurrentRevision()
+    {
+        var round = new LobbyOptionRound();
+        round.Begin(42);
+        uint first = round.Revision;
+        round.Reply(1, first, 42);
+        round.Confirmed(1).Should().BeTrue();
+        round.Confirmed(2).Should().BeFalse();
+        round.NeedsResend.Should().BeFalse();
+        round.Reply(2, first, 41);
+        round.NeedsResend.Should().BeTrue();
+        round.Begin(42);
+        round.Reply(2, first, 42);
+        round.Confirmed(1).Should().BeFalse();
+        round.Confirmed(2).Should().BeFalse();
+        round.NeedsResend.Should().BeFalse();
+        round.Reply(2, round.Revision, 42);
+        round.Confirmed(2).Should().BeTrue();
+    }
+
     private static FieldInfo GetField(Type t, string name) => t.GetField(name, BindingFlags.Public | BindingFlags.Static)!;
     private static void SetPrivateField<T>(object target, string name, T value)
         => target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(target, value);
@@ -26,6 +48,7 @@ public class CustomOptionTests
         public static int Level = 0;
         public static bool ParentEnabled = false;
         public static int ChildValue = 0;
+        public static NetworkTransformType Movement;
     }
 
     // 目的: Int オプションの既定値/インデックス境界/ValueChanged イベントを検証
@@ -173,7 +196,11 @@ public class CustomOptionTests
     [InlineData(0, 1)]
     [InlineData(1, 1)]
     [InlineData(30, 1)]
-    [InlineData(31, 2)]
+    [InlineData(31, 1)]
+    [InlineData(240, 1)]
+    [InlineData(300, 1)]
+    [InlineData(301, 2)]
+    [InlineData(600, 3)]
     public void BuildSyncChunks_RestoresHostSelectionsWithSparseIds(int changedCount, int expectedChunks)
     {
         var field = GetField(typeof(DummyOptions), nameof(DummyOptions.FeatureToggle));
@@ -187,17 +214,63 @@ public class CustomOptionTests
 
         var chunks = CustomOptionManager.BuildSyncChunks(options.Reverse()).ToArray();
         chunks.Should().HaveCount(expectedChunks);
-        chunks.Select(c => c.Reset).Should().Equal(Enumerable.Range(0, expectedChunks).Select(i => i == 0));
-        chunks.All(c => c.Options.Count <= 30).Should().BeTrue();
+        chunks.All(c => c.Reset == (expectedChunks == 1)).Should().BeTrue();
+        chunks.All(c => c.Options.Count <= 300).Should().BeTrue();
 
         // ホストとは逆の設定を持つゲストに、配役前の同期を適用する。
         foreach (var option in options)
             option.UpdateSelection((byte)(1 - option.Selection));
-        foreach (var (values, reset) in chunks)
+        // 先頭が最後に届き、同じ同期を配役時に再度受信しても結果が変わらない。
+        foreach (var (values, reset) in chunks.Reverse().Concat(chunks.Reverse()))
             CustomOptionManager.ApplySyncedOptions(options, values, reset);
 
         options.Take(changedCount).All(o => o.Selection == 1).Should().BeTrue();
         options.Last().Selection.Should().Be(0);
+    }
+
+    [Fact]
+    public void FullSync_LateFirstChunk_DoesNotResetLowLatencyMovement()
+    {
+        var movement = new CustomOption(
+            new CustomOptionSelectAttribute("NetworkTransformType", typeof(NetworkTransformType), "NetworkTransformType."),
+            GetField(typeof(DummyOptions), nameof(DummyOptions.Movement))) { IndexId = 450 };
+        var field = GetField(typeof(DummyOptions), nameof(DummyOptions.FeatureToggle));
+        var options = Enumerable.Range(0, 300)
+            .Select(i => new CustomOption(new CustomOptionBoolAttribute($"Toggle{i}", false), field) { IndexId = (ushort)i })
+            .Append(movement).ToArray();
+        foreach (var option in options)
+            option.UpdateSelection(1);
+
+        var chunks = CustomOptionManager.BuildSyncChunks(options).ToArray();
+        movement.UpdateSelection(0);
+        foreach (var (values, reset) in chunks.Reverse())
+            CustomOptionManager.ApplySyncedOptions(options, values, reset);
+
+        movement.Value.Should().Be(NetworkTransformType.ModdedLowLatency);
+        DummyOptions.Movement.Should().Be(NetworkTransformType.ModdedLowLatency);
+    }
+
+    [Fact]
+    public void OlderReset_PreservesNewerIndividualChangeAndAppliesOtherOptions()
+    {
+        var movement = new CustomOption(
+            new CustomOptionSelectAttribute("NetworkTransformType", typeof(NetworkTransformType), "NetworkTransformType."),
+            GetField(typeof(DummyOptions), nameof(DummyOptions.Movement))) { IndexId = 450 };
+        var flag = new CustomOption(new CustomOptionBoolAttribute("Flag", false),
+            GetField(typeof(DummyOptions), nameof(DummyOptions.FeatureToggle))) { IndexId = 2 };
+        var options = new[] { movement, flag };
+        var revisions = new Dictionary<ushort, uint>();
+
+        CustomOptionManager.ApplySyncedOptions(options, new() { [450] = 1 }, false, revisions, 12);
+        CustomOptionManager.ApplySyncedOptions(options, new() { [2] = 1 }, true, revisions, 11);
+        CustomOptionManager.ApplySyncedOptions(options, new() { [450] = 0 }, false, revisions, 12);
+        DummyOptions.Movement.Should().Be(NetworkTransformType.ModdedLowLatency);
+        DummyOptions.FeatureToggle.Should().BeTrue();
+
+        CustomOptionManager.ApplySyncedOptions(options, new(), true, revisions, 13);
+        CustomOptionManager.ApplySyncedOptions(options, new() { [450] = 1 }, false, revisions, 12);
+        DummyOptions.Movement.Should().Be(NetworkTransformType.Vanilla);
+        DummyOptions.FeatureToggle.Should().BeFalse();
     }
 
     [Fact]

@@ -37,6 +37,13 @@ public static class CustomOptionManager
     public static class AmongUsClientOnPlayerJoinedPatch
     {
         private static LateTask _lateTask;
+        internal static bool IsSyncPending => _lateTask != null;
+        internal static void CancelPendingSync()
+        {
+            _lateTask?.Cancel();
+            _lateTask = null;
+        }
+
         public static void Postfix()
         {
             if (!AmongUsClient.Instance.AmHost) return;
@@ -45,12 +52,18 @@ public static class CustomOptionManager
             if (_lateTask != null)
                 _lateTask.UpdateDelay(1.5f);
             else
-                _lateTask = new LateTask(() =>
+            {
+                LateTask scheduled = null;
+                _lateTask = scheduled = new LateTask(() =>
                 {
+                    if (_lateTask != scheduled) return;
+                    _lateTask = null;
+                    if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost ||
+                        PlayerControl.LocalPlayer == null) return;
                     RpcSyncOptionsAll();
                     RoleOptionManager.RpcSyncRoleOptionsAll();
-                    _lateTask = null;
                 }, 2f, "CustomOptionManager.RpcSyncOptionsAll");
+            }
         }
     }
     [HarmonyPatch(typeof(AmongUsClient), nameof(AmongUsClient.OnGameJoined))]
@@ -58,6 +71,8 @@ public static class CustomOptionManager
     {
         public static void Postfix(AmongUsClient __instance)
         {
+            AmongUsClientOnPlayerJoinedPatch.CancelPendingSync();
+            ReceivedRevisions.Clear();
             // 新規作成では OnBecomeHost が呼ばれない。以前参加した部屋の値が
             // 役職フィールドに残らないよう、自分の部屋への入室時にも復元する。
             if (__instance.AmHost)
@@ -100,6 +115,7 @@ public static class CustomOptionManager
         {
             // ゲーム開始時に一度だけ同期する(AmongUsClient.StartGameが呼ばれるのはホストのみ)
             if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost) return;
+            AmongUsClientOnPlayerJoinedPatch.CancelPendingSync();
             SyncOptionsWhenLocalPlayerReady();
         }
 
@@ -137,8 +153,35 @@ public static class CustomOptionManager
         }
 
     }
-    [CustomRPC]
+    private static uint sentRevision;
+    private static int syncHost;
+    private static readonly Dictionary<ushort, uint> ReceivedRevisions = new();
+
+    internal static bool IsOptionSync(MethodBase method) =>
+        method.DeclaringType == typeof(CustomOptionManager) &&
+        method.Name is nameof(RpcSyncOption) or nameof(_RpcSyncOptionsAll);
+
+    internal static uint NextSyncRevision() => unchecked(++sentRevision);
+
+    internal static void ReceiveOrderedSync(MethodBase method, object[] args, uint revision, int host)
+    {
+        if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmConnected || ShouldIgnoreIncomingOptionSync()) return;
+        if (host != syncHost)
+        {
+            ReceivedRevisions.Clear();
+            syncHost = host;
+        }
+        if (method.Name == nameof(RpcSyncOption))
+            ApplySingleOption((string)args[0], (byte)args[1], revision);
+        else
+            ReceiveOptions((Dictionary<ushort, byte>)args[0], (bool)args[1], revision);
+    }
+
+    [CustomRPC(HostOnly = true)]
     public static void RpcSyncOption(string optionId, byte selection)
+        => ApplySingleOption(optionId, selection, null);
+
+    private static void ApplySingleOption(string optionId, byte selection, uint? revision)
     {
         var option = CustomOptions.FirstOrDefault(o => o.Id == optionId);
         if (option == null)
@@ -146,22 +189,23 @@ public static class CustomOptionManager
             Logger.Warning($"オプションが見つかりません: {optionId}");
             return;
         }
+        if (revision.HasValue && !AcceptRevision(ReceivedRevisions, option.IndexId, revision.Value)) return;
         bool changed = option.Selection != selection;
         option.UpdateSelection(selection);
         if (changed)
             SnrSettingChangeNotifier.NotifyOptionChanged(option, SnrSettingChangeNotifier.ShouldPlayRemoteSound());
     }
-    [CustomRPC(onlyOtherPlayer: true)]
+    [CustomRPC(onlyOtherPlayer: true, HostOnly = true)]
     public static void _RpcSyncOptionsAll(Dictionary<ushort, byte> options, bool resetToDefault)
+        => ReceiveOptions(options, resetToDefault, null);
+
+    private static void ReceiveOptions(Dictionary<ushort, byte> options, bool resetToDefault, uint? revision)
     {
-        // ホストは送信元なので再適用しない。
-        // 試合開始同期の先頭チャンクは resetToDefault 付きで、自分宛 RPC やローカル実行に
-        // 乗ると保存済み設定が既定値へ戻る。
-        if (ShouldIgnoreIncomingOptionSync())
+        if (options == null || ShouldIgnoreIncomingOptionSync())
             return;
 
-        Logger.Info("RpcSyncOptionsAll");
-        ApplySyncedOptions(CustomOptions, options, resetToDefault);
+        ApplySyncedOptions(CustomOptions, options, resetToDefault, ReceivedRevisions, revision);
+        LogOptionSync("receive", options.Count, resetToDefault);
     }
 
     internal static bool ShouldIgnoreIncomingOptionSync()
@@ -176,46 +220,64 @@ public static class CustomOptionManager
         }
     }
 
-    internal static void ApplySyncedOptions(IList<CustomOption> customOptions, Dictionary<ushort, byte> options, bool resetToDefault)
+    // 別チャンクや個別変更が先着しても、更新対象が異なる項目まで破棄しない。
+    private static bool AcceptRevision(Dictionary<ushort, uint> revisions, ushort id, uint revision)
+    {
+        if (revisions.TryGetValue(id, out var last) && unchecked((int)(revision - last)) <= 0)
+            return false;
+        revisions[id] = revision;
+        return true;
+    }
+
+    internal static void ApplySyncedOptions(IList<CustomOption> customOptions, Dictionary<ushort, byte> options,
+        bool resetToDefault, Dictionary<ushort, uint>? revisions = null, uint? revision = null)
     {
         if (customOptions == null)
             return;
 
-        if (resetToDefault)
-        {
-            foreach (var option in customOptions)
-            {
-                option.UpdateSelection(option.DefaultSelection);
-            }
-        }
-
-        if (options == null)
-            return;
-
+        // 同じ項目を既定値→受信値の順で二重に反映しない。
         foreach (var option in customOptions)
         {
-            if (options.TryGetValue(option.IndexId, out var selection))
-                option.UpdateSelection(selection);
+            if (options == null || !options.TryGetValue(option.IndexId, out var selection))
+            {
+                if (!resetToDefault) continue;
+                selection = option.DefaultSelection;
+            }
+            if (revision.HasValue && revisions != null && !AcceptRevision(revisions, option.IndexId, revision.Value)) continue;
+            option.UpdateSelection(selection);
         }
     }
     public static void RpcSyncOptionsAll()
     {
+        if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost) return;
         foreach (var (options, reset) in BuildSyncChunks(CustomOptions))
+        {
+            LogOptionSync("send", options.Count, reset);
             _RpcSyncOptionsAll(options, reset);
+        }
     }
+
+    private static void LogOptionSync(string direction, int count, bool reset) =>
+        Logger.Info($"RpcSyncOptionsAll {direction}: count={count}, reset={reset}, " +
+            $"movement={GeneralSettingOptions.NetworkTransformType}, level={GeneralSettingOptions.NetworkTransformTypeLowLatencyLevel}");
+
+    // 1項目は ushort + byte。1通の辞書本体を最大904バイトに収める。
+    private const int MaxOptionsPerMessage = 300;
 
     internal static IEnumerable<(Dictionary<ushort, byte> Options, bool Reset)> BuildSyncChunks(IEnumerable<CustomOption> options)
     {
-        // IndexId が離れていても、送信する設定の件数で分割する。
-        bool first = true;
-        foreach (var chunk in options.Where(o => !o.IsDefaultValue).OrderBy(o => o.IndexId).Chunk(30))
+        var snapshot = options.Select(o => (o.IndexId, o.Selection, o.DefaultSelection)).ToArray();
+        var changed = snapshot.Where(o => o.Selection != o.DefaultSelection).ToArray();
+        if (changed.Length <= MaxOptionsPerMessage)
         {
-            yield return (chunk.ToDictionary(o => o.IndexId, o => o.Selection), first);
-            first = false;
+            // 既定値へのリセットと全差分を必ず同じRPCで届ける。
+            yield return (changed.ToDictionary(o => o.IndexId, o => o.Selection), true);
+            yield break;
         }
-        // 全項目が既定値でも、ゲストに残った前回の設定を解除する。
-        if (first)
-            yield return (new Dictionary<ushort, byte>(), true);
+
+        // 分割時は全項目を明示し、他のチャンクの値を消さない。順不同・重複受信でも同じ結果になる。
+        foreach (var chunk in snapshot.OrderBy(o => o.IndexId).Chunk(MaxOptionsPerMessage))
+            yield return (chunk.ToDictionary(o => o.IndexId, o => o.Selection), false);
     }
     // カスタムオプションをロードするメソッド
     public static void Load()

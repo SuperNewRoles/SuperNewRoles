@@ -411,7 +411,8 @@ public static class CustomRPCManager
         // RPC ID をキャッシュから取得
         var rpcId = RpcIdsByMethod[method];
         // RPC送信の準備
-        var writer = AmongUsClient.Instance.StartRpcImmediately(PlayerControl.LocalPlayer.NetId, SNRRpcId, SendOption.Reliable, -1);
+        int target = IsLobbyOptionReport(method) ? AmongUsClient.Instance.HostId : -1;
+        var writer = AmongUsClient.Instance.StartRpcImmediately(PlayerControl.LocalPlayer.NetId, SNRRpcId, SendOption.Reliable, target);
         int payloadStart = writer.Position;
         writer.Write(rpcId);
 
@@ -428,10 +429,17 @@ public static class CustomRPCManager
             writer.Write(args[i], paramTypes[i]);
         }
 
+        // RPC IDと既存引数を維持し、設定同期にだけ送信順を付加する。旧受信側は末尾を読み飛ばす。
+        if (CustomOptionManager.IsOptionSync(method))
+            writer.Write(CustomOptionManager.NextSyncRevision());
+
         // Finish 前にワイヤーバイトをスナップショット（rpcId から復元可能）
         Logger.Info(FormatRpcSendLogFromWriter(rpcId, writer, payloadStart));
         AmongUsClient.Instance.FinishRpcImmediately(writer);
     }
+
+    private static bool IsLobbyOptionReport(MethodBase method) =>
+        method.DeclaringType == typeof(LobbyOptionSync) && method.Name == nameof(LobbyOptionSync.RpcReportLobbyOptions);
 
     private static string GetMethodFullName(MethodInfo method)
     {
@@ -537,9 +545,19 @@ public static class CustomRPCManager
                         }
 
                         if (__instance == null) return;
+                        if (IsLobbyOptionReport(method) &&
+                            (argsRecv[0] is not int owner || owner != __instance.OwnerId ||
+                             AmongUsClient.Instance?.GetClient(owner)?.Character != __instance))
+                            return;
                         if (SenderCheckedMethods.Contains(method) &&
                             (argsRecv.Length == 0 || argsRecv[0] is not ExPlayerControl sender || sender.Player != __instance))
                             return;
+                        if (CustomOptionManager.IsOptionSync(method) && reader.BytesRemaining != 0)
+                        {
+                            if (reader.BytesRemaining != sizeof(uint)) return;
+                            CustomOptionManager.ReceiveOrderedSync(method, argsRecv, reader.ReadUInt32(), __instance.OwnerId);
+                            return;
+                        }
                         ReceivedRpcMethod = method;
                         try
                         {
