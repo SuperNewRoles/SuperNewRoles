@@ -453,6 +453,12 @@ public static class CustomRPCManager
         {
             switch (callId)
             {
+                // バニラは未知のIDを HandleRoleRpc に転送する。配役前のロビーでも
+                // 受信するSNR専用RPCは、readerを消費せず下のPostfixだけで処理する。
+                case SNRRpcId:
+                case SNRSyncVersionRpc:
+                case SNRNetworkTransformRpc:
+                    return false;
                 case (byte)RpcCalls.CheckSpore:
                     if (LevelImposterSupport.IsCustomMap)
                         return true;
