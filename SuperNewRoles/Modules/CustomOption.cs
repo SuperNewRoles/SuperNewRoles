@@ -28,6 +28,7 @@ public static class CustomOptionManager
 
     private static Dictionary<string, CustomOptionBaseAttribute> CustomOptionAttributes { get; } = new();
     public static List<CustomOption> CustomOptions { get; } = new();
+    internal static CustomOption[] OptionsByIndex { get; private set; } = Array.Empty<CustomOption>();
     public static List<CustomOptionCategory> OptionCategories { get; } = new();
     public static Dictionary<string, CustomOptionCategory> CategoryByFieldName { get; } = new();
     public static IReadOnlyList<CustomOption> GetCustomOptions() => CustomOptions.AsReadOnly();
@@ -60,8 +61,7 @@ public static class CustomOptionManager
                     _lateTask = null;
                     if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost ||
                         PlayerControl.LocalPlayer == null) return;
-                    RpcSyncOptionsAll();
-                    RoleOptionManager.RpcSyncRoleOptionsAll();
+                    SyncAllSettings();
                 }, 2f, "CustomOptionManager.RpcSyncOptionsAll");
             }
         }
@@ -139,8 +139,7 @@ public static class CustomOptionManager
                 return;
             }
 
-            RpcSyncOptionsAll();
-            RoleOptionManager.RpcSyncRoleOptionsAll();
+            SyncAllSettings();
         }
     }
     [HarmonyPatch(typeof(IGameOptionsExtensions), nameof(IGameOptionsExtensions.GetAdjustedNumImpostors))]
@@ -247,6 +246,12 @@ public static class CustomOptionManager
             option.UpdateSelection(selection);
         }
     }
+    internal static void SyncAllSettings()
+    {
+        RpcSyncOptionsAll();
+        RoleOptionManager.RpcSyncRoleOptionsAll();
+    }
+
     public static void RpcSyncOptionsAll()
     {
         if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost) return;
@@ -427,10 +432,10 @@ public static class CustomOptionManager
 
     private static void SortAndAssignIntIds()
     {
-        var sortedOptions = CustomOptions.OrderBy(x => x.Id, StringComparer.Ordinal).ToList();
-        for (int i = 0; i < sortedOptions.Count; i++)
+        OptionsByIndex = CustomOptions.OrderBy(x => x.Id, StringComparer.Ordinal).ToArray();
+        for (int i = 0; i < OptionsByIndex.Length; i++)
         {
-            sortedOptions[i].IndexId = (ushort)i;
+            OptionsByIndex[i].IndexId = (ushort)i;
         }
     }
 }

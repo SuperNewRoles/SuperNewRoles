@@ -4,6 +4,7 @@ using System.Linq;
 using InnerNet;
 using SuperNewRoles.Mode;
 using SuperNewRoles.Patches;
+using SuperNewRoles.Roles;
 using UnityEngine;
 
 namespace SuperNewRoles.Modules;
@@ -31,15 +32,24 @@ internal sealed class LobbyOptionRound
 
 internal static class LobbyOptionSync
 {
+    private const float CheckInterval = 1f;
+    private const float RetryInterval = 2f;
+    private const float ConfirmedInterval = 10f;
+    private const float JoinSyncGrace = 3f;
+    private const float ResendInterval = 5f;
+    private const float NoticeInterval = 10f;
+
     private static readonly LobbyOptionRound Round = new();
-    private static Dictionary<int, uint> members = new();
+    private static readonly Dictionary<int, uint> Members = new();
+    private static readonly Dictionary<int, uint> Current = new();
     private static float nextCheck, nextProbe, nextResend, nextNotice;
     private static float? waitingSince;
     private static bool countdown;
 
     internal static void Reset()
     {
-        members.Clear();
+        Members.Clear();
+        Current.Clear();
         countdown = false;
         Round.Begin(0);
         waitingSince = null;
@@ -54,97 +64,121 @@ internal static class LobbyOptionSync
     {
         bool beginCountdown = inCountdown && !countdown;
         countdown = inCountdown;
-        Check(beginCountdown: beginCountdown);
+        if (beginCountdown || Time.realtimeSinceStartup >= nextCheck)
+            Check(starting: false, beginCountdown: beginCountdown);
     }
 
-    // Recompute on every start path, including the last frame of the countdown.
-    internal static bool Check(bool starting = false, bool beginCountdown = false)
+    // 開始操作とカウントダウン終了時は定期確認の間隔にかかわらず最新状態を確認する。
+    internal static bool ShouldBlockStart() => Check(starting: true, beginCountdown: false);
+
+    private static bool Check(bool starting, bool beginCountdown)
     {
         var client = AmongUsClient.Instance;
         float now = Time.realtimeSinceStartup;
-        if (!starting && !beginCountdown && now < nextCheck) return false;
-        nextCheck = now + 1f;
+        nextCheck = now + CheckInterval;
         if (!Active(client) || !client.AmHost || ModeManager.IsMode(ModeId.BattleRoyal))
         {
-            if (members.Count != 0) Reset();
+            if (Members.Count != 0) Reset();
             return false;
         }
         if (GameData.Instance == null || PlayerControl.LocalPlayer == null) return starting;
+        if (!CollectMembers(client.NetworkMode, starting)) return true;
+        if (Current.Count == 0)
+        {
+            if (Members.Count != 0) Reset();
+            return false;
+        }
 
-        var current = new Dictionary<int, uint>();
-        var names = new Dictionary<int, string>();
+        RefreshRound(Fingerprint(false));
+        ResendIfNeeded(now);
+
+        if (Members.Keys.All(Round.Confirmed))
+        {
+            // 通常のカウントダウン開始時だけ、全員に再確認を求める。
+            if (beginCountdown) Round.Begin(Round.Expected);
+            waitingSince = beginCountdown ? now : null;
+            if (beginCountdown || now >= nextProbe)
+                SendProbe(now, beginCountdown ? RetryInterval : ConfirmedInterval);
+            return false;
+        }
+
+        if (now >= nextProbe) SendProbe(now, RetryInterval);
+        NotifyIfWaiting(now, starting);
+        return true;
+    }
+
+    private static bool CollectMembers(NetworkModes mode, bool starting)
+    {
+        Current.Clear();
+        byte localId = PlayerControl.LocalPlayer.PlayerId;
         foreach (var info in GameData.Instance.AllPlayers)
         {
-            if (info == null || info.Disconnected || info.PlayerId == PlayerControl.LocalPlayer.PlayerId) continue;
+            if (info == null || info.Disconnected || info.PlayerId == localId) continue;
             var player = info.Object;
             if (player == null)
             {
-                if (starting && client.NetworkMode == NetworkModes.OnlineGame) return true;
+                if (starting && mode == NetworkModes.OnlineGame) return false;
                 continue;
             }
-            // Local games can include vanilla clients and dummies without SNR RPCs.
-            if (client.NetworkMode == NetworkModes.LocalGame &&
+            // ローカルではSNRのバージョンを報告した参加者だけが確認対象。
+            int id = player.OwnerId;
+            if (mode == NetworkModes.LocalGame &&
                 (!SyncVersion.VersionData.ReportedClientByPlayer.TryGetValue(info.PlayerId, out int owner) ||
-                 owner != player.OwnerId)) continue;
-            current[player.OwnerId] = player.NetId;
-            names[player.OwnerId] = info.PlayerName ?? info.PlayerId.ToString();
-        }
-        if (current.Count == 0)
-        {
-            if (members.Count != 0) Reset();
-            return false;
-        }
-
-        uint expected = Fingerprint(false);
-        if (expected != Round.Expected || current.Count != members.Count ||
-            current.Any(pair => !members.TryGetValue(pair.Key, out uint netId) || netId != pair.Value))
-        {
-            members = current;
-            Round.Begin(expected);
-            waitingSince = null;
-            nextProbe = 0;
-        }
-
-        // Coalesce negative replies. Silence alone only warrants another small probe.
-        if (CustomOptionManager.AmongUsClientOnPlayerJoinedPatch.IsSyncPending)
-            nextResend = Math.Max(nextResend, now + 3f);
-        if (Round.NeedsResend && now >= nextResend)
-        {
-            nextResend = now + 5f;
-            Round.Begin(expected);
-            CustomOptionManager.RpcSyncOptionsAll();
-            RoleOptionManager.RpcSyncRoleOptionsAll();
-            nextProbe = 0;
-        }
-        var pending = current.Keys.Where(id => !Round.Confirmed(id)).ToArray();
-        // Recheck during the countdown so a stale lobby acknowledgment cannot carry
-        // through to the final start after a delayed settings packet.
-        if (pending.Length == 0 && beginCountdown)
-        {
-            Round.Begin(expected);
-            nextProbe = now + 2f;
-            waitingSince = now;
-            RpcCheckLobbyOptions(Round.Revision);
-            return false;
-        }
-        if (now >= nextProbe)
-        {
-            nextProbe = now + (pending.Length == 0 ? 10f : 2f);
-            RpcCheckLobbyOptions(Round.Revision);
-        }
-        if (pending.Length == 0)
-        {
-            waitingSince = null;
-            return false;
-        }
-        waitingSince ??= now;
-        if ((starting || now - waitingSince.Value >= 10f) && now >= nextNotice && HudManager.Instance != null)
-        {
-            nextNotice = now + 10f;
-            string players = string.Join(" / ", pending.Select(id => names[id].Replace('<', '＜').Replace('>', '＞')));
-            HudManager.Instance.Notifier.AddDisconnectMessage(string.Format(ModTranslation.GetString("LobbyOptionSyncWaiting"), players));
+                 owner != id)) continue;
+            Current[id] = player.NetId;
         }
         return true;
+    }
+
+    private static void RefreshRound(uint expected)
+    {
+        if (expected == Round.Expected && Current.Count == Members.Count &&
+            Current.All(pair => Members.TryGetValue(pair.Key, out uint netId) && netId == pair.Value))
+            return;
+
+        Members.Clear();
+        foreach (var pair in Current) Members.Add(pair.Key, pair.Value);
+        Round.Begin(expected);
+        waitingSince = null;
+        nextProbe = 0;
+    }
+
+    private static void ResendIfNeeded(float now)
+    {
+        // 入室時の一括送信を待ち、明示的な不一致だけを再送対象にする。
+        if (CustomOptionManager.AmongUsClientOnPlayerJoinedPatch.IsSyncPending)
+            nextResend = Math.Max(nextResend, now + JoinSyncGrace);
+        if (!Round.NeedsResend || now < nextResend) return;
+
+        nextResend = now + ResendInterval;
+        Round.Begin(Round.Expected);
+        CustomOptionManager.SyncAllSettings();
+        nextProbe = 0;
+    }
+
+    private static void SendProbe(float now, float interval)
+    {
+        nextProbe = now + interval;
+        RpcCheckLobbyOptions(Round.Revision);
+    }
+
+    private static void NotifyIfWaiting(float now, bool starting)
+    {
+        waitingSince ??= now;
+        if (!starting && now - waitingSince.Value < NoticeInterval) return;
+        if (now < nextNotice || HudManager.Instance == null) return;
+
+        nextNotice = now + NoticeInterval;
+        var names = new List<string>();
+        foreach (var info in GameData.Instance.AllPlayers)
+        {
+            if (info == null || info.Disconnected) continue;
+            var player = info.Object;
+            if (player == null || !Members.ContainsKey(player.OwnerId) || Round.Confirmed(player.OwnerId)) continue;
+            names.Add((info.PlayerName ?? info.PlayerId.ToString()).Replace('<', '＜').Replace('>', '＞'));
+        }
+        HudManager.Instance.Notifier.AddDisconnectMessage(
+            ModTranslation.GetString("LobbyOptionSyncWaiting", string.Join(" / ", names)));
     }
 
     [CustomRPC(onlyOtherPlayer: true, HostOnly = true)]
@@ -159,7 +193,7 @@ internal static class LobbyOptionSync
     public static void RpcReportLobbyOptions(int owner, uint revision, uint actual)
     {
         var client = AmongUsClient.Instance;
-        if (Active(client) && client.AmHost && members.ContainsKey(owner))
+        if (Active(client) && client.AmHost && Members.ContainsKey(owner))
             Round.Reply(owner, revision, actual);
     }
 
@@ -168,12 +202,14 @@ internal static class LobbyOptionSync
     {
         uint hash = 2166136261;
         void Add(int value) => hash = unchecked((hash ^ (uint)value) * 16777619u);
-        void AddList(IEnumerable<int> values)
+        void AddList(List<RoleId> roles)
         {
-            foreach (int value in values.OrderBy(v => v)) Add(value);
+            if (roles.Count == 1) Add((int)roles[0]);
+            else if (roles.Count > 1)
+                foreach (var role in roles.OrderBy(id => id)) Add((int)role);
             Add(-1);
         }
-        foreach (var option in CustomOptionManager.CustomOptions.OrderBy(o => o.IndexId))
+        foreach (var option in CustomOptionManager.OptionsByIndex)
         {
             Add(option.IndexId);
             Add(option.GetCurrentSelection(remote));
@@ -195,7 +231,7 @@ internal static class LobbyOptionSync
             Add(mod.NeutralChance);
             Add(mod.MaxCrewmates);
             Add(mod.CrewmateChance);
-            AddList(mod.AssignFilterList.Select(id => (int)id));
+            AddList(mod.AssignFilterList);
         }
         foreach (var ghost in RoleOptionManager.GhostRoleOptions.OrderBy(o => o.RoleId))
         {
@@ -206,11 +242,11 @@ internal static class LobbyOptionSync
         foreach (var group in RoleOptionManager.ExclusivitySettings)
         {
             Add(group.MaxAssign);
-            AddList(group.Roles.Select(id => (int)id));
+            AddList(group.Roles);
         }
         foreach (var category in CustomOptionManager.OptionCategories.Where(c => c.HasModifierAssignFilter)
                      .OrderBy(c => c.Name, StringComparer.Ordinal))
-            AddList(category.ModifierAssignFilter.Select(id => (int)id));
+            AddList(category.ModifierAssignFilter);
         return hash;
     }
 }

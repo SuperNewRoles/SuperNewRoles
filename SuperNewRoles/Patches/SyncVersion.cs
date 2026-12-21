@@ -374,12 +374,13 @@ public static class SyncVersion
     {
         var client = AmongUsClient.Instance;
         if (client == null || !client.AmHost) return false;
-        return client.NetworkMode switch
+        bool versionBlocked = client.NetworkMode switch
         {
             NetworkModes.LocalGame => HasLocalRpcMapMismatch(),
             NetworkModes.OnlineGame => !CanHostStartGame(),
             _ => false
         };
+        return versionBlocked || LobbyOptionSync.ShouldBlockStart();
     }
 
     /// <summary>
@@ -391,7 +392,7 @@ public static class SyncVersion
     {
         public static bool Prefix(GameStartManager __instance)
         {
-            if (!ShouldBlockHostStart() && !LobbyOptionSync.Check(starting: true)) return true;
+            if (!ShouldBlockHostStart()) return true;
             Logger.Warning("Cannot start game: version or option sync requirements are not met.");
             if (GameData.Instance != null && GameData.Instance.PlayerCount >= __instance.MinPlayers)
                 __instance.StartCoroutine(Effects.SwayX(__instance.PlayerCounter.transform));
@@ -410,7 +411,7 @@ public static class SyncVersion
 
         public static bool Prefix(GameStartManager __instance)
         {
-            if (!ShouldBlockHostStart() && !LobbyOptionSync.Check(starting: true)) return true;
+            if (!ShouldBlockHostStart()) return true;
 
             Logger.Warning("Cannot finalize game start: version or option sync requirements are not met.");
             __instance.ResetStartState();
@@ -434,7 +435,7 @@ public static class SyncVersion
             // Update がカウントダウンを完了し、ロビーを破棄する前に取り消す。
             if (__instance.startState == GameStartManager.StartingStates.Countdown &&
                 __instance.countDownTimer <= Time.deltaTime &&
-                (ShouldBlockHostStart() || LobbyOptionSync.Check(starting: true)))
+                ShouldBlockHostStart())
                 __instance.ResetStartState();
         }
 
