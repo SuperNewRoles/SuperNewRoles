@@ -9,9 +9,19 @@ namespace SuperNewRoles.Patches;
 
 internal static class LobbyAfkView
 {
+    // 素のクルーの頭の右上に最初の z が来るように、プレイヤー原点から配置する。
+    // ハットの大きさや左右反転、歩行アニメーションの描画範囲には追従させない。
+    private static readonly Vector3 EffectOffset = new(0.68f, 0.72f, -0.7f);
+    private const float EffectScale = 0.34f;
+    // CustomCosmeticsLayer のハット1（30）・ハット2（10）より手前、バイザー1（40）より奥。
+    private const int EffectSortingOrder = 31;
     private static readonly Dictionary<int, GameObject> Effects = new();
     private static readonly List<int> Removed = new();
     private static GameObject button, overlay;
+    private static SpriteRenderer icon;
+    private static TextMeshPro buttonLabel;
+    private static CircleCollider2D hit;
+    private static PassiveButton click;
     private static TextMeshPro notice, count;
     private static PingTracker ping;
     private static GameObject effectPrefab;
@@ -25,6 +35,10 @@ internal static class LobbyAfkView
         Object.Destroy(overlay);
         if (count != null) Object.Destroy(count.gameObject);
         button = overlay = effectPrefab = null;
+        icon = null;
+        buttonLabel = null;
+        hit = null;
+        click = null;
         notice = count = null;
         ping = null;
         displayedCount = 0;
@@ -33,31 +47,38 @@ internal static class LobbyAfkView
     internal static bool CanUseButton()
     {
         var hud = HudManager.Instance;
-        return hud != null && hud.UseButton != null && hud.Chat != null && !hud.Chat.IsOpenOrOpening &&
+        return hud != null && hud.Chat != null && hud.Chat.State == ChatControllerState.Closed &&
             !HelpMenuObjectManager.IsHelpMenuActive && !ClientOptions.WebhookEditorOpen &&
             Minigame.Instance == null && PlayerControl.LocalPlayer != null && PlayerControl.LocalPlayer.CanMove &&
-            (hud.UseButton.isActiveAndEnabled || hud.PetButton != null && hud.PetButton.isActiveAndEnabled);
+            ButtonAnchor(hud) != null;
     }
 
-    internal static void Update(GameStartManager lobby, HashSet<int> away, bool available, bool active, bool applying)
+    private static Transform ButtonAnchor(HudManager hud)
+    {
+        if (hud.UseButton != null && hud.UseButton.isActiveAndEnabled) return hud.UseButton.transform;
+        return hud.PetButton != null && hud.PetButton.isActiveAndEnabled ? hud.PetButton.transform : null;
+    }
+
+    internal static void Update(GameStartManager lobby, HashSet<int> away, LobbyAfk.ButtonState state, LobbyAfk.Status status)
     {
         UpdateEffects(away);
         var hud = HudManager.Instance;
         if (hud == null || hud.roomTracker == null || hud.roomTracker.text == null) return;
-        bool show = available && CanUseButton();
-        if (show && button == null) CreateButton(hud);
-        if (button != null)
-        {
-            if (show)
-            {
-                var anchor = hud.UseButton.isActiveAndEnabled ? hud.UseButton.transform : hud.PetButton.transform;
-                button.transform.position = anchor.position + new Vector3(-1.15f, 0, -0.1f);
-            }
-            button.SetActive(show);
-        }
+        UpdateButton(hud, state);
+        UpdateOverlay(hud, status);
+        UpdateCount(hud, lobby, away.Count);
+    }
 
-        if ((active || applying) && overlay == null && hud.FullScreen != null)
+    private static void UpdateOverlay(HudManager hud, LobbyAfk.Status status)
+    {
+        if (status == LobbyAfk.Status.Ready)
         {
+            if (overlay != null && overlay.activeSelf) overlay.SetActive(false);
+            return;
+        }
+        if (overlay == null)
+        {
+            if (hud.FullScreen == null) return;
             overlay = new GameObject("SNRAfkOverlay");
             overlay.transform.SetParent(hud.transform, false);
             overlay.transform.localPosition = new Vector3(0, 0, -40);
@@ -69,34 +90,32 @@ internal static class LobbyAfkView
             notice = MakeText(hud, overlay.transform, 2.6f);
             notice.richText = true;
         }
-        if (overlay != null)
-        {
-            overlay.SetActive(active || applying);
-            if (active || applying) notice.text = ModTranslation.GetString(applying ? "LobbyAfkPending" : "LobbyAfkNotice");
-        }
+        if (!overlay.activeSelf) overlay.SetActive(true);
+        notice.text = ModTranslation.GetString(status == LobbyAfk.Status.Applying ? "LobbyAfkPending" : "LobbyAfkNotice");
+    }
 
-        bool showCount = AmongUsClient.Instance.AmHost && away.Count > 0 && lobby.StartButton != null;
-        if (showCount && count == null)
+    private static void UpdateCount(HudManager hud, GameStartManager lobby, int total)
+    {
+        if (!AmongUsClient.Instance.AmHost || total == 0 || lobby.StartButton == null)
+        {
+            if (count != null && count.gameObject.activeSelf) count.gameObject.SetActive(false);
+            return;
+        }
+        if (count == null)
         {
             count = MakeText(hud, lobby.StartButton.transform.parent, 1.65f);
             ping = Object.FindObjectOfType<PingTracker>();
             count.color = Color.yellow;
             displayedCount = 0;
         }
-        if (count != null)
+        if (!count.gameObject.activeSelf) count.gameObject.SetActive(true);
+        if (displayedCount != total)
         {
-            count.gameObject.SetActive(showCount);
-            if (showCount)
-            {
-                if (displayedCount != away.Count)
-                {
-                    displayedCount = away.Count;
-                    count.text = ModTranslation.GetString("LobbyAfkCount", displayedCount);
-                    count.ForceMeshUpdate(true);
-                }
-                PositionCount(lobby.StartButton.transform.position);
-            }
+            displayedCount = total;
+            count.text = ModTranslation.GetString("LobbyAfkCount", total);
+            count.ForceMeshUpdate(true);
         }
+        PositionCount(lobby.StartButton.transform.position);
     }
 
     private static void PositionCount(Vector3 buttonPosition)
@@ -131,6 +150,28 @@ internal static class LobbyAfkView
         return text;
     }
 
+    private static void UpdateButton(HudManager hud, LobbyAfk.ButtonState state)
+    {
+        if (state == LobbyAfk.ButtonState.Hidden)
+        {
+            if (button != null && button.activeSelf) button.SetActive(false);
+            return;
+        }
+
+        // チャットなどで使用・ペットボタンが両方隠れても、直前の位置を維持する。
+        var anchor = ButtonAnchor(hud);
+        if (button == null && anchor != null) CreateButton(hud);
+        if (button == null) return;
+        if (anchor != null) button.transform.position = anchor.position + new Vector3(-1.15f, 0, -0.1f);
+        bool available = state == LobbyAfk.ButtonState.Enabled;
+        if (hit.enabled != available || click.enabled != available)
+        {
+            hit.enabled = click.enabled = available;
+            icon.color = buttonLabel.color = available ? Color.white : new Color(0.55f, 0.55f, 0.55f, 0.6f);
+        }
+        if (!button.activeSelf) button.SetActive(true);
+    }
+
     private static void CreateButton(HudManager hud)
     {
         var sprite = AssetManager.GetAsset<Sprite>("AFKButton");
@@ -138,23 +179,23 @@ internal static class LobbyAfkView
         button = new GameObject("SNRAfkButton");
         button.layer = hud.gameObject.layer;
         button.transform.SetParent(hud.transform, false);
-        var icon = button.AddComponent<SpriteRenderer>();
+        icon = button.AddComponent<SpriteRenderer>();
         icon.sprite = sprite;
         float scale = 0.95f / Mathf.Max(sprite.bounds.size.x, sprite.bounds.size.y);
         button.transform.localScale = Vector3.one * scale;
-        var hit = button.AddComponent<CircleCollider2D>();
+        hit = button.AddComponent<CircleCollider2D>();
         hit.offset = sprite.bounds.center;
         hit.radius = 0.475f / scale;
-        var click = button.AddComponent<PassiveButton>();
+        click = button.AddComponent<PassiveButton>();
         click.Colliders = new Collider2D[] { hit };
         click.OnClick = new();
         click.OnClick.AddListener((UnityAction)LobbyAfk.Click);
         click.OnMouseOver = new();
         click.OnMouseOut = new();
-        var label = MakeText(hud, button.transform, 1.6f);
-        label.text = "AFK";
-        label.transform.localScale = Vector3.one / scale;
-        label.transform.localPosition = new Vector3(0, -0.43f / scale, -1);
+        buttonLabel = MakeText(hud, button.transform, 1.6f);
+        buttonLabel.text = "AFK";
+        buttonLabel.transform.localScale = Vector3.one / scale;
+        buttonLabel.transform.localPosition = new Vector3(0, -0.43f / scale, -1);
     }
 
     private static void UpdateEffects(HashSet<int> away)
@@ -175,13 +216,14 @@ internal static class LobbyAfkView
             if (Effects.ContainsKey(owner)) continue;
             var player = AmongUsClient.Instance.GetClient(owner)?.Character;
             if (player == null) continue;
-            // 左右反転するコスメの外側で、アニメーションの原点を右上に固定する。
             var anchor = new GameObject("SNRAfkAnchor");
             anchor.transform.SetParent(player.transform, false);
-            anchor.transform.localPosition = new Vector3(0.77f, 0.80f, -0.5f);
-            anchor.transform.localScale = Vector3.one * 0.34f;
+            anchor.transform.localPosition = EffectOffset;
+            anchor.transform.localScale = Vector3.one * EffectScale;
             var effect = Object.Instantiate(effectPrefab, anchor.transform);
             effect.transform.localPosition = Vector3.zero;
+            foreach (var renderer in effect.GetComponentsInChildren<SpriteRenderer>(true))
+                renderer.sortingOrder = EffectSortingOrder;
             effect.SetActive(true);
             Effects.Add(owner, anchor);
         }

@@ -11,6 +11,10 @@ namespace SuperNewRoles.Patches;
 internal static class LobbyAfk
 {
     private enum Message : byte { Sync, Away, Back, Snapshot }
+    internal enum Status { Ready, Applying, Away }
+    internal enum ButtonState { Hidden, Disabled, Enabled }
+    private const float ButtonCooldown = 1f;
+    private const float RetryDelay = 2f;
     // PlayerId は退出後に再利用されるため、接続ごとの OwnerId で管理する。
     private static readonly HashSet<int> Away = new();
     private static readonly Dictionary<int, int> LastRequests = new();
@@ -18,14 +22,35 @@ internal static class LobbyAfk
     private static int hostId = -1;
     private static int revision, sequence;
     private static Message? pending;
-    private static float retryAt, availableAt;
-    private static int pressedFrame, releaseFrame = -1;
+    private static float retryAt, retryDelay, availableAt;
+    private static int pressedFrame = -1, releaseFrame = -1;
 
+    // 解除要求はホストが受理するまで再送するが、返信待ちで操作を拘束しない。
+    private static Status LocalStatus => pending switch
+    {
+        Message.Away => Status.Applying,
+        Message.Back => Status.Ready,
+        _ => IsAway ? Status.Away : Status.Ready
+    };
     internal static bool InputBlocked => lobby != null &&
-        (pending is Message.Away or Message.Back || IsAway || releaseFrame == Time.frameCount);
+        (LocalStatus != Status.Ready || releaseFrame == Time.frameCount);
     internal static bool BlocksStart => lobby != null && (Away.Count != 0 || InputBlocked);
     private static bool IsAway => PlayerControl.LocalPlayer != null && Away.Contains(PlayerControl.LocalPlayer.OwnerId);
-    private static bool Idle => lobby != null && lobby.startState == GameStartManager.StartingStates.NotStarting;
+    // ゲストはカウントダウン中も NotStarting のままなので、開始案内の表示も確認する。
+    private static bool Idle => lobby != null &&
+        lobby.startState == GameStartManager.StartingStates.NotStarting &&
+        (AmongUsClient.Instance.AmHost || lobby.GameStartTextParent == null || !lobby.GameStartTextParent.activeSelf);
+    private static ButtonState CurrentButton
+    {
+        get
+        {
+            if (!Idle) return ButtonState.Hidden;
+            if (hostId < 0 || AmongUsClient.Instance.HostId != hostId || pending != null ||
+                InputBlocked || Time.unscaledTime < availableAt || !LobbyAfkView.CanUseButton())
+                return ButtonState.Disabled;
+            return ButtonState.Enabled;
+        }
+    }
     private static bool InLobby => AmongUsClient.Instance != null &&
         AmongUsClient.Instance.GameState == InnerNetClient.GameStates.Joined &&
         AmongUsClient.Instance.NetworkMode is NetworkModes.LocalGame or NetworkModes.OnlineGame;
@@ -52,7 +77,7 @@ internal static class LobbyAfk
         revision = 0;
         pending = null;
         availableAt = 0;
-        releaseFrame = -1;
+        pressedFrame = releaseFrame = -1;
     }
 
     [HarmonyPatch(typeof(AmongUsClient), nameof(AmongUsClient.OnPlayerLeft)), HarmonyPrefix]
@@ -60,7 +85,8 @@ internal static class LobbyAfk
     {
         if (lobby == null || data == null) return;
         LastRequests.Remove(data.Id);
-        if (Away.Remove(data.Id) && AmongUsClient.Instance.AmHost && PlayerControl.LocalPlayer != null)
+        var client = AmongUsClient.Instance;
+        if (Away.Remove(data.Id) && client != null && client.AmHost && client.HostId == hostId && PlayerControl.LocalPlayer != null)
             SendSnapshot();
     }
 
@@ -79,28 +105,34 @@ internal static class LobbyAfk
         }
 
         var client = AmongUsClient.Instance;
-        if (hostId != client.HostId)
-        {
-            hostId = client.HostId;
-            revision = 0;
-            LastRequests.Clear();
-            if (client.AmHost)
-            {
-                if (pending is Message.Away or Message.Back) Apply(client.ClientId, pending.Value);
-                pending = null;
-                if (Away.Count > 0) SendSnapshot();
-            }
-            else Request(pending ?? (IsAway ? Message.Away : Message.Sync));
-        }
+        if (hostId != client.HostId) ChangeHost(client);
         if (pending != null && Time.unscaledTime >= retryAt) SendRequest();
-        if ((IsAway || pending == Message.Away) && pending != Message.Back &&
-            pressedFrame != Time.frameCount && HasReturnInput())
+        if (LocalStatus != Status.Ready && pressedFrame != Time.frameCount && HasReturnInput())
         {
             releaseFrame = Time.frameCount;
             Request(Message.Back);
         }
-        LobbyAfkView.Update(lobby, Away, Idle && pending == null && !InputBlocked &&
-            Time.unscaledTime >= availableAt, IsAway, pending == Message.Away);
+        LobbyAfkView.Update(lobby, Away, CurrentButton, LocalStatus);
+    }
+
+    private static void ChangeHost(AmongUsClient client)
+    {
+        bool migrating = hostId >= 0;
+        hostId = client.HostId;
+        revision = 0;
+        LastRequests.Clear();
+        if (!client.AmHost)
+        {
+            Request(pending ?? (IsAway ? Message.Away : Message.Sync));
+            return;
+        }
+
+        // 旧ホストからの一覧に退出者が残っていても開始を妨げない。
+        Away.RemoveWhere(id => client.GetClient(id) == null);
+        if (pending is Message.Away or Message.Back)
+            Apply(client.ClientId, pending.Value);
+        pending = null;
+        if (migrating || Away.Count > 0) SendSnapshot();
     }
 
     private static bool HasReturnInput() => Input.anyKeyDown ||
@@ -109,8 +141,7 @@ internal static class LobbyAfk
 
     internal static void Click()
     {
-        if (!InLobby || !Idle || pending != null || InputBlocked || Time.unscaledTime < availableAt ||
-            !LobbyAfkView.CanUseButton()) return;
+        if (!InLobby || CurrentButton != ButtonState.Enabled) return;
         pressedFrame = Time.frameCount;
         Request(Message.Away);
     }
@@ -118,21 +149,24 @@ internal static class LobbyAfk
     private static void Request(Message message)
     {
         var client = AmongUsClient.Instance;
+        if (message == Message.Back) availableAt = Time.unscaledTime + ButtonCooldown;
         if (client.AmHost)
         {
             Apply(client.ClientId, message);
-            if (message == Message.Back) availableAt = Time.unscaledTime + 1f;
             SendSnapshot();
             return;
         }
         pending = message;
         sequence++;
+        retryDelay = RetryDelay;
         SendRequest();
     }
 
     private static void SendRequest()
     {
-        retryAt = Time.unscaledTime + 2f;
+        retryAt = Time.unscaledTime + retryDelay;
+        // 初期同期に応答しない旧版ホストに対する問い合わせ頻度を抑える。
+        if (pending == Message.Sync) retryDelay = Mathf.Min(retryDelay * 2, 30f);
         if (hostId < 0) return;
         var client = AmongUsClient.Instance;
         var writer = client.StartRpcImmediately(PlayerControl.LocalPlayer.NetId,
@@ -174,27 +208,33 @@ internal static class LobbyAfk
         int serial = reader.ReadInt32();
         if (client.AmHost)
         {
-            if (message is not (Message.Sync or Message.Away or Message.Back) || reader.BytesRemaining != 0) return;
-            bool changed = false;
-            if (!LastRequests.TryGetValue(owner, out int previous) || serial > previous)
-            {
-                LastRequests[owner] = serial;
-                changed = Apply(owner, message);
-            }
-            SendSnapshot(owner, serial, changed);
-            return;
+            if (reader.BytesRemaining == 0 && message is Message.Sync or Message.Away or Message.Back)
+                ReceiveRequest(owner, message, serial);
         }
+        else if (message == Message.Snapshot && owner == hostId)
+            ReceiveSnapshot(reader, serial, client.ClientId);
+    }
 
-        if (message != Message.Snapshot || owner != hostId || serial <= revision ||
-            reader.BytesRemaining < 8 || reader.BytesRemaining % 4 != 0) return;
-        revision = serial;
+    private static void ReceiveRequest(int owner, Message message, int serial)
+    {
+        bool changed = false;
+        if (!LastRequests.TryGetValue(owner, out int previous) || serial > previous)
+        {
+            LastRequests[owner] = serial;
+            changed = Apply(owner, message);
+        }
+        SendSnapshot(owner, serial, broadcast: changed);
+    }
+
+    private static void ReceiveSnapshot(MessageReader reader, int serial, int localId)
+    {
+        if (reader.BytesRemaining < 8 || reader.BytesRemaining % 4 != 0) return;
+        // 他人の新しい一覧が先に届いても、自分の要求への応答は有効。
         int recipient = reader.ReadInt32();
         int ack = reader.ReadInt32();
-        if (recipient == client.ClientId && ack == sequence)
-        {
-            if (pending == Message.Back) availableAt = Time.unscaledTime + 1f;
-            pending = null;
-        }
+        if (recipient == localId && ack == sequence) pending = null;
+        if (serial <= revision) return;
+        revision = serial;
         Away.Clear();
         while (reader.BytesRemaining > 0) Away.Add(reader.ReadInt32());
     }
