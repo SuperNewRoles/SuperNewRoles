@@ -12,6 +12,8 @@ namespace SuperNewRoles.Patches;
 internal static class OutOfBoundsReturnButton
 {
     private const float ReturnRadius = 1.5f;
+    private const float CheckInterval = 0.15f;
+    private const float ShowDelaySeconds = 3f;
     private const int Rings = 6;
     private const int Directions = 16;
     private const int CandidatesPerFrame = 4;
@@ -20,6 +22,9 @@ internal static class OutOfBoundsReturnButton
     private static SpriteRenderer icon;
     private static TextMeshPro label;
     private static CircleCollider2D hitBox;
+    private static HudManager outsideHud;
+    private static PlayerControl outsidePlayer;
+    private static float showAt;
     private static float nextCheck;
     private static float nextSearch;
     private static Vector2 lastSearchPosition;
@@ -29,17 +34,20 @@ internal static class OutOfBoundsReturnButton
     internal static void Update(HudManager hud)
     {
         float now = Time.unscaledTime;
-        bool searching = searchIndex != 0;
-        if (!searching && now < nextCheck) return;
+        if (searchIndex == 0 && now < nextCheck) return;
         var player = PlayerControl.LocalPlayer;
         if (root != null && (hud == null || root.transform.parent != hud.transform))
         {
-            root.SetActive(false);
+            Hide();
             Object.Destroy(root);
             root = null;
         }
+        else if (showAt > 0 && (outsideHud != hud || outsidePlayer != player))
+        {
+            Hide();
+        }
         bool checkOutside = now >= nextCheck || root == null || !root.activeSelf;
-        if (checkOutside) nextCheck = now + 0.15f;
+        if (checkOutside) nextCheck = now + CheckInterval;
         if (!CanCheck(hud, player))
         {
             Hide();
@@ -52,12 +60,33 @@ internal static class OutOfBoundsReturnButton
             return;
         }
 
+        if (!CanShowAfterDelay(hud, player, now)) return;
+
         if (root == null && !Create(hud))
         {
             nextCheck = now + 1f;
             return;
         }
 
+        UpdateDestination(player, map, now);
+    }
+
+    private static bool CanShowAfterDelay(HudManager hud, PlayerControl player, float now)
+    {
+        // 境界付近で一時的に場外と判定されても、待機中はボタン生成・復帰先探索を行わない。
+        if (showAt == 0)
+        {
+            outsideHud = hud;
+            outsidePlayer = player;
+            showAt = now + ShowDelaySeconds;
+        }
+        if (now >= showAt) return true;
+        nextCheck = Mathf.Min(nextCheck, showAt);
+        return false;
+    }
+
+    private static void UpdateDestination(PlayerControl player, MapData map, float now)
+    {
         Vector2 origin = player.transform.position;
         int budget = CandidatesPerFrame;
         if (!root.activeSelf)
@@ -66,7 +95,7 @@ internal static class OutOfBoundsReturnButton
             SetReady(false);
             root.SetActive(true);
         }
-        else if (!searching)
+        else if (searchIndex == 0)
         {
             if (now < nextSearch && origin == lastSearchPosition) return;
             if (hitBox.enabled)
@@ -105,6 +134,9 @@ internal static class OutOfBoundsReturnButton
 
     private static void Hide()
     {
+        outsideHud = null;
+        outsidePlayer = null;
+        showAt = 0;
         searchIndex = 0;
         if (root != null && root.activeSelf) root.SetActive(false);
     }
