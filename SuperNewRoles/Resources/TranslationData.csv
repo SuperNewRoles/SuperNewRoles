@@ -553,6 +553,9 @@ SyncError_HashMismatch,{player}の実行ファイルが一致しません。, {p
 SyncError_NotInstalled,{player}にSuperNewRolesが導入されていません。, {player} does not have SuperNewRoles installed.,{player}没有安装SuperNewRoles。,{player}沒有安裝SuperNewRoles。
 SyncError_AmongUsVersionMismatch,{player}のAmong Usバージョンが一致しません。({version}),{player}'s Among Us version does not match. ({version}),{player}的Among Us版本不匹配。({version}),{player}的Among Us版本不符。({version})
 OutOfBoundsReturn,復帰,Return,返回,返回
+LobbyAfkPending,AFK申請中…,Requesting AFK status…,正在申请暂离…,正在申請暫離…
+LobbyAfkNotice,<size=200%>AFK中</size>\n解除するには何かしらのキーを押してください,<size=200%>AFK</size>\nPress any key to return,<size=200%>暂离中</size>\n按任意键返回,<size=200%>暫離中</size>\n按任意鍵返回
+LobbyAfkCount,離席中のプレイヤーがいます（{0}人）,Players away: {0},暂离玩家人数：{0},暫離玩家人數：{0}
 EnableOutOfBoundsReturn,場外復帰ボタンを有効にする,Enable out-of-bounds return button,启用场外返回按钮,啟用場外返回按鈕
 SyncVersion_ResyncButton,バージョン再同期,Resync version,重新同步版本,重新同步版本
 

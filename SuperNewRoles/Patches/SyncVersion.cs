@@ -374,6 +374,7 @@ public static class SyncVersion
     {
         var client = AmongUsClient.Instance;
         if (client == null || !client.AmHost) return false;
+        if (LobbyAfk.BlocksStart) return true;
         return client.NetworkMode switch
         {
             NetworkModes.LocalGame => HasLocalRpcMapMismatch(),
@@ -392,7 +393,7 @@ public static class SyncVersion
         public static bool Prefix(GameStartManager __instance)
         {
             if (!ShouldBlockHostStart()) return true;
-            Logger.Warning("Cannot start game: version sync requirements are not met.");
+            Logger.Warning("Cannot start game: AFK or sync requirements are not met.");
             if (GameData.Instance != null && GameData.Instance.PlayerCount >= __instance.MinPlayers)
                 __instance.StartCoroutine(Effects.SwayX(__instance.PlayerCounter.transform));
             return false;
@@ -412,7 +413,7 @@ public static class SyncVersion
         {
             if (!ShouldBlockHostStart()) return true;
 
-            Logger.Warning("Cannot finalize game start: version sync requirements are not met.");
+            Logger.Warning("Cannot finalize game start: AFK or sync requirements are not met.");
             __instance.ResetStartState();
             return false;
         }

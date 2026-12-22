@@ -111,6 +111,7 @@ public static class CustomRPCManager
     /// ネットワーク移動用のRPC識別子
     /// </summary>
     public const byte SNRNetworkTransformRpc = SNRBaseRpcId - 2;
+    internal const byte SNRLobbyAfkRpc = SNRBaseRpcId - 3;
     /// <summary>
     /// 受信した RPC の元メソッド。
     ///
@@ -453,6 +454,10 @@ public static class CustomRPCManager
         {
             switch (callId)
             {
+                case SNRLobbyAfkRpc:
+                    // 配役前のロビー専用。バニラの HandleRoleRpc には渡さない。
+                    LobbyAfk.Receive(__instance, reader);
+                    return false;
                 case (byte)RpcCalls.CheckSpore:
                     if (LevelImposterSupport.IsCustomMap)
                         return true;
