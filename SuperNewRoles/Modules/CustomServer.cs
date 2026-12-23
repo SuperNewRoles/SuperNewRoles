@@ -2,9 +2,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using BepInEx.Unity.IL2CPP.Utils.Collections;
 using HarmonyLib;
-using Il2CppSystem.Dynamic.Utils;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -13,12 +13,14 @@ namespace SuperNewRoles.Modules;
 public static class CustomServer
 {
     private const int HttpsProbeSampleCount = 3;
+    private const int AdditionalProbeCount = 2;
+    private const int UnstableSpreadMs = 100;
     private const int HttpsProbeTimeoutSeconds = 3;
     private const string HttpHeadMethod = "HEAD";
     private const string HttpGetMethod = "GET";
-    private static bool IsSelectingRegionByLatency = false;
-    private static bool ShouldRunLatencySelectionOnMainMenu = false;
-    private static bool HasRunLatencySelectionThisSession = false;
+    private const int TokyoPreferenceMs = 50;
+    private enum StartupSelection { Inactive, Queued, Measuring }
+    private static StartupSelection selection;
 
     public static IRegionInfo[] defaultRegions;
     private static readonly string OldSNRJP_ServerName = "<size=150%><color=#ffa500>Super</color><color=#ff0000>New</color><color=#00ff00>Roles</color></size>\n<align=\"center\">Tokyo</align>";
@@ -29,19 +31,35 @@ public static class CustomServer
     public static IRegionInfo SNRRegionJP { get; private set; }
     public static IRegionInfo SNRRegionUSEast { get; private set; }
 
-    private sealed class RegionLatencyResult
-    {
-        public IRegionInfo Region { get; }
-        public string ProbeUrl { get; }
-        public int MedianLatencyMs { get; }
-        public int SuccessfulSamples { get; }
+    internal enum RegionChoice { Fallback, Tokyo, UsEast }
 
-        public RegionLatencyResult(IRegionInfo region, string probeUrl, int medianLatencyMs, int successfulSamples)
+    internal static RegionChoice ChooseRegion(double? tokyoMs, double? usEastMs)
+    {
+        if (!tokyoMs.HasValue) return usEastMs.HasValue ? RegionChoice.UsEast : RegionChoice.Fallback;
+        if (!usEastMs.HasValue) return RegionChoice.Tokyo;
+        return tokyoMs.Value - usEastMs.Value <= TokyoPreferenceMs ? RegionChoice.Tokyo : RegionChoice.UsEast;
+    }
+
+    [HarmonyPatch]
+    private static class CancelStartupSelectionPatch
+    {
+        private static IEnumerable<MethodBase> TargetMethods()
         {
-            Region = region;
-            ProbeUrl = probeUrl;
-            MedianLatencyMs = medianLatencyMs;
-            SuccessfulSamples = successfulSamples;
+            // RegionMenu・ServerDropdown・おすすめ切替・招待URLに共通。同じ地域の選び直しも含む。
+            yield return AccessTools.Method(typeof(ServerManager), nameof(ServerManager.SetRegion), new[] { typeof(IRegionInfo) });
+            // 接続処理の開始時点では GameState がまだ NotJoined の場合がある。
+            yield return AccessTools.Method(typeof(AmongUsClient), nameof(AmongUsClient.CoCreateOnlineGame));
+            yield return AccessTools.Method(typeof(AmongUsClient), nameof(AmongUsClient.CoJoinOnlinePublicGame));
+            yield return AccessTools.Method(typeof(AmongUsClient), nameof(AmongUsClient.CoJoinOnlineGameFromListing));
+            yield return AccessTools.Method(typeof(AmongUsClient), nameof(AmongUsClient.CoJoinOnlineGameFromCode));
+            yield return AccessTools.Method(typeof(AmongUsClient), nameof(AmongUsClient.CoJoinOnlineGameDirect));
+        }
+
+        private static void Prefix(MethodBase __originalMethod)
+        {
+            if (selection == StartupSelection.Inactive) return;
+            selection = StartupSelection.Inactive;
+            Logger.Info($"Cancelled startup region selection: {__originalMethod.Name}.", "CustomServer");
         }
     }
 
@@ -49,6 +67,7 @@ public static class CustomServer
     {
         public string Method = string.Empty;
         public bool Success;
+        public bool TimedOut;
         public int RttMs;
         public long ResponseCode;
         public string Error = string.Empty;
@@ -64,8 +83,13 @@ public static class CustomServer
 
     private static bool HasValidCurrentRegion(ServerManager serverManager)
     {
-        return serverManager.CurrentRegion != null && serverManager.AvailableRegions.Contains(serverManager.CurrentRegion);
+        // AddOrUpdateRegion 後は同じリージョンでも参照が異なる。バニラの SaveServers と同じ名前で照合する。
+        return IsRegisteredRegion(serverManager.CurrentRegion?.Name,
+            serverManager.AvailableRegions.Select(region => region?.Name));
     }
+
+    internal static bool IsRegisteredRegion(string currentName, IEnumerable<string> names) =>
+        !string.IsNullOrWhiteSpace(currentName) && names.Contains(currentName, StringComparer.Ordinal);
 
     private static bool IsLegacyTokyoRegion(IRegionInfo region)
     {
@@ -137,17 +161,21 @@ public static class CustomServer
         return $"https://{host}:{server.Port}/";
     }
 
-    private static int GetMedianLatencyMs(List<int> samples)
+    internal static bool NeedsAdditionalProbes(bool timedOut, List<int> successfulRtts) =>
+        timedOut || (successfulRtts.Count >= 2 && successfulRtts.Max() - successfulRtts.Min() >= UnstableSpreadMs);
+
+    internal static double? GetMedianLatencyMs(List<int> samples)
     {
         if (samples == null || samples.Count == 0)
-            return int.MaxValue;
+            return null;
 
         int[] ordered = samples.OrderBy(x => x).ToArray();
         int mid = ordered.Length / 2;
         if (ordered.Length % 2 == 1)
             return ordered[mid];
 
-        return (ordered[mid - 1] + ordered[mid]) / 2;
+        // 2回だけ成功した場合も、50msの境界を判定する前に端数を切り捨てない。
+        return ((double)ordered[mid - 1] + ordered[mid]) / 2;
     }
 
     private static void SelectBestSNRRegionByHttpsLatency(string reason)
@@ -166,12 +194,6 @@ public static class CustomServer
             return;
         }
 
-        if (IsSelectingRegionByLatency)
-        {
-            Logger.Info($"HTTPS latency selection already running. Skip ({reason}).", "CustomServer");
-            return;
-        }
-
         if (AmongUsClient.Instance == null)
         {
             Logger.Warning($"AmongUsClient is null. Cannot run HTTPS latency selection ({reason}).", "CustomServer");
@@ -179,14 +201,15 @@ public static class CustomServer
             return;
         }
 
-        IsSelectingRegionByLatency = true;
+        selection = StartupSelection.Measuring;
         Logger.Info($"Start HTTPS latency-based SNR region selection ({reason}).", "CustomServer");
         AmongUsClient.Instance.StartCoroutine(CoSelectBestSNRRegionByHttpsLatency(serverManager, regions, reason).WrapToIl2Cpp());
     }
 
     private static IEnumerator CoSelectBestSNRRegionByHttpsLatency(ServerManager serverManager, IRegionInfo[] regions, string reason)
     {
-        List<RegionLatencyResult> latencyResults = new();
+        double? tokyoMs = null;
+        double? usEastMs = null;
 
         try
         {
@@ -200,128 +223,120 @@ public static class CustomServer
                 }
 
                 Logger.Info($"HTTPS probe target: {region.Name} -> {probeUrl}", "CustomServer");
-                List<int> successfulRtts = new();
-                for (int sample = 1; sample <= HttpsProbeSampleCount; sample++)
+                List<int> successfulRtts = new(HttpsProbeSampleCount + AdditionalProbeCount);
+                bool timedOut = false;
+                int sampleCount = HttpsProbeSampleCount;
+                for (int sample = 1; sample <= sampleCount; sample++)
                 {
                     HttpsProbeResult probeResult = new();
                     yield return CoMeasureHttpsProbeWithFallback(probeUrl, probeResult);
+                    if (selection != StartupSelection.Measuring || serverManager == null)
+                        yield break;
 
+                    timedOut |= probeResult.TimedOut;
                     if (probeResult.Success)
                         successfulRtts.Add(probeResult.RttMs);
 
                     string noteText = string.IsNullOrWhiteSpace(probeResult.Note) ? string.Empty : $" note={probeResult.Note}";
                     string errorText = string.IsNullOrWhiteSpace(probeResult.Error) ? "-" : probeResult.Error;
                     Logger.Info(
-                        $"HTTPS sample {sample}/{HttpsProbeSampleCount}: region={region.Name} method={probeResult.Method} code={probeResult.ResponseCode} success={probeResult.Success} rtt={probeResult.RttMs}ms error={errorText}{noteText}",
+                        $"HTTPS sample {sample}/{sampleCount}: region={region.Name} method={probeResult.Method} code={probeResult.ResponseCode} success={probeResult.Success} rtt={probeResult.RttMs}ms error={errorText}{noteText}",
                         "CustomServer");
+
+                    // 最初の3回が終わった時だけ追加を決める。追加分で再び失敗しても延長しない。
+                    if (sample == HttpsProbeSampleCount && NeedsAdditionalProbes(timedOut, successfulRtts))
+                    {
+                        sampleCount += AdditionalProbeCount;
+                        Logger.Info($"Adding {AdditionalProbeCount} HTTPS probes: {probeUrl} timeout={timedOut} " +
+                            $"successfulRtts=[{string.Join(", ", successfulRtts)}]ms", "CustomServer");
+                    }
                 }
 
-                if (successfulRtts.Count == 0)
+                double? medianLatency = GetMedianLatencyMs(successfulRtts);
+                if (!medianLatency.HasValue)
                 {
                     Logger.Warning($"HTTPS probe failed for all samples: {region.Name} ({probeUrl})", "CustomServer");
                     continue;
                 }
 
-                int medianLatency = GetMedianLatencyMs(successfulRtts);
-                latencyResults.Add(new RegionLatencyResult(region, probeUrl, medianLatency, successfulRtts.Count));
+                if (region == SNRRegionJP) tokyoMs = medianLatency;
+                else if (region == SNRRegionUSEast) usEastMs = medianLatency;
                 Logger.Info(
-                    $"HTTPS median: region={region.Name} url={probeUrl} median={medianLatency}ms successSamples={successfulRtts.Count}/{HttpsProbeSampleCount}",
+                    $"HTTPS median: region={region.Name} url={probeUrl} median={medianLatency}ms successSamples={successfulRtts.Count}/{sampleCount}",
                     "CustomServer");
             }
 
-            if (latencyResults.Count > 0)
-            {
-                int bestLatencyMs = latencyResults.Min(x => x.MedianLatencyMs);
-                List<RegionLatencyResult> tiedResults = latencyResults.Where(x => x.MedianLatencyMs == bestLatencyMs).ToList();
-
-                IRegionInfo selectedRegion = null;
-                if (tiedResults.Count > 1 && serverManager.CurrentRegion != null)
-                {
-                    selectedRegion = tiedResults
-                        .Select(x => x.Region)
-                        .FirstOrDefault(x => x != null && x.Name.Equals(serverManager.CurrentRegion.Name, StringComparison.OrdinalIgnoreCase));
-                }
-
-                if (selectedRegion == null)
-                {
-                    foreach (IRegionInfo region in regions)
-                    {
-                        if (region != null && tiedResults.Any(x => x.Region.Name.Equals(region.Name, StringComparison.OrdinalIgnoreCase)))
-                        {
-                            selectedRegion = region;
-                            break;
-                        }
-                    }
-                }
-
-                if (selectedRegion == null)
-                    selectedRegion = tiedResults[0].Region;
-
-                Logger.Info($"Selected SNR region by HTTPS latency ({reason}): {selectedRegion.Name} ({bestLatencyMs}ms)", "CustomServer");
-                serverManager.SetRegion(selectedRegion);
-                yield break;
-            }
-
-            ApplyFailedLatencyFallback(serverManager, regions, reason);
+            ApplyStartupSelection(serverManager, regions, reason, tokyoMs, usEastMs);
         }
         finally
         {
-            IsSelectingRegionByLatency = false;
+            selection = StartupSelection.Inactive;
         }
     }
+
+    private static void ApplyStartupSelection(ServerManager serverManager, IRegionInfo[] regions, string reason,
+        double? tokyoMs, double? usEastMs)
+    {
+        if (selection != StartupSelection.Measuring || serverManager == null || AmongUsClient.Instance == null ||
+            AmongUsClient.Instance.GameState != InnerNet.InnerNetClient.GameStates.NotJoined)
+            return;
+
+        // 自動選択自身の SetRegion はキャンセル対象にしない。
+        selection = StartupSelection.Inactive;
+        var choice = ChooseRegion(tokyoMs, usEastMs);
+        Logger.Info($"HTTPS selection: Tokyo={FormatLatency(tokyoMs)} USEast={FormatLatency(usEastMs)} " +
+            $"margin={TokyoPreferenceMs}ms selected={choice}", "CustomServer");
+        if (choice == RegionChoice.Fallback)
+            ApplyFailedLatencyFallback(serverManager, regions, reason);
+        else
+            serverManager.SetRegion(choice == RegionChoice.Tokyo ? SNRRegionJP : SNRRegionUSEast);
+    }
+
+    private static string FormatLatency(double? ms) => ms.HasValue ? $"{ms.Value}ms" : "N/A";
 
     private static IEnumerator CoMeasureHttpsProbeWithFallback(string url, HttpsProbeResult result)
     {
-        HttpsProbeResult headResult = new();
-        yield return CoSendHttpsProbe(url, HttpHeadMethod, headResult);
-        bool headUsable = headResult.Success && headResult.ResponseCode != 405 && headResult.ResponseCode != 501;
-        if (headUsable)
-        {
-            result.Method = headResult.Method;
-            result.Success = headResult.Success;
-            result.RttMs = headResult.RttMs;
-            result.ResponseCode = headResult.ResponseCode;
-            result.Error = headResult.Error;
-            result.Note = headResult.Note;
-            yield break;
-        }
+        yield return CoSendHttpsProbe(url, HttpHeadMethod, result);
+        if (selection != StartupSelection.Measuring || result.Success) yield break;
 
-        HttpsProbeResult getResult = new();
-        yield return CoSendHttpsProbe(url, HttpGetMethod, getResult);
-
-        result.Method = getResult.Method;
-        result.Success = getResult.Success;
-        result.RttMs = getResult.RttMs;
-        result.ResponseCode = getResult.ResponseCode;
-        result.Error = getResult.Error;
-        result.Note = $"fallback_from_head_code={headResult.ResponseCode}";
+        long headCode = result.ResponseCode;
+        yield return CoSendHttpsProbe(url, HttpGetMethod, result);
+        result.Note = $"fallback_from_head_code={headCode}";
     }
+
+    // ルートにページがない場合の 404 は到達確認に使えるが、障害応答や過負荷は除外する。
+    internal static bool IsUsableProbeResponse(long code) =>
+        code is >= 200 and < 500 and not (405 or 408 or 429);
+
+    internal static bool IsProbeTimeout(long code, int elapsedMs, string error) =>
+        code is 408 or 504 ||
+        (code == 0 && (elapsedMs >= HttpsProbeTimeoutSeconds * 1000 ||
+            error?.Contains("timeout", StringComparison.OrdinalIgnoreCase) == true ||
+            error?.Contains("timed out", StringComparison.OrdinalIgnoreCase) == true));
 
     private static IEnumerator CoSendHttpsProbe(string url, string method, HttpsProbeResult result)
     {
         result.Method = method;
-        result.Success = false;
-        result.RttMs = 0;
-        result.ResponseCode = 0;
-        result.Error = string.Empty;
-        result.Note = string.Empty;
+        var request = new UnityWebRequest(url, method);
+        try
+        {
+            if (method == HttpGetMethod) request.downloadHandler = new DownloadHandlerBuffer();
+            request.timeout = HttpsProbeTimeoutSeconds;
+            float startedAt = Time.realtimeSinceStartup;
+            yield return request.SendWebRequest();
 
-        UnityWebRequest request = method == HttpGetMethod
-            ? UnityWebRequest.Get(url)
-            : new UnityWebRequest(url, method);
-
-        request.downloadHandler = new DownloadHandlerBuffer();
-        request.timeout = HttpsProbeTimeoutSeconds;
-        float startedAt = Time.realtimeSinceStartup;
-
-        yield return request.SendWebRequest();
-
-        result.RttMs = Mathf.Max(0, Mathf.RoundToInt((Time.realtimeSinceStartup - startedAt) * 1000f));
-        result.ResponseCode = request.responseCode;
-        result.Error = request.error;
-        result.Success = request.responseCode > 0;
-
-        request.Dispose();
+            result.RttMs = Mathf.Max(0, Mathf.RoundToInt((Time.realtimeSinceStartup - startedAt) * 1000f));
+            result.ResponseCode = request.responseCode;
+            result.Error = request.error;
+            // HEAD がタイムアウトしても、後続の GET 成功でその事実を消さない。
+            result.TimedOut |= IsProbeTimeout(result.ResponseCode, result.RttMs, result.Error);
+            result.Success = IsUsableProbeResponse(result.ResponseCode) &&
+                request.result is UnityWebRequest.Result.Success or UnityWebRequest.Result.ProtocolError;
+        }
+        finally
+        {
+            request.Dispose();
+        }
     }
 
     private static void ApplyFailedLatencyFallback(ServerManager serverManager, IRegionInfo[] regions, string reason)
@@ -396,8 +411,7 @@ public static class CustomServer
             Logger.Info($"Removed {removedLegacyTokyoCount} legacy SNR Tokyo region(s) and persisted server regions", "CustomServer");
         }
 
-        ShouldRunLatencySelectionOnMainMenu = true;
-        HasRunLatencySelectionThisSession = false;
+        selection = StartupSelection.Queued;
         Logger.Info("Queued HTTPS latency-based SNR region selection for MainMenu post-login.", "CustomServer");
     }
 
@@ -406,14 +420,13 @@ public static class CustomServer
     {
         public static void Postfix(MainMenuManager __instance)
         {
-            if (!ShouldRunLatencySelectionOnMainMenu || HasRunLatencySelectionThisSession)
+            if (selection != StartupSelection.Queued)
                 return;
 
             if (FastDestroyableSingleton<EOSManager>.Instance == null || !FastDestroyableSingleton<EOSManager>.Instance.HasFinishedLoginFlow())
                 return;
 
-            HasRunLatencySelectionThisSession = true;
-            ShouldRunLatencySelectionOnMainMenu = false;
+            selection = StartupSelection.Inactive;
             SelectBestSNRRegionByHttpsLatency("MainMenu.LateUpdate: post-login startup selection");
         }
     }
