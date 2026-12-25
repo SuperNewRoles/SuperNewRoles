@@ -1,13 +1,28 @@
 using HarmonyLib;
 using InnerNet;
 using UnityEngine;
-using ConnectRoutine = InnerNet.InnerNetClient._CoConnect_d__71;
-using StoreRoutine = EOSManager._InitializeStore_d__117;
+using SuperNewRoles.Modules;
 
 namespace SuperNewRoles.Patches;
 
+// IL2CPP の生成型名は環境ごとに異なるため、共通のプロパティ名で状態を操作する。
+internal readonly struct LoginRoutine
+{
+    private readonly object instance;
+    public LoginRoutine(object instance) => this.instance = instance;
+    public System.IntPtr Pointer => ((Il2CppSystem.Object)instance).Pointer;
+    public object Get(string name) => AccessTools.Property(instance.GetType(), name).GetValue(instance);
+    public int State
+    {
+        get => (int)Get("__1__state");
+        set => AccessTools.Property(instance.GetType(), "__1__state").SetValue(instance, value);
+    }
+    public void SetCurrent(Il2CppSystem.Object value) =>
+        AccessTools.Property(instance.GetType(), "__2__current").SetValue(instance, value);
+}
+
 // 2026.12.2: コルーチン生成メソッドを経由しない呼び出しもあるため、実行側に適用する。
-[HarmonyPatch(typeof(ConnectRoutine), nameof(ConnectRoutine.MoveNext))]
+[HarmonyCoroutinePatch(typeof(InnerNetClient), nameof(InnerNetClient.CoConnect), RequiredProperty = "mode")]
 internal static class LocalConnectionPatch
 {
     private const float ProductIdTimeoutSeconds = 5f;
@@ -26,27 +41,28 @@ internal static class LocalConnectionPatch
         return id != null && id.IsValid();
     }
 
-    private static bool Prefix(ConnectRoutine __instance, ref bool __result)
+    public static bool Prefix(object __instance, ref bool __result)
     {
-        if (__instance.__1__state == Initial && __instance.__4__this == AmongUsClient.Instance)
+        var routine = new LoginRoutine(__instance);
+        if (routine.State == Initial && (InnerNetClient)routine.Get("__4__this") == AmongUsClient.Instance)
         {
             // 同じモードで再試行した場合も前の待機を無効化する。
             waitingRoutine = System.IntPtr.Zero;
             return true;
         }
-        if (__instance.__1__state != WaitingForProductId) return true;
+        if (routine.State != WaitingForProductId) return true;
 
-        __result = AdvanceProductIdWait(__instance);
+        __result = AdvanceProductIdWait(routine);
         return false;
     }
 
     // 戻り値は MoveNext の継続可否。古い待機から新しい接続の状態を変更しない。
-    private static bool AdvanceProductIdWait(ConnectRoutine routine)
+    private static bool AdvanceProductIdWait(LoginRoutine routine)
     {
         if (waitingRoutine != routine.Pointer) return false;
-        var client = routine.__4__this;
+        var client = (InnerNetClient)routine.Get("__4__this");
         if (ApplicationQuitObserver.IsQuitting || client == null || client != AmongUsClient.Instance ||
-            !client.isConnecting || client.NetworkMode != NetworkModes.LocalGame || client.mode != routine.mode)
+            !client.isConnecting || client.NetworkMode != NetworkModes.LocalGame || !client.mode.Equals(routine.Get("mode")))
         {
             EndWait(routine);
             return false;
@@ -56,8 +72,8 @@ internal static class LocalConnectionPatch
         {
             // 最初の yield で保留した CoConnect(token) だけを再生成する。
             waitingRoutine = System.IntPtr.Zero;
-            routine.__2__current = client.CoConnect(routine.matchmakerToken).Cast<Il2CppSystem.Object>();
-            routine.__1__state = Connecting;
+            routine.SetCurrent(client.CoConnect((string)routine.Get("matchmakerToken")).Cast<Il2CppSystem.Object>());
+            routine.State = Connecting;
             Logger.Info("[LocalLogin] Product ID ready; resuming local connection.");
             return true;
         }
@@ -69,25 +85,26 @@ internal static class LocalConnectionPatch
         return false;
     }
 
-    private static void EndWait(ConnectRoutine routine)
+    private static void EndWait(LoginRoutine routine)
     {
         waitingRoutine = System.IntPtr.Zero;
-        routine.__1__state = Finished;
+        routine.State = Finished;
     }
 
-    private static void Postfix(ConnectRoutine __instance, bool __result)
+    public static void Postfix(object __instance, bool __result)
     {
+        var routine = new LoginRoutine(__instance);
         // 最初の MoveNext で本体が mode と isConnecting を設定する。
         // 子コルーチンが ProductUserId を読む前に、ID 未発行の場合だけ待つ。
-        if (!__result || __instance.__1__state != Connecting) return;
-        var client = __instance.__4__this;
+        if (!__result || routine.State != Connecting) return;
+        var client = (InnerNetClient)routine.Get("__4__this");
         if (client == null || client != AmongUsClient.Instance ||
             client.NetworkMode != NetworkModes.LocalGame || HasProductId()) return;
 
-        waitingRoutine = __instance.Pointer;
+        waitingRoutine = routine.Pointer;
         deadline = Time.realtimeSinceStartup + ProductIdTimeoutSeconds;
-        __instance.__2__current = null;
-        __instance.__1__state = WaitingForProductId;
+        routine.SetCurrent(null);
+        routine.State = WaitingForProductId;
         Logger.Info("[LocalLogin] Waiting for product ID before local connection.");
     }
 }
@@ -127,31 +144,34 @@ internal static class LocalLoginFlowPatch
         return false;
     }
 
-    [HarmonyPrefix]
-    [HarmonyPatch(typeof(StoreRoutine), nameof(StoreRoutine.MoveNext))]
-    private static bool BeforeStoreStep(StoreRoutine __instance, ref bool __result)
+    [HarmonyCoroutinePatch(typeof(EOSManager), nameof(EOSManager.InitializeStore))]
+    private static class InitializeStorePatch
     {
-        int state = __instance.__1__state;
-        if (state is not (StoreInitial or WaitingForStoreData) || !IsLocalGame()) return true;
-        if (ApplicationQuitObserver.IsQuitting)
+        public static bool Prefix(object __instance, ref bool __result)
         {
-            __result = false;
+            var routine = new LoginRoutine(__instance);
+            int state = routine.State;
+            if (state is not (StoreInitial or WaitingForStoreData) || !IsLocalGame()) return true;
+            if (ApplicationQuitObserver.IsQuitting)
+            {
+                __result = false;
+                return false;
+            }
+
+            var store = StoreManager.Instance;
+            if (state == StoreInitial) store.Initialize();
+            routine.SetCurrent(null);
+            __result = true;
+            if (!store.FinishedInitializationFlow)
+            {
+                routine.State = WaitingForStoreData;
+                return false;
+            }
+
+            InitializeStoreMenuIfReady();
+            routine.State = StoreFinalFrame;
             return false;
         }
-
-        var store = StoreManager.Instance;
-        if (state == StoreInitial) store.Initialize();
-        __instance.__2__current = null;
-        __result = true;
-        if (!store.FinishedInitializationFlow)
-        {
-            __instance.__1__state = WaitingForStoreData;
-            return false;
-        }
-
-        InitializeStoreMenuIfReady();
-        __instance.__1__state = StoreFinalFrame;
-        return false;
     }
 
     private static void InitializeStoreMenuIfReady()
