@@ -691,6 +691,22 @@ public static class RoleOptionManager
     public static readonly Dictionary<ModifierRoleId, LateTask> DelayedSyncTasksModifier = new();
     public static readonly Dictionary<GhostRoleId, LateTask> DelayedSyncTasksGhost = new(); // GhostRole用 RoleId -> GhostRoleId
     private static readonly float SyncDelay = 0.5f; // 0.5秒の遅延
+    internal static bool HasPendingSync =>
+        DelayedSyncTasks.Count != 0 || DelayedSyncTasksModifier.Count != 0 || DelayedSyncTasksGhost.Count != 0;
+
+    internal static void CancelPendingSync()
+    {
+        Cancel(DelayedSyncTasks);
+        Cancel(DelayedSyncTasksModifier);
+        Cancel(DelayedSyncTasksGhost);
+
+        static void Cancel<TKey>(Dictionary<TKey, LateTask> tasks) where TKey : notnull
+        {
+            foreach (var task in tasks.Values) task.Cancel();
+            tasks.Clear();
+        }
+    }
+
     public static List<ExclusivityData> LocalExclusivitySettings { get; } = new();
     public static List<ExclusivityData> HostExclusivitySettings { get; } = new();
 
@@ -1203,86 +1219,53 @@ public static class RoleOptionManager
     /// <param name="percentage">確率</param>
     public static void RpcSyncRoleOptionDelay(RoleId roleId, byte numberOfCrews, int percentage)
     {
-        // ホストでない場合は何もしない
-        if (!AmongUsClient.Instance.AmHost) return;
-
-        // 既存のタスクがあれば遅延をリセット
-        if (DelayedSyncTasks.TryGetValue(roleId, out var existingTask))
+        QueueRoleSync(DelayedSyncTasks, roleId, "SyncRoleOption", () =>
         {
-            existingTask.UpdateDelay(SyncDelay);
-        }
-        else
-        {
-            // 新しいタスクを作成
-            var task = new LateTask(() =>
-            {
-                var opt = RoleOptions.FirstOrDefault(o => o.RoleId == roleId);
-                if (opt == null) return;
-                // 実際の同期を実行
-                RpcSyncRoleOption(roleId, opt.NumberOfCrews, opt.Percentage);
-                // タスクとペンディング変更を削除
-                DelayedSyncTasks.Remove(roleId);
-            }, SyncDelay, $"SyncRoleOption_{roleId}");
-
-            // タスクを保存
-            DelayedSyncTasks[roleId] = task;
-        }
+            var opt = RoleOptions.FirstOrDefault(o => o.RoleId == roleId);
+            if (opt == null) return;
+            RpcSyncRoleOption(roleId, opt.NumberOfCrews, opt.Percentage);
+        });
     }
 
     public static void RpcSyncModifierRoleOptionDelay(ModifierRoleId modifierRoleId, byte numberOfCrews, int percentage)
     {
-        // ホストでない場合は何もしない
-        if (!AmongUsClient.Instance.AmHost) return;
-
-        // 既存のタスクがあれば遅延をリセット
-        if (DelayedSyncTasksModifier.TryGetValue(modifierRoleId, out var existingTask))
+        QueueRoleSync(DelayedSyncTasksModifier, modifierRoleId, "SyncModifierRoleOption", () =>
         {
-            existingTask.UpdateDelay(SyncDelay);
-        }
-        else
-        {
-            // 新しいタスクを作成
-            var task = new LateTask(() =>
-            {
-                var opt = ModifierRoleOptions.FirstOrDefault(o => o.ModifierRoleId == modifierRoleId);
-                if (opt == null) return;
-                // 実際の同期を実行
-                RpcSyncModifierRoleOption(modifierRoleId, opt.NumberOfCrews, opt.Percentage, opt.MaxImpostors, opt.ImpostorChance, opt.MaxNeutrals, opt.NeutralChance, opt.MaxCrewmates, opt.CrewmateChance);
-                // タスクとペンディング変更を削除
-                DelayedSyncTasksModifier.Remove(modifierRoleId);
-            }, SyncDelay, $"SyncModifierRoleOption_{modifierRoleId}");
-
-            // タスクを保存
-            DelayedSyncTasksModifier[modifierRoleId] = task;
-        }
+            var opt = ModifierRoleOptions.FirstOrDefault(o => o.ModifierRoleId == modifierRoleId);
+            if (opt == null) return;
+            RpcSyncModifierRoleOption(modifierRoleId, opt.NumberOfCrews, opt.Percentage, opt.MaxImpostors, opt.ImpostorChance, opt.MaxNeutrals, opt.NeutralChance, opt.MaxCrewmates, opt.CrewmateChance);
+        });
     }
 
-    public static void RpcSyncGhostRoleOptionDelay(GhostRoleId roleId, byte numberOfCrews, int percentage) // RoleId -> GhostRoleId
+    public static void RpcSyncGhostRoleOptionDelay(GhostRoleId roleId, byte numberOfCrews, int percentage)
     {
-        // ホストでない場合は何もしない
-        if (!AmongUsClient.Instance.AmHost) return;
-
-        // 既存のタスクがあれば遅延をリセット
-        if (DelayedSyncTasksGhost.TryGetValue(roleId, out var existingTask))
+        QueueRoleSync(DelayedSyncTasksGhost, roleId, "SyncGhostRoleOption", () =>
         {
-            existingTask.UpdateDelay(SyncDelay);
-        }
-        else
-        {
-            // 新しいタスクを作成
-            var task = new LateTask(() =>
-            {
-                var opt = GhostRoleOptions.FirstOrDefault(o => o.RoleId == roleId);
-                if (opt == null) return;
-                // 実際の同期を実行 (GhostRoleも通常のRoleOptionとして同期)
-                RpcSyncGhostRoleOption(roleId, opt.NumberOfCrews, opt.Percentage); // Change to RpcSyncGhostRoleOption
-                // タスクとペンディング変更を削除
-                DelayedSyncTasksGhost.Remove(roleId);
-            }, SyncDelay, $"SyncGhostRoleOption_{roleId}");
+            var opt = GhostRoleOptions.FirstOrDefault(o => o.RoleId == roleId);
+            if (opt == null) return;
+            RpcSyncGhostRoleOption(roleId, opt.NumberOfCrews, opt.Percentage);
+        });
+    }
 
-            // タスクを保存
-            DelayedSyncTasksGhost[roleId] = task;
+    private static void QueueRoleSync<TKey>(Dictionary<TKey, LateTask> tasks, TKey key, string name, Action send)
+        where TKey : notnull
+    {
+        if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost) return;
+        if (tasks.TryGetValue(key, out var pending))
+        {
+            pending.UpdateDelay(SyncDelay);
+            return;
         }
+
+        LateTask task = null;
+        task = new LateTask(() =>
+        {
+            // Cancel はフレーム末に反映されるため、前のロビーの処理で新しい予約を消さない。
+            if (!tasks.TryGetValue(key, out var current) || !ReferenceEquals(current, task)) return;
+            tasks.Remove(key);
+            if (AmongUsClient.Instance != null && AmongUsClient.Instance.AmHost) send();
+        }, SyncDelay, $"{name}_{key}");
+        tasks[key] = task;
     }
 
     [CustomRPC]

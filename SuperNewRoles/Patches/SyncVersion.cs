@@ -505,7 +505,7 @@ public static class SyncVersion
                 "SyncVersion.WaitLocalPlayer"
             );
             QueueSyncTask(SendSyncVersion, 5f, "SyncVersion.SendSyncVersion.Delay5");
-            RoleOptionManager.DelayedSyncTasks.Clear();
+            RoleOptionManager.CancelPendingSync();
 
         }
     }

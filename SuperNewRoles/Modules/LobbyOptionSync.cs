@@ -89,6 +89,9 @@ internal static class LobbyOptionSync
             return false;
         }
 
+        // 役職設定の遅延送信前に照合すると、正常なゲストも不一致と判定してしまう。
+        if (RoleOptionManager.HasPendingSync) return starting;
+
         RefreshRound(Fingerprint(false));
         ResendIfNeeded(now);
 
