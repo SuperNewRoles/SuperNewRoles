@@ -33,10 +33,14 @@ public static class CustomServer
 
     internal enum RegionChoice { Fallback, Tokyo, UsEast }
 
-    internal static RegionChoice ChooseRegion(double? tokyoMs, double? usEastMs)
+    // UTC+9 だけでは韓国なども含むため、端末のタイムゾーンIDで区別する。
+    internal static bool IsJapanTimeZone(string id) =>
+        id is "Tokyo Standard Time" or "Asia/Tokyo" or "Japan";
+
+    internal static RegionChoice ChooseRegion(double? tokyoMs, double? usEastMs, bool preferTokyo = false)
     {
         if (!tokyoMs.HasValue) return usEastMs.HasValue ? RegionChoice.UsEast : RegionChoice.Fallback;
-        if (!usEastMs.HasValue) return RegionChoice.Tokyo;
+        if (preferTokyo || !usEastMs.HasValue) return RegionChoice.Tokyo;
         return tokyoMs.Value - usEastMs.Value <= TokyoPreferenceMs ? RegionChoice.Tokyo : RegionChoice.UsEast;
     }
 
@@ -161,6 +165,10 @@ public static class CustomServer
         return $"https://{host}:{server.Port}/";
     }
 
+    // レート制限中は再試行しない。到達確認だけなら最初の成功で十分。
+    internal static bool ShouldStopProbing(long code, bool success, bool reachabilityOnly) =>
+        code == 429 || (reachabilityOnly && success);
+
     internal static bool NeedsAdditionalProbes(bool timedOut, List<int> successfulRtts) =>
         timedOut || (successfulRtts.Count >= 2 && successfulRtts.Max() - successfulRtts.Min() >= UnstableSpreadMs);
 
@@ -213,6 +221,8 @@ public static class CustomServer
 
         try
         {
+            if (!CanContinueSelection(serverManager)) yield break;
+            bool preferTokyo = IsJapanTimeZone(TimeZoneInfo.Local.Id);
             foreach (IRegionInfo region in regions)
             {
                 string probeUrl = BuildProbeUrl(region);
@@ -222,51 +232,26 @@ public static class CustomServer
                     continue;
                 }
 
-                Logger.Info($"HTTPS probe target: {region.Name} -> {probeUrl}", "CustomServer");
-                List<int> successfulRtts = new(HttpsProbeSampleCount + AdditionalProbeCount);
-                bool timedOut = false;
-                int sampleCount = HttpsProbeSampleCount;
-                for (int sample = 1; sample <= sampleCount; sample++)
-                {
-                    HttpsProbeResult probeResult = new();
-                    yield return CoMeasureHttpsProbeWithFallback(probeUrl, probeResult);
-                    if (selection != StartupSelection.Measuring || serverManager == null)
-                        yield break;
+                var samples = new List<int>(HttpsProbeSampleCount + AdditionalProbeCount);
+                yield return CoProbeRegion(serverManager, region, probeUrl, preferTokyo, samples);
+                if (!CanContinueSelection(serverManager)) yield break;
 
-                    timedOut |= probeResult.TimedOut;
-                    if (probeResult.Success)
-                        successfulRtts.Add(probeResult.RttMs);
-
-                    string noteText = string.IsNullOrWhiteSpace(probeResult.Note) ? string.Empty : $" note={probeResult.Note}";
-                    string errorText = string.IsNullOrWhiteSpace(probeResult.Error) ? "-" : probeResult.Error;
-                    Logger.Info(
-                        $"HTTPS sample {sample}/{sampleCount}: region={region.Name} method={probeResult.Method} code={probeResult.ResponseCode} success={probeResult.Success} rtt={probeResult.RttMs}ms error={errorText}{noteText}",
-                        "CustomServer");
-
-                    // 最初の3回が終わった時だけ追加を決める。追加分で再び失敗しても延長しない。
-                    if (sample == HttpsProbeSampleCount && NeedsAdditionalProbes(timedOut, successfulRtts))
-                    {
-                        sampleCount += AdditionalProbeCount;
-                        Logger.Info($"Adding {AdditionalProbeCount} HTTPS probes: {probeUrl} timeout={timedOut} " +
-                            $"successfulRtts=[{string.Join(", ", successfulRtts)}]ms", "CustomServer");
-                    }
-                }
-
-                double? medianLatency = GetMedianLatencyMs(successfulRtts);
-                if (!medianLatency.HasValue)
+                double? latency = GetMedianLatencyMs(samples);
+                if (!latency.HasValue)
                 {
                     Logger.Warning($"HTTPS probe failed for all samples: {region.Name} ({probeUrl})", "CustomServer");
                     continue;
                 }
 
-                if (region == SNRRegionJP) tokyoMs = medianLatency;
-                else if (region == SNRRegionUSEast) usEastMs = medianLatency;
-                Logger.Info(
-                    $"HTTPS median: region={region.Name} url={probeUrl} median={medianLatency}ms successSamples={successfulRtts.Count}/{sampleCount}",
+                if (region == SNRRegionJP) tokyoMs = latency;
+                else if (region == SNRRegionUSEast) usEastMs = latency;
+
+                Logger.Info($"HTTPS median: region={region.Name} url={probeUrl} median={latency}ms successSamples={samples.Count}",
                     "CustomServer");
+                if (preferTokyo && tokyoMs.HasValue) break;
             }
 
-            ApplyStartupSelection(serverManager, regions, reason, tokyoMs, usEastMs);
+            ApplyStartupSelection(serverManager, regions, reason, tokyoMs, usEastMs, preferTokyo);
         }
         finally
         {
@@ -274,18 +259,60 @@ public static class CustomServer
         }
     }
 
-    private static void ApplyStartupSelection(ServerManager serverManager, IRegionInfo[] regions, string reason,
-        double? tokyoMs, double? usEastMs)
+    private static bool CanContinueSelection(ServerManager serverManager)
     {
-        if (selection != StartupSelection.Measuring || serverManager == null || AmongUsClient.Instance == null ||
-            AmongUsClient.Instance.GameState != InnerNet.InnerNetClient.GameStates.NotJoined)
+        var client = AmongUsClient.Instance;
+        return selection == StartupSelection.Measuring && serverManager != null && client != null &&
+            !client.isConnecting && client.GameState == InnerNet.InnerNetClient.GameStates.NotJoined;
+    }
+
+    private static IEnumerator CoProbeRegion(ServerManager serverManager, IRegionInfo region, string probeUrl,
+        bool reachabilityOnly, List<int> successfulRtts)
+    {
+        Logger.Info($"HTTPS probe target: {region.Name} -> {probeUrl}", "CustomServer");
+        bool timedOut = false;
+        int sampleCount = HttpsProbeSampleCount;
+        for (int sample = 1; sample <= sampleCount; sample++)
+        {
+            HttpsProbeResult probeResult = new();
+            if (!CanContinueSelection(serverManager)) yield break;
+            yield return CoMeasureHttpsProbeWithFallback(serverManager, probeUrl, probeResult);
+            if (!CanContinueSelection(serverManager))
+                yield break;
+
+            timedOut |= probeResult.TimedOut;
+            if (probeResult.Success)
+                successfulRtts.Add(probeResult.RttMs);
+
+            string noteText = string.IsNullOrWhiteSpace(probeResult.Note) ? string.Empty : $" note={probeResult.Note}";
+            string errorText = string.IsNullOrWhiteSpace(probeResult.Error) ? "-" : probeResult.Error;
+            Logger.Info(
+                $"HTTPS sample {sample}/{sampleCount}: region={region.Name} method={probeResult.Method} code={probeResult.ResponseCode} success={probeResult.Success} rtt={probeResult.RttMs}ms error={errorText}{noteText}",
+                "CustomServer");
+
+            if (ShouldStopProbing(probeResult.ResponseCode, probeResult.Success, reachabilityOnly)) yield break;
+
+            // 最初の3回が終わった時だけ追加を決める。追加分で再び失敗しても延長しない。
+            if (sample == HttpsProbeSampleCount && NeedsAdditionalProbes(timedOut, successfulRtts))
+            {
+                sampleCount += AdditionalProbeCount;
+                Logger.Info($"Adding {AdditionalProbeCount} HTTPS probes: {probeUrl} timeout={timedOut} " +
+                    $"successfulRtts=[{string.Join(", ", successfulRtts)}]ms", "CustomServer");
+            }
+        }
+    }
+
+    private static void ApplyStartupSelection(ServerManager serverManager, IRegionInfo[] regions, string reason,
+        double? tokyoMs, double? usEastMs, bool preferTokyo)
+    {
+        if (!CanContinueSelection(serverManager))
             return;
 
         // 自動選択自身の SetRegion はキャンセル対象にしない。
         selection = StartupSelection.Inactive;
-        var choice = ChooseRegion(tokyoMs, usEastMs);
+        var choice = ChooseRegion(tokyoMs, usEastMs, preferTokyo);
         Logger.Info($"HTTPS selection: Tokyo={FormatLatency(tokyoMs)} USEast={FormatLatency(usEastMs)} " +
-            $"margin={TokyoPreferenceMs}ms selected={choice}", "CustomServer");
+            $"preferTokyoByTimeZone={preferTokyo} margin={TokyoPreferenceMs}ms selected={choice}", "CustomServer");
         if (choice == RegionChoice.Fallback)
             ApplyFailedLatencyFallback(serverManager, regions, reason);
         else
@@ -294,10 +321,13 @@ public static class CustomServer
 
     private static string FormatLatency(double? ms) => ms.HasValue ? $"{ms.Value}ms" : "N/A";
 
-    private static IEnumerator CoMeasureHttpsProbeWithFallback(string url, HttpsProbeResult result)
+    private static IEnumerator CoMeasureHttpsProbeWithFallback(ServerManager serverManager, string url, HttpsProbeResult result)
     {
+        if (!CanContinueSelection(serverManager)) yield break;
         yield return CoSendHttpsProbe(url, HttpHeadMethod, result);
-        if (selection != StartupSelection.Measuring || result.Success) yield break;
+        // HEAD が成功すれば、中央値を測る場合でもこのサンプルの GET は不要。
+        if (!CanContinueSelection(serverManager) ||
+            ShouldStopProbing(result.ResponseCode, result.Success, reachabilityOnly: true)) yield break;
 
         long headCode = result.ResponseCode;
         yield return CoSendHttpsProbe(url, HttpGetMethod, result);

@@ -7,6 +7,40 @@ namespace SuperNewRoles.Tests;
 public class CustomServerSelectionTests
 {
     [Theory]
+    [InlineData(200, true, true, true)]
+    [InlineData(200, true, false, false)]
+    [InlineData(405, false, true, false)]
+    [InlineData(0, false, true, false)]
+    [InlineData(429, false, true, true)]
+    [InlineData(429, false, false, true)]
+    public void StopProbing_RespectsReachabilityAndRateLimits(int code, bool success, bool reachabilityOnly, bool expected)
+    {
+        Assert.Equal(expected, CustomServer.ShouldStopProbing(code, success, reachabilityOnly));
+    }
+
+    [Theory]
+    [InlineData("Tokyo Standard Time", nameof(RegionChoice.Tokyo))]
+    [InlineData("Asia/Tokyo", nameof(RegionChoice.Tokyo))]
+    [InlineData("Japan", nameof(RegionChoice.Tokyo))]
+    [InlineData("Asia/Seoul", nameof(RegionChoice.UsEast))]
+    [InlineData("Korea Standard Time", nameof(RegionChoice.UsEast))]
+    [InlineData("UTC", nameof(RegionChoice.UsEast))]
+    [InlineData(null, nameof(RegionChoice.UsEast))]
+    public void SlowTokyo_IsPreferredOnlyForJapanTimeZone(string id, string expected)
+    {
+        bool preferTokyo = CustomServer.IsJapanTimeZone(id);
+        Assert.Equal(expected, CustomServer.ChooseRegion(400, 171, preferTokyo).ToString());
+    }
+
+    [Fact]
+    public void JapanTimeZone_StillRequiresAUsableTokyoResponse()
+    {
+        Assert.Equal(RegionChoice.Tokyo, CustomServer.ChooseRegion(400, null, true));
+        Assert.Equal(RegionChoice.UsEast, CustomServer.ChooseRegion(null, 171, true));
+        Assert.Equal(RegionChoice.Fallback, CustomServer.ChooseRegion(null, null, true));
+    }
+
+    [Theory]
     [InlineData(false, 21, 23, 21, false)]
     [InlineData(false, 119, 25, 20, false)]
     [InlineData(false, 120, 25, 20, true)]
