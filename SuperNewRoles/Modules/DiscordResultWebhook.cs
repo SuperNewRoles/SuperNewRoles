@@ -131,6 +131,8 @@ internal static class DiscordResultWebhook
         return string.Join(" → ", history.Select(id => id.Equals(default(T)) ? "−" : RoleLabel(id)));
     }
 
+    // x & (x - 1) は最下位の立っているビットを1つ消す。
+    // None（0）を除き、結果が0になる単独フラグだけを残して、複合値による記号の重複表示を防ぐ。
     private static readonly ModifierRoleId[] ModifierFlags = Enum.GetValues<ModifierRoleId>()
         .Where(id => id != ModifierRoleId.None && ((int)id & ((int)id - 1)) == 0)
         .ToArray();
