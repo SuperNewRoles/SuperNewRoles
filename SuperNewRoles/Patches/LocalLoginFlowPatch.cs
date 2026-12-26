@@ -1,3 +1,5 @@
+using System.Collections;
+using BepInEx.Unity.IL2CPP.Utils.Collections;
 using HarmonyLib;
 using InnerNet;
 using UnityEngine;
@@ -6,33 +8,24 @@ using SuperNewRoles.Modules;
 namespace SuperNewRoles.Patches;
 
 // IL2CPP の生成型名は環境ごとに異なるため、共通のプロパティ名で状態を操作する。
-internal readonly struct LoginRoutine
+internal readonly struct StoreRoutine
 {
     private readonly object instance;
-    public LoginRoutine(object instance) => this.instance = instance;
-    public System.IntPtr Pointer => ((Il2CppSystem.Object)instance).Pointer;
-    public object Get(string name) => AccessTools.Property(instance.GetType(), name).GetValue(instance);
+    public StoreRoutine(object instance) => this.instance = instance;
     public int State
     {
-        get => (int)Get("__1__state");
+        get => (int)AccessTools.Property(instance.GetType(), "__1__state").GetValue(instance);
         set => AccessTools.Property(instance.GetType(), "__1__state").SetValue(instance, value);
     }
     public void SetCurrent(Il2CppSystem.Object value) =>
         AccessTools.Property(instance.GetType(), "__2__current").SetValue(instance, value);
 }
 
-// 2026.12.2: コルーチン生成メソッドを経由しない呼び出しもあるため、実行側に適用する。
-[HarmonyCoroutinePatch(typeof(InnerNetClient), nameof(InnerNetClient.CoConnect), RequiredProperty = "mode")]
+[HarmonyPatch(typeof(InnerNetClient), nameof(InnerNetClient.Connect))]
 internal static class LocalConnectionPatch
 {
     private const float ProductIdTimeoutSeconds = 5f;
-    // 2026.12.2 の本体の状態番号。-2 のみパッチ側で使用する。
-    private const int Initial = 0;
-    private const int Connecting = 1;
-    private const int Finished = -1;
-    private const int WaitingForProductId = -2;
-    private static System.IntPtr waitingRoutine;
-    private static float deadline;
+    private static int connectionAttempt;
 
     private static bool HasProductId()
     {
@@ -41,71 +34,50 @@ internal static class LocalConnectionPatch
         return id != null && id.IsValid();
     }
 
-    public static bool Prefix(object __instance, ref bool __result)
+    private static bool Prefix(InnerNetClient __instance, MatchMakerModes mode, string matchmakerToken)
     {
-        var routine = new LoginRoutine(__instance);
-        if (routine.State == Initial && (InnerNetClient)routine.Get("__4__this") == AmongUsClient.Instance)
-        {
-            // 同じモードで再試行した場合も前の待機を無効化する。
-            waitingRoutine = System.IntPtr.Zero;
-            return true;
-        }
-        if (routine.State != WaitingForProductId) return true;
+        if (__instance != AmongUsClient.Instance) return true;
 
-        __result = AdvanceProductIdWait(routine);
+        // 同じモードでの再試行やオンライン接続でも古い待機を無効化する。
+        int attempt = ++connectionAttempt;
+        if (__instance.NetworkMode != NetworkModes.LocalGame || HasProductId()) return true;
+
+        // 本体の WaitForConnectionOrFail が Connect 直後に終了しないようにする。
+        if (__instance.mode != MatchMakerModes.None)
+            __instance.DisconnectInternal(DisconnectReasons.NewConnection, null);
+        __instance.isConnecting = true;
+        __instance.StartCoroutine(WaitForProductId(__instance, mode, matchmakerToken, attempt).WrapToIl2Cpp());
         return false;
     }
 
-    // 戻り値は MoveNext の継続可否。古い待機から新しい接続の状態を変更しない。
-    private static bool AdvanceProductIdWait(LoginRoutine routine)
+    private static IEnumerator WaitForProductId(InnerNetClient client, MatchMakerModes mode, string token, int attempt)
     {
-        if (waitingRoutine != routine.Pointer) return false;
-        var client = (InnerNetClient)routine.Get("__4__this");
-        if (ApplicationQuitObserver.IsQuitting || client == null || client != AmongUsClient.Instance ||
-            !client.isConnecting || client.NetworkMode != NetworkModes.LocalGame || !client.mode.Equals(routine.Get("mode")))
-        {
-            EndWait(routine);
-            return false;
-        }
-
-        if (HasProductId())
-        {
-            // 最初の yield で保留した CoConnect(token) だけを再生成する。
-            waitingRoutine = System.IntPtr.Zero;
-            routine.SetCurrent(client.CoConnect((string)routine.Get("matchmakerToken")).Cast<Il2CppSystem.Object>());
-            routine.State = Connecting;
-            Logger.Info("[LocalLogin] Product ID ready; resuming local connection.");
-            return true;
-        }
-        if (Time.realtimeSinceStartup < deadline) return true;
-
-        EndWait(routine);
-        Logger.Warning("[LocalLogin] Timed out waiting for product ID.");
-        client.HandleDisconnect(DisconnectReasons.NotAuthorized, null);
-        return false;
-    }
-
-    private static void EndWait(LoginRoutine routine)
-    {
-        waitingRoutine = System.IntPtr.Zero;
-        routine.State = Finished;
-    }
-
-    public static void Postfix(object __instance, bool __result)
-    {
-        var routine = new LoginRoutine(__instance);
-        // 最初の MoveNext で本体が mode と isConnecting を設定する。
-        // 子コルーチンが ProductUserId を読む前に、ID 未発行の場合だけ待つ。
-        if (!__result || routine.State != Connecting) return;
-        var client = (InnerNetClient)routine.Get("__4__this");
-        if (client == null || client != AmongUsClient.Instance ||
-            client.NetworkMode != NetworkModes.LocalGame || HasProductId()) return;
-
-        waitingRoutine = routine.Pointer;
-        deadline = Time.realtimeSinceStartup + ProductIdTimeoutSeconds;
-        routine.SetCurrent(null);
-        routine.State = WaitingForProductId;
         Logger.Info("[LocalLogin] Waiting for product ID before local connection.");
+        float deadline = Time.realtimeSinceStartup + ProductIdTimeoutSeconds;
+        while (attempt == connectionAttempt && client != null && client.isConnecting)
+        {
+            if (ApplicationQuitObserver.IsQuitting || client != AmongUsClient.Instance ||
+                client.NetworkMode != NetworkModes.LocalGame || client.mode != MatchMakerModes.None)
+            {
+                if (client.mode == MatchMakerModes.None) client.isConnecting = false;
+                yield break;
+            }
+
+            if (HasProductId())
+            {
+                // Connect 本体と同じ呼び出し。Connect に付く他のパッチは二重実行しない。
+                Logger.Info("[LocalLogin] Product ID ready; resuming local connection.");
+                client.StartCoroutine(client.CoConnect(mode, token));
+                yield break;
+            }
+            if (Time.realtimeSinceStartup >= deadline)
+            {
+                Logger.Warning("[LocalLogin] Timed out waiting for product ID.");
+                client.HandleDisconnect(DisconnectReasons.NotAuthorized, null);
+                yield break;
+            }
+            yield return null;
+        }
     }
 }
 
@@ -149,7 +121,7 @@ internal static class LocalLoginFlowPatch
     {
         public static bool Prefix(object __instance, ref bool __result)
         {
-            var routine = new LoginRoutine(__instance);
+            var routine = new StoreRoutine(__instance);
             int state = routine.State;
             if (state is not (StoreInitial or WaitingForStoreData) || !IsLocalGame()) return true;
             if (ApplicationQuitObserver.IsQuitting)
