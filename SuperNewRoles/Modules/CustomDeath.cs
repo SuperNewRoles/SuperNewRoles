@@ -22,11 +22,38 @@ public static class CustomDeathExtensions
     {
         CustomDeath(target, deathType, source);
     }
-    public static void CustomDeath(this ExPlayerControl player, CustomDeathType deathType, ExPlayerControl source = null, bool suppressKillAnimation = false)
+    [CustomRPC(HostOnly = true)]
+    internal static void RpcKillWiseMan(ExPlayerControl source, ExPlayerControl target, int guardId)
+    {
+        if (source?.Player == null || target?.Player == null) return;
+        LogDeath(target, CustomDeathType.Kill, source);
+        ResolveNormalKill(source, target, guardId);
+    }
+
+    private static void ResolveNormalKill(ExPlayerControl source, ExPlayerControl target, int? guardId = null)
+    {
+        if (source == null) throw new ArgumentNullException(nameof(source));
+        var attempt = new TryKillEventData(source, target, true, CustomDeathType.Kill) { HostWiseManGuardId = guardId };
+        TryKillEvent.Dispatch(attempt);
+        if (!attempt.RefSuccess || attempt.RefTarget?.Player == null) return;
+        target = attempt.RefTarget;
+        var flags = GetNormalKillResultFlags(source, target);
+        source.Player.MurderPlayer(target.Player, flags);
+        if (!flags.HasFlag(MurderResultFlags.Succeeded)) return;
+        FinalStatusManager.SetFinalStatus(target, FinalStatus.Kill);
+        MurderDataManager.AddMurderData(source, target);
+    }
+
+    private static void LogDeath(ExPlayerControl player, CustomDeathType deathType, ExPlayerControl source)
     {
         string sourceName = source?.Player?.Data?.PlayerName ?? "NoPlayer";
         string sourceRoleStr = source != null ? source.Role.ToString() : "NoRole";
         Logger.Info($"[Death] {deathType}: {player.PlayerId}:{player.Player.Data.PlayerName}({player.Role}) killed by {source?.PlayerId ?? -1}:{sourceName}({sourceRoleStr})", "SNR.GameState");
+    }
+
+    public static void CustomDeath(this ExPlayerControl player, CustomDeathType deathType, ExPlayerControl source = null, bool suppressKillAnimation = false)
+    {
+        LogDeath(player, deathType, source);
         switch (deathType)
         {
             case CustomDeathType.Exile:
@@ -51,16 +78,7 @@ public static class CustomDeathExtensions
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.Revange);
                 break;
             case CustomDeathType.Kill:
-                if (source == null)
-                    throw new Exception("Source is null");
-                if (!TryKillEvent.Invoke(source, ref player, deathType).RefSuccess)
-                    break;
-                MurderResultFlags resultFlags = GetNormalKillResultFlags(source, player);
-                source.Player.MurderPlayer(player.Player, resultFlags);
-                if (!resultFlags.HasFlag(MurderResultFlags.Succeeded))
-                    break;
-                FinalStatusManager.SetFinalStatus(player, FinalStatus.Kill);
-                MurderDataManager.AddMurderData(source, player);
+                ResolveNormalKill(source, player);
                 break;
             case CustomDeathType.KillWithoutKillAnimation:
                 if (source == null)

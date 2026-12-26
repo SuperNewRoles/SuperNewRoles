@@ -4,6 +4,7 @@ using HarmonyLib;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Modules.Events.Bases;
 using SuperNewRoles.Mode;
+using SuperNewRoles.Roles.Ability;
 using UnityEngine;
 
 namespace SuperNewRoles.Events.PCEvents;
@@ -27,6 +28,8 @@ public class TryKillEventData : IEventData
     public CustomDeathType DeathType { get; }
     public ExPlayerControl RefTarget { get; set; }
     public bool RefSuccess { get; set; }
+    // null は従来のローカル判定、0 は反撃なし、正数はホストが消費したシールドの発動番号。
+    internal int? HostWiseManGuardId { get; init; }
 
     public TryKillEventData(ExPlayerControl killer, ExPlayerControl target, bool success, CustomDeathType deathType)
     {
@@ -51,11 +54,19 @@ public class TryKillEvent : EventTargetBase<TryKillEvent, TryKillEventData>
     public static TryKillEventData Invoke(ExPlayerControl killer, ref ExPlayerControl target, CustomDeathType deathType)
     {
         var data = new TryKillEventData(killer, target, true, deathType);
-        Instance.Awake(data);
-        if (data.RefSuccess)
-            FinalizeTryKillEvent.Instance.Awake(data);
+        Dispatch(data);
         target = data.RefTarget;
         return data;
+    }
+
+    internal static void Dispatch(TryKillEventData data)
+    {
+        Instance.Awake(data);
+        // 防御確定後に受信側で役職が外れていても、死亡処理やキル確定イベントに進めない。
+        if (data.HostWiseManGuardId is > 0)
+            data.RefSuccess = false;
+        if (data.RefSuccess)
+            FinalizeTryKillEvent.Instance.Awake(data);
     }
 }
 
@@ -74,6 +85,15 @@ public static class TryKillPatch
         }
         if (!didSucceed)
             return true;
+        // バニラの通常キルはホストの CheckMurder から来る。シールドの発動・解除と
+        // キルの到着順が端末ごとに異なっても、全員が同じ判定を使う。
+        ExPlayerControl victim = target;
+        if (AmongUsClient.Instance.AmHost && __instance != target &&
+            victim?.GetAbility<WiseManAbility>() is { } wiseMan)
+        {
+            CustomDeathExtensions.RpcKillWiseMan(__instance, victim, wiseMan.AvailableGuardId);
+            return false;
+        }
         CustomDeathExtensions.RpcCustomDeath(source: __instance, target: target, deathType: CustomDeathType.Kill);
         return false;
     }

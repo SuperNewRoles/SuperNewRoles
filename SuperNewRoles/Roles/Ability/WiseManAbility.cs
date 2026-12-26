@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using SuperNewRoles.Events;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Modules.Events;
 using SuperNewRoles.Roles.Ability.CustomButton;
@@ -32,6 +33,9 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
     public bool Active { get; private set; }
     private Vector3 position;
     public bool Guarded { get; set; }
+    private int _activationId;
+    private int _lastGuardedId;
+    internal int AvailableGuardId => Active && !Guarded ? _activationId : 0;
 
     public WiseManAbility(float coolDown, float duration, bool enableWalk)
     {
@@ -46,37 +50,36 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
         SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
         SubscribeWithAbility(PlayerPhysicsFixedUpdateEvent.Instance, PhysicsUpdate);
         SubscribeWithAbility(DieEvent.Instance, OnDie);
+        SubscribeWithAbility(MeetingStartEvent.Instance, _ => ClearShield(restoreMovement: false));
     }
     public override void DetachToAlls()
     {
         base.DetachToAlls();
-        Active = false;
+        ClearShield();
     }
 
     private void OnDie(DieEventData data)
     {
-        if (data.player != Player) return;
-        if (!Active) return;
-        Active = false;
-        if (!data.player.AmOwner) return;
-        data.player.moveable = true;
-        SetCameraLock(false);
+        if (data.player == Player) ClearShield();
     }
 
-    public override void DetachToLocalPlayer()
+    private void ClearShield(bool restoreMovement = true)
     {
-        base.DetachToLocalPlayer();
-        if (Active)
+        if (Active && Player?.Player != null && Player.AmOwner)
         {
-            Player.Player.moveable = true;
+            if (restoreMovement) Player.Player.moveable = true;
             SetCameraLock(false);
         }
+        Active = false;
+        Guarded = false;
+        isEffectActive = false;
     }
 
     public override void OnClick()
     {
+        if (Player.IsDead() || MeetingHud.Instance != null) return;
         RpcSetWiseManStatus(true, Player.transform.position);
-        SetCameraLock(true);
+        if (Active) SetCameraLock(true);
     }
 
     private static void SetCameraLock(bool locked)
@@ -88,22 +91,20 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
 
     private void OnTryKill(TryKillEventData data)
     {
-        if (!data.RefSuccess || Guarded) return;
-        if (data.RefTarget != Player) return;
-        if (data.Killer == data.RefTarget) return;
-        if (!Active) return;
+        if (!data.RefSuccess || data.RefTarget != Player || data.Killer == Player) return;
+        int guardId = data.HostWiseManGuardId ?? AvailableGuardId;
+        if (guardId == 0) return;
         data.RefSuccess = false;
-        Guarded = true;
+        // 発動通知より先に防御結果が届いても記録し、過去の結果で次の盾を消費しない。
+        if (guardId <= _lastGuardedId) return;
+        _lastGuardedId = guardId;
+        if (guardId == _activationId && Active)
+            Guarded = true;
 
         // 波動砲自体は専用の反射処理に任せる。波動砲持ちの通常キルには反撃する。
-        if (data.DeathType is not (CustomDeathType.WaveCannon or CustomDeathType.WaveCannonSanta))
-        {
-            // 反撃キルはホストのみがRPC送信し、クライアント間の死亡表示ズレを防ぐ
-            if (AmongUsClient.Instance.AmHost && data.Killer != null && data.Killer.IsAlive())
-            {
-                data.Killer.RpcCustomDeath(CustomDeathType.Suicide);
-            }
-        }
+        if (data.DeathType is CustomDeathType.WaveCannon or CustomDeathType.WaveCannonSanta) return;
+        if (AmongUsClient.Instance.AmHost && data.Killer?.IsAlive() == true)
+            data.Killer.RpcCustomDeath(CustomDeathType.Suicide);
     }
 
     public override bool CheckIsAvailable()
@@ -114,9 +115,15 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
     [CustomRPC]
     public void RpcSetWiseManStatus(bool isActive, Vector3 position)
     {
+        // 同じ発信元の Reliable RPC は順番に届く。無視する発動も番号だけは進める。
+        if (isActive)
+        {
+            _activationId++;
+            if (Player.IsDead() || MeetingHud.Instance != null) return;
+        }
         Active = isActive;
         this.position = position;
-        Guarded = false;
+        Guarded = isActive && _lastGuardedId >= _activationId;
     }
 
     private void PhysicsUpdate(PlayerPhysicsFixedUpdateEventData data)
