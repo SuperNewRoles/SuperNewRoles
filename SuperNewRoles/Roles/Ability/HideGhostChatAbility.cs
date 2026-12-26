@@ -1,6 +1,8 @@
 using System;
 using HarmonyLib;
+using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Modules;
+using SuperNewRoles.Roles.Impostor;
 
 namespace SuperNewRoles.Roles.Ability;
 
@@ -17,25 +19,33 @@ internal sealed class HideGhostChatAbility : AbilityBase
     internal static bool IsOtherGhostMessage(byte receiver, bool receiverDead, byte sender, bool senderDead) =>
         receiverDead && senderDead && receiver != sender;
 
+    private static bool ShouldHideChat(ExPlayerControl receiver)
+    {
+        if (OrpheusMainAbility.ShouldHideGhostChatFor(receiver.PlayerId)) return true;
+
+        var restrictions = receiver.GetAbilities<HideGhostChatAbility>();
+        for (int i = 0; i < restrictions.Count; i++)
+        {
+            if (restrictions[i].isActive()) return true;
+        }
+        return false;
+    }
+
     [HarmonyPatch(typeof(ChatController), nameof(ChatController.AddChat))]
     private static class AddChatPatch
     {
         private static bool Prefix(PlayerControl sourcePlayer)
         {
-            if (AmongUsClient.Instance.GameState != InnerNet.InnerNetClient.GameStates.Started ||
-                ExPlayerControl.LocalPlayer == null || !sourcePlayer)
+            if (!GameSettingOptions.HideGhostChatWhileRevivable || !AmongUsClient.Instance ||
+                AmongUsClient.Instance.GameState != InnerNet.InnerNetClient.GameStates.Started || !sourcePlayer)
                 return true;
 
-            if (!IsOtherGhostMessage(ExPlayerControl.LocalPlayer.PlayerId, ExPlayerControl.LocalPlayer.IsDead(),
+            var receiver = ExPlayerControl.LocalPlayer;
+            if (receiver == null || !IsOtherGhostMessage(receiver.PlayerId, receiver.IsDead(),
                 sourcePlayer.PlayerId, sourcePlayer.Data?.IsDead == true))
                 return true;
 
-            var restrictions = ExPlayerControl.LocalPlayer.GetAbilities<HideGhostChatAbility>();
-            for (int i = 0; i < restrictions.Count; i++)
-            {
-                if (restrictions[i].isActive()) return false;
-            }
-            return true;
+            return !ShouldHideChat(receiver);
         }
     }
 }

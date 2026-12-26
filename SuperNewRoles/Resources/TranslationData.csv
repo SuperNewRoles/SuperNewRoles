@@ -155,6 +155,7 @@ ReduceRoleAssignmentBias,役職選出の偏りを軽減する,Reduce Perceived R
 DisableTaskWin,タスク勝利を無効にする,Disable task victory,禁用任务胜利,禁用任務勝利
 DisableHijackTaskWin,第三陣営のタスク勝利横取りを無効にする,Disable hijack task victory by third party,禁用中立阵营抢夺任务胜利,禁用中立陣營搶奪任務勝利
 HideGhostRoles,死亡時に他クルーの役職を表示しない,Hide Crew Roles on Death,死亡时隐藏船员职业,死亡時隱藏船員職業
+HideGhostChatWhileRevivable,復活可能な間は霊界チャットを非表示にする,Hide ghost chat while revival is possible,可复活时隐藏幽灵聊天,可復活時隱藏幽靈聊天
 ShowGhostRolesToImpostor,インポスターにのみ表示する,Only visible to impostors,仅显示给伪装者,僅顯示給偽裝者
 HideRolesFromGhostRolePlayers,幽霊役職のプレイヤーに他プレイヤーの役職を表示しない,Hide other players' roles from players with ghost roles,对拥有幽灵职业的玩家隐藏其他玩家的职业,對擁有幽靈職業的玩家隱藏其他玩家的職業
 GhostVoteDisplay,死亡時の投票表示,Ghost vote display,鬼魂无视匿名投票,鬼魂無視匿名投票
@@ -1904,7 +1905,6 @@ Corridor,通路,Corridor,通道,通道
 Unknown,不明,Unknown,未知,未知
 
 # NiceRedRidingHood
-NiceRedRidingHoodHideGhostChat,復活可能な間は霊界チャットを非表示にする,Hide ghost chat while revival is possible,可复活时隐藏幽灵聊天,可復活時隱藏幽靈聊天
 NiceRedRidingHoodCount,最大生き返り回数,Maximum number of revives,小红帽最大可复活次数,小紅帽最大可復活次數
 NiceRedRidingHoodIsKillerDeathRevive,キル者がタスクターンに死亡した場合でも復活する,Resurrects even if the killers die in the task turn,若凶手在行动阶段死亡小红帽依然可以复活,若凶手在行動階段死亡小紅帽依然可以復活
 

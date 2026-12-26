@@ -4,6 +4,7 @@ using SuperNewRoles.Modules;
 using SuperNewRoles.Roles;
 using SuperNewRoles.Roles.Ability;
 using SuperNewRoles.Roles.CrewMate;
+using SuperNewRoles.Roles.Impostor;
 using SuperNewRoles.Roles.Neutral;
 using Xunit;
 
@@ -11,6 +12,32 @@ namespace SuperNewRoles.Tests;
 
 public class RoleOptionBehaviorTests
 {
+    [Fact]
+    public void Orpheus_ChatRestrictionFollowsDeathSyncAndExpiry()
+    {
+        var chat = new OrpheusMainAbility.ReviveChatState();
+        chat.AwaitSync(1);
+        chat.ShouldHide(1, false, true).Should().BeTrue();
+        chat.ShouldHide(2, false, true).Should().BeFalse();
+        chat.Sync(1, true);
+        chat.ShouldHide(1, true, true).Should().BeTrue();
+        chat.ShouldHide(1, true, false).Should().BeFalse();
+        chat.Sync(1, false);
+        chat.ShouldHide(1, false, true).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Orpheus_ReservedRevivalKeepsChatHiddenUntilCancelledOrRevived()
+    {
+        var chat = new OrpheusMainAbility.ReviveChatState();
+        chat.Reserve(1);
+        chat.Sync(2, false);
+        chat.EndSyncWait();
+        chat.ShouldHide(1, true, false).Should().BeTrue();
+        chat.Sync(1, false);
+        chat.ShouldHide(1, false, true).Should().BeFalse();
+    }
+
     [Theory]
     [InlineData(7, 3, true)]
     [InlineData(3, 7, true)]
