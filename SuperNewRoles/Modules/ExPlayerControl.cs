@@ -685,6 +685,49 @@ public class ExPlayerControl
         }
         return false;
     }
+    // レヴェナント化で外される通常役職だけを保持し、忘却者の通常の交換と同様に親能力を再利用する。
+    internal sealed class AmnesiacRoleState
+    {
+        private readonly RoleId role;
+        private readonly IRoleBase savedRoleBase;
+        private readonly RoleTypes vanillaRole;
+        private readonly List<AbilityBase> parents;
+        private readonly byte[] tasks;
+        private readonly uint[] completed;
+        private bool inherited;
+
+        internal AmnesiacRoleState(ExPlayerControl source, List<byte> tasks, List<uint> completed)
+        {
+            role = source.Role;
+            savedRoleBase = source.roleBase;
+            vanillaRole = MoiraMeetingAbility.GetAliveRole(source);
+            CollectRoleAbilitiesForSwap(source, out parents, out _);
+            this.tasks = tasks.ToArray();
+            this.completed = completed.ToArray();
+        }
+
+        internal void Apply(ExPlayerControl player)
+        {
+            if (inherited || player.Role != RoleId.Amnesiac || player.IsDead()) return;
+            inherited = true;
+            // SetRole は能力の使用回数を初期化し、カスタムタスクを再配布するため使わない。
+            player.DetachOldRole(player.Role);
+            if (player.AmOwner) SuperTrophyManager.DetachTrophy(player.Role);
+            AddRoleHistory(player.RoleHistory, player.Role, role);
+            player.Role = role;
+            player.roleBase = savedRoleBase;
+            ReattachRoleParentsForSwap(parents, player);
+            if (player.AmOwner) SuperTrophyManager.RegisterTrophy(role);
+            if (player.Data.Role.Role != vanillaRole)
+                RoleManager.Instance.SetRole(player.Player, vanillaRole);
+            player.Data.RoleWhenAlive = new Il2CppSystem.Nullable<RoleTypes>(vanillaRole);
+            player.Data.SetTasks(tasks);
+            foreach (var id in completed)
+                player.Player.CompleteTask(id);
+            NameText.UpdateNameInfo(player);
+        }
+    }
+
     // 切断後は PlayerControl にアクセスできないため、交換可能な役職状態だけを退避する。
     internal sealed class MoiraRoleState
     {

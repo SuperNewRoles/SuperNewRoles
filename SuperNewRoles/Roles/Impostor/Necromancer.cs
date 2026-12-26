@@ -78,13 +78,65 @@ public class NecromancerCurseButtonAbility : TargetCustomButtonBase, IAbilityCou
 
     public override void OnClick()
     {
+        var target = Target;
+        if (!HasCount || !CanAssign(target)) return;
+        var (tasks, completed) = CaptureTasks(target);
+        if (!IsValidTaskSnapshot(tasks, completed)) return;
         this.UseAbilityCount();
-        RpcAssignRevenant(Target);
+        RpcAssignRevenantWithTasks(target, tasks, completed);
     }
 
+    private static bool CanAssign(ExPlayerControl player) =>
+        player?.Player != null && player.Data?.Role != null && player.Data.IsDead &&
+        !player.Data.Disconnected && player.GhostRole != GhostRoleId.Revenant;
+
+    private static (List<byte> Tasks, List<uint> Completed) CaptureTasks(ExPlayerControl player)
+    {
+        var tasks = new List<byte>();
+        var completed = new List<uint>();
+        // ゲストの Data.Tasks は TypeId が全て 0 の場合がある。通常の忘却者と同じ実タスクを参照する。
+        foreach (var task in player.Player.myTasks)
+        {
+            if (task == null || task.TryCast<NormalPlayerTask>() == null) continue;
+            // SetTasks は配列の添字を新しいタスク ID にする。
+            if (task.IsComplete) completed.Add((uint)tasks.Count);
+            tasks.Add((byte)task.Index);
+        }
+        return (tasks, completed);
+    }
+
+    // 旧RPCの受信経路を残す。新規の付与では再配布前の同じタスク情報を全端末に送る。
     [CustomRPC]
     public static void RpcAssignRevenant(ExPlayerControl player)
     {
+        if (!CanAssign(player)) return;
+        var (tasks, completed) = CaptureTasks(player);
+        AssignRevenant(player, tasks, completed);
+    }
+
+    [CustomRPC]
+    private void RpcAssignRevenantWithTasks(ExPlayerControl player, List<byte> tasks, List<uint> completed)
+    {
+        if (!CanAssign(player) || !IsValidTaskSnapshot(tasks, completed)) return;
+        AssignRevenant(player, tasks, completed);
+    }
+
+    private static bool IsValidTaskSnapshot(List<byte> tasks, List<uint> completed)
+    {
+        if (tasks == null || completed == null || completed.Count > tasks.Count) return false;
+        var ship = ShipStatus.Instance;
+        if (ship == null || tasks.Any(id => ship.GetTaskById(id) == null)) return false;
+        for (int i = 0; i < completed.Count; i++)
+        {
+            if (completed[i] >= tasks.Count || (i > 0 && completed[i] <= completed[i - 1])) return false;
+        }
+        return true;
+    }
+
+    private static void AssignRevenant(ExPlayerControl player, List<byte> tasks, List<uint> completed)
+    {
+        // 通常役職の解除とレヴェナント用タスクの再配布より前に記録する。
+        var original = new ExPlayerControl.AmnesiacRoleState(player, tasks, completed);
         RevenantAbility.ClearHauntedStatus(player);
 
         // SetGhostRole handles the haunt menu before the ability button is hidden.
@@ -94,6 +146,8 @@ public class NecromancerCurseButtonAbility : TargetCustomButtonBase, IAbilityCou
         bool isImpostorTeam = player.IsImpostor();
         player.SetRole(isImpostorTeam ? RoleId.Impostor : RoleId.Crewmate);
         player.SetGhostRole(GhostRoleId.Revenant);
+        if (player.TryGetAbility<RevenantAbility>(out var revenant))
+            revenant.OriginalInheritance = original;
         RoleManager.Instance.SetRole(player, isImpostorTeam ? RoleTypes.ImpostorGhost : RoleTypes.CrewmateGhost);
         NameText.UpdateNameInfo(player);
     }
