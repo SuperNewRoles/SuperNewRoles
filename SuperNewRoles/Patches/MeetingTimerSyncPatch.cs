@@ -89,7 +89,7 @@ public static class MeetingTimerSyncPatch
     internal static int NextCountdownSecond(int lastSecond, float before, float after, int minimumSeconds)
     {
         int displayed = System.Math.Clamp((int)System.MathF.Ceiling(after), 0, CountdownStart);
-        // 延長時はホストが整数秒の保障時間をそのまま送信する。通常の同期ずれでは巻き戻さない。
+        // 延長時はホストが整数秒の保証時間をそのまま送信する。通常の同期ずれでは巻き戻さない。
         if (minimumSeconds > 0 && after == minimumSeconds && System.MathF.Ceiling(before) < after)
             return displayed;
 
@@ -97,16 +97,45 @@ public static class MeetingTimerSyncPatch
         return System.Math.Min(lastSecond, displayed);
     }
 
-    internal static void OnGuesserVotesCleared(MeetingHud meetingHud, int minimumSeconds)
+    internal static void ResetVotesAfterShot(byte? victimId, byte? deadShooterId = null)
     {
-        if (!IsVotingPhase(meetingHud.state) || !TryGetMeetingDuration(out float duration))
+        var hud = MeetingHud.Instance;
+        if (hud == null || !IsVotingPhase(hud.state) || (victimId == null && deadShooterId == null))
             return;
 
-        bool extend = AmongUsClient.Instance.AmHost && minimumSeconds > 0 &&
-            duration - meetingHud.discussionTimer < minimumSeconds;
-        float timer = extend ? duration - minimumSeconds : meetingHud.discussionTimer;
+        foreach (PlayerVoteArea area in hud.playerStates)
+        {
+            if (area.PlayerId == victimId || area.PlayerId == deadShooterId)
+            {
+                area.SetDead(true);
+                area.Overlay.gameObject.SetActive(true);
+            }
+            area.UnsetVote();
+        }
+        hud.ClearVote(PlayerControl.LocalPlayer.PlayerId, true);
+
+        // 相討ちでも射撃1回につき、投票終了の判定前に一度だけ残り時間を補う。
+        bool isHost = AmongUsClient.Instance.AmHost;
+        ApplyMinimumMeetingTime(hud, isHost);
+        if (isHost)
+            hud.CheckForEndVoting();
+    }
+
+    internal static float TimerAfterShot(float timer, float duration, int minimumSeconds, bool isHost)
+    {
+        if (!isHost || minimumSeconds <= 0) return timer;
+        return System.MathF.Min(timer, duration - minimumSeconds);
+    }
+
+    private static void ApplyMinimumMeetingTime(MeetingHud meetingHud, bool isHost)
+    {
+        if (!TryGetMeetingDuration(out float duration))
+            return;
+
+        int minimumSeconds = GameSettingOptions.GuesserMinimumMeetingTime;
+        float timer = TimerAfterShot(meetingHud.discussionTimer, duration, minimumSeconds, isHost);
         AlignCountdown(meetingHud, duration, timer, minimumSeconds);
-        if (!extend) return;
+        if (timer == meetingHud.discussionTimer) return;
 
         meetingHud.discussionTimer = timer;
         syncTimer = SyncInterval;

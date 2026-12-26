@@ -6,6 +6,20 @@ namespace SuperNewRoles.Tests;
 public class MeetingCountdownTests
 {
     [Theory]
+    [InlineData(30f, 15, true, 30f)]
+    [InlineData(15f, 15, true, 15f)]
+    [InlineData(14.75f, 15, true, 15f)]
+    [InlineData(5f, 15, true, 15f)]
+    [InlineData(5f, 0, true, 5f)]
+    [InlineData(5f, 15, false, 5f)]
+    public void ShotGuaranteesRemainingTimeOnlyOnHost(float remaining, int minimum, bool isHost, float expected)
+    {
+        const float duration = 120f;
+        float timer = MeetingTimerSyncPatch.TimerAfterShot(duration - remaining, duration, minimum, isHost);
+        Assert.Equal(expected, duration - timer);
+    }
+
+    [Theory]
     [InlineData(2, 2.8f, 15f, 15, 10)]
     [InlineData(2, 2.8f, 10f, 10, 10)]
     [InlineData(2, 2.8f, 5f, 5, 5)]
