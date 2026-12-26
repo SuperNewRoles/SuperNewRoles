@@ -96,7 +96,8 @@ public abstract class CustomButtonBase : AbilityBase
         // ジップラインも移動開始・終了時に inMovingPlat を更新する。
         // playerIdHands には降りた後もエントリが残るため、移動中の判定には使わない。
         bool isTraversing = player.onLadder || player.inMovingPlat;
-        return isTraversing ? GameSettingOptions.DecreaseAbilityCooldownDuringTraversal : player.moveable;
+        if (isTraversing) return GameSettingOptions.DecreaseAbilityCooldownDuringTraversal;
+        return player.moveable && !HawkAbility.IsMovementBlocked(player);
     }
 
     private static KeyCode GetKeyCode(KeyType keyType)

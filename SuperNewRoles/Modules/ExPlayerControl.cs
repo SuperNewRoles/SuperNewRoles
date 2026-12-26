@@ -49,7 +49,7 @@ public class ExPlayerControl
     public PlayerPhysics MyPhysics => Player?.MyPhysics;
     public CustomNetworkTransform NetTransform => Player?.NetTransform;
     public CosmeticsLayer cosmetics => Player?.cosmetics;
-    public bool moveable => Player?.moveable ?? false;
+    public bool moveable => Player != null && Player.moveable && !HawkAbility.IsMovementBlocked(Player);
     public Vector2 GetTruePosition() => Player?.GetTruePosition() ?? Vector2.zero;
     public float MaxReportDistance => Player?.MaxReportDistance ?? 1f;
     public Transform transform => Player?.transform;

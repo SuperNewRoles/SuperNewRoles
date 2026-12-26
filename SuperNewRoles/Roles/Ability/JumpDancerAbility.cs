@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Hazel;
 using SuperNewRoles.Events;
 using SuperNewRoles.Modules;
@@ -121,8 +120,8 @@ public class JumpDancerAbility : CustomButtonBase, IAbilityCount
             if (data.Value > 0.9f || player.Player.inMovingPlat || player.Player.onLadder)
             {
                 player.transform.localScale = new(0.7f, 0.7f, 1);
-                if (!HasActiveMovementBlock(player))
-                    player.Player.moveable = true;
+                // ホーク中の移動制限は CanMove 側で継続する。
+                player.Player.moveable = true;
                 if (player.IsAlive()) player.Player.Collider.enabled = true;
 
                 // 削除対象をリストに追加
@@ -166,12 +165,6 @@ public class JumpDancerAbility : CustomButtonBase, IAbilityCount
             }
         }
     }
-
-    private static bool HasActiveMovementBlock(ExPlayerControl player)
-    {
-        return player.GetAbilities<HawkAbility>().Any(ability => ability.BlocksMovement);
-    }
-
 
     public override void AttachToAlls()
     {
