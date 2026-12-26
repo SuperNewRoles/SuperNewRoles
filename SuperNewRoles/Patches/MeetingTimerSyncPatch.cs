@@ -54,7 +54,11 @@ public static class MeetingTimerSyncPatch
             return;
 
         MeetingHud meetingHud = MeetingHud.Instance;
-        if (meetingHud == null || meetingCount != MeetingStartEvent.MeetingCount || !CanApplyState(meetingHud.state, hostState))
+        var action = meetingHud == null || meetingCount != MeetingStartEvent.MeetingCount
+            ? TimerSyncAction.Invalid
+            : GetSyncAction(meetingHud.state, hostState);
+        if (action == TimerSyncAction.IgnoreTransition) return;
+        if (action == TimerSyncAction.Invalid)
         {
             Logger.Error("Received invalid meeting timer sync RPC");
             Logger.Error($"MeetingCount: {meetingCount}, HostState: {hostState}, LocalState: {meetingHud?.state}");
@@ -147,18 +151,19 @@ public static class MeetingTimerSyncPatch
         return IsVotingPhase(state) || state == MeetingHud.MeetingStates.Results;
     }
 
-    private static bool CanApplyState(MeetingHud.MeetingStates localState, MeetingHud.MeetingStates hostState)
+    internal enum TimerSyncAction { Apply, IgnoreTransition, Invalid }
+
+    internal static TimerSyncAction GetSyncAction(MeetingHud.MeetingStates localState, MeetingHud.MeetingStates hostState)
     {
-        if (!CanSendState(hostState))
-            return false;
+        if (localState == MeetingHud.MeetingStates.Animating && IsVotingPhase(hostState))
+            return TimerSyncAction.Apply;
+        if (!CanSendState(localState) || !CanSendState(hostState))
+            return TimerSyncAction.Invalid;
 
-        if (localState == MeetingHud.MeetingStates.Animating)
-            return IsVotingPhase(hostState);
-
-        if (hostState == MeetingHud.MeetingStates.Results)
-            return localState == MeetingHud.MeetingStates.Results;
-
-        return IsVotingPhase(localState);
+        // 定期同期が投票結果の通知と前後しても、別のフェーズの時計は適用しない。
+        return IsVotingPhase(localState) == IsVotingPhase(hostState)
+            ? TimerSyncAction.Apply
+            : TimerSyncAction.IgnoreTransition;
     }
 
     private static bool IsVotingPhase(MeetingHud.MeetingStates state)

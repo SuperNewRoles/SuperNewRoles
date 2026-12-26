@@ -1,10 +1,30 @@
 using SuperNewRoles.Patches;
 using Xunit;
+using State = MeetingHud.MeetingStates;
+using SyncAction = SuperNewRoles.Patches.MeetingTimerSyncPatch.TimerSyncAction;
 
 namespace SuperNewRoles.Tests;
 
 public class MeetingCountdownTests
 {
+    [Fact]
+    public void TimerSyncIgnoresResultsCrossingVotingComplete()
+    {
+        Assert.Equal(SyncAction.IgnoreTransition, MeetingTimerSyncPatch.GetSyncAction(State.NotVoted, State.Results));
+        Assert.Equal(SyncAction.IgnoreTransition, MeetingTimerSyncPatch.GetSyncAction(State.Voted, State.Results));
+        Assert.Equal(SyncAction.IgnoreTransition, MeetingTimerSyncPatch.GetSyncAction(State.Results, State.NotVoted));
+    }
+
+    [Fact]
+    public void TimerSyncPreservesValidStatesAndRejectsInvalidOnes()
+    {
+        Assert.Equal(SyncAction.Apply, MeetingTimerSyncPatch.GetSyncAction(State.Results, State.Results));
+        Assert.Equal(SyncAction.Apply, MeetingTimerSyncPatch.GetSyncAction(State.NotVoted, State.Voted));
+        Assert.Equal(SyncAction.Apply, MeetingTimerSyncPatch.GetSyncAction(State.Animating, State.Discussion));
+        Assert.Equal(SyncAction.Invalid, MeetingTimerSyncPatch.GetSyncAction(State.Animating, State.Results));
+        Assert.Equal(SyncAction.Invalid, MeetingTimerSyncPatch.GetSyncAction(State.Voted, State.Animating));
+    }
+
     [Theory]
     [InlineData(30f, 15, true, 30f)]
     [InlineData(15f, 15, true, 15f)]
