@@ -66,9 +66,17 @@ public class AreaKillButtonAbility : CustomButtonBase
         Callback = callback;
     }
 
+    internal void RestoreSelfBombAfterRevive()
+    {
+        // 同じ範囲キルでも侍の必殺技は試合中に一度だけ。
+        if (!IsUsed || Player.Role != RoleId.SelfBomber) return;
+        IsUsed = false;
+        ResetTimer();
+    }
+
     public override void OnClick()
     {
-        if (!CanKill()) return;
+        if (!CheckIsAvailable()) return;
 
         var killedPlayers = new List<ExPlayerControl>();
         var localPlayer = ExPlayerControl.LocalPlayer;
@@ -132,15 +140,7 @@ public class AreaKillButtonAbility : CustomButtonBase
             EndGamer.RpcEndGameImpostorWin();
     }
 
-    public override bool CheckIsAvailable()
-    {
-        if (!CanKill()) return false;
-        if (!PlayerControl.LocalPlayer.CanMove || ExPlayerControl.LocalPlayer.IsDead()) return false;
-        return true;
-    }
+    public override bool CheckIsAvailable() => CheckHasButton() && Player.Player.CanMove;
 
-    public override bool CheckHasButton()
-    {
-        return ExPlayerControl.LocalPlayer.IsAlive() && CanKill() && !IsUsed;
-    }
+    public override bool CheckHasButton() => !IsUsed && Player.AmOwner && Player.IsAlive() && CanKill();
 }

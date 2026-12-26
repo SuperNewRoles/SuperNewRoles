@@ -681,6 +681,9 @@ public sealed class OrpheusMainAbility : AbilityBase
         FinalStatusManager.SetFinalStatus(ex, FinalStatus.Alive);
         MurderDataManager.RevivedMurderData(ex);
         ex.SetRole((RoleId)roleId);
+        // 同じ役職への SetRole は能力を再生成しないため、本人のボタンに残る使用済み状態を解除する。
+        if (ex.AmOwner)
+            ex.GetAbility<AreaKillButtonAbility>()?.RestoreSelfBombAfterRevive();
         NameText.UpdateAllNameInfo();
     }
 
