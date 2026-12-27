@@ -170,8 +170,7 @@ public static class CustomCosmeticsLayers
             removeIds ??= new List<int>();
             removeIds.Add(entry.Key);
             var layer = entry.Value;
-            if (layer != null && layer.ModdedCosmetics != null)
-                UnityEngine.Object.Destroy(layer.ModdedCosmetics);
+            layer?.DestroyDisplayRoots();
             TryRemoveVisorEntries(layer != null ? layer.cosmeticsLayer : null);
         }
         if (removeIds == null)
@@ -231,11 +230,44 @@ public class CustomCosmeticsLayer
 {
     public CosmeticsLayer cosmeticsLayer;
     public GameObject ModdedCosmetics;
+    private GameObject killOverlayVisors;
+    internal bool HasKillOverlayVisors => killOverlayVisors != null;
     public CustomHatLayer hat1;
     public CustomHatLayer hat2;
     public CustomVisorLayer visor1;
     public CustomVisorLayer visor2;
     public (bool hat1, bool hat2) HideBody = (false, false);
+
+    internal void SetDisplayActive(bool visible)
+    {
+        ModdedCosmetics.SetActive(visible);
+        if (killOverlayVisors != null)
+            killOverlayVisors.SetActive(visible);
+    }
+
+    internal void DestroyDisplayRoots()
+    {
+        if (ModdedCosmetics != null)
+            UnityEngine.Object.Destroy(ModdedCosmetics);
+        if (killOverlayVisors != null)
+            UnityEngine.Object.Destroy(killOverlayVisors);
+    }
+
+    internal void AttachKillOverlayVisors(bool faceLeft)
+    {
+        // 二人のアニメーションが同じ階層にあっても、本人のバイザーだけに追従する。
+        if (killOverlayVisors == null)
+        {
+            var visor = cosmeticsLayer.visor.transform;
+            killOverlayVisors = new GameObject("KillOverlayVisors") { layer = ModdedCosmetics.layer };
+            killOverlayVisors.transform.SetParent(visor, false);
+            // 初期フレームの拡縮に依存せず、元の描画順を保つ。
+            killOverlayVisors.transform.localPosition = new Vector3(0f, 0f, ModdedCosmetics.transform.localPosition.z - visor.localPosition.z);
+            killOverlayVisors.SetActive(ModdedCosmetics.activeSelf);
+        }
+        visor1.AttachToKillOverlay(killOverlayVisors.transform, faceLeft);
+        visor2.AttachToKillOverlay(killOverlayVisors.transform, faceLeft);
+    }
 
     internal void SetMaterialColor(int color)
     {

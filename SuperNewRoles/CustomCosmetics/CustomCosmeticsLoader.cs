@@ -199,7 +199,7 @@ public partial class CustomCosmeticsLoader
             if (layer?.ModdedCosmetics == null)
                 continue;
 
-            layer.ModdedCosmetics.SetActive(visible);
+            layer.SetDisplayActive(visible);
             if (!visible)
             {
                 layer.HideBody = (false, false);

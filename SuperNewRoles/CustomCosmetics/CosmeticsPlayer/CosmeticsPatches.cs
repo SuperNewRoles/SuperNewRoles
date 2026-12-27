@@ -137,8 +137,11 @@ public static class CosmeticsLayer_SetDeadFlipX
         // ゴーストの向きに応じて本体が変えた座標を、カスタム描画の両レイヤーにも反映する。
         SyncPosition(__instance.hat.transform, customCosmeticsLayer.hat1?.transform);
         SyncPosition(__instance.hat.transform, customCosmeticsLayer.hat2?.transform);
-        SyncPosition(__instance.visor.transform, customCosmeticsLayer.visor1?.transform);
-        SyncPosition(__instance.visor.transform, customCosmeticsLayer.visor2?.transform);
+        if (!customCosmeticsLayer.HasKillOverlayVisors)
+        {
+            SyncPosition(__instance.visor.transform, customCosmeticsLayer.visor1?.transform);
+            SyncPosition(__instance.visor.transform, customCosmeticsLayer.visor2?.transform);
+        }
         customCosmeticsLayer.visor1?.SetFlipX(flipped);
         customCosmeticsLayer.visor2?.SetFlipX(flipped);
     }
