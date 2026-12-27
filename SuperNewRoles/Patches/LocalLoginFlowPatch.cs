@@ -121,14 +121,20 @@ internal static class LocalLoginFlowPatch
     {
         public static bool Prefix(object __instance, ref bool __result)
         {
-            var routine = new StoreRoutine(__instance);
-            int state = routine.State;
-            if (state is not (StoreInitial or WaitingForStoreData) || !IsLocalGame()) return true;
+            if (!IsLocalGame()) return true;
             if (ApplicationQuitObserver.IsQuitting)
             {
                 __result = false;
                 return false;
             }
+
+            // メニュー復帰後も NetworkMode はローカルのまま残る。待機中に画面が
+            // 戻った場合も、状態番号に触れずその時点から本体の処理に任せる。
+            if (HasUsableStoreMenu()) return true;
+
+            var routine = new StoreRoutine(__instance);
+            int state = routine.State;
+            if (state is not (StoreInitial or WaitingForStoreData)) return true;
 
             var store = StoreManager.Instance;
             if (state == StoreInitial) store.Initialize();
@@ -140,26 +146,19 @@ internal static class LocalLoginFlowPatch
                 return false;
             }
 
-            InitializeStoreMenuIfReady();
+            // 画面の初期化は復帰時の MainMenuManager.RunStartUp に任せる。
+            Logger.Info("[LocalLogin] Store data ready; deferring UI initialization until the menu is available.");
             routine.State = StoreFinalFrame;
             return false;
         }
     }
 
-    private static void InitializeStoreMenuIfReady()
+    private static bool HasUsableStoreMenu()
     {
         var menu = FindExistingMenu<StoreMenu>();
-        if (menu != null && menu.Initialized) return;
-
-        // 画面がなければ復帰時の MainMenuManager.RunStartUp に任せる。
-        if (menu == null || menu.dressMeUp == null || menu.dressMeUpCube == null ||
-            menu.PurchaseBackground == null || menu.PriceText == null || menu.PriceTextCube == null ||
-            menu.LoadingText == null)
-        {
-            Logger.Info("[LocalLogin] Store data ready; deferring UI initialization until the menu is available.");
-            return;
-        }
-        menu.Initialize();
+        return menu != null && (menu.Initialized ||
+            (menu.dressMeUp != null && menu.dressMeUpCube != null && menu.PurchaseBackground != null &&
+             menu.PriceText != null && menu.PriceTextCube != null && menu.LoadingText != null));
     }
 
     [HarmonyPrefix]

@@ -16,7 +16,6 @@ public class HarmonyCoroutinePatchAttribute : Attribute
 {
     public Type TargetType { get; }
     public string CoroutineMethodName { get; }
-    public string RequiredProperty { get; set; }
 
     /// <summary>
     /// コルーチンパッチのAttributeを初期化します
@@ -37,7 +36,7 @@ public static class HarmonyCoroutinePatchProcessor
 {
     // スレッドセーフなキャッシュ
     private static readonly ConcurrentDictionary<(Type, Type), PropertyInfo> _parentInstanceFieldCache = new();
-    private static readonly ConcurrentDictionary<(Type, string, string), Type> _coroutineTypeCache = new();
+    private static readonly ConcurrentDictionary<(Type, string), Type> _coroutineTypeCache = new();
     private static readonly ConcurrentDictionary<Type, MethodInfo> _moveNextMethodCache = new();
     private static readonly ConcurrentDictionary<Type, (MethodInfo prefix, MethodInfo postfix)> _patchMethodCache = new();
 
@@ -225,7 +224,7 @@ public static class HarmonyCoroutinePatchProcessor
     private static void ProcessSingleCoroutinePatch(Harmony harmony, Type patchClass, HarmonyCoroutinePatchAttribute attribute)
     {
         // コルーチンの内部クラスを検索（キャッシュ付き）
-        var coroutineType = FindCoroutineTypeWithCache(attribute.TargetType, attribute.CoroutineMethodName, attribute.RequiredProperty);
+        var coroutineType = FindCoroutineTypeWithCache(attribute.TargetType, attribute.CoroutineMethodName);
         if (coroutineType == null)
         {
             SuperNewRoles.Logger.Warning($"コルーチンタイプが見つかりません: {attribute.TargetType.Name}.{attribute.CoroutineMethodName}");
@@ -305,20 +304,19 @@ public static class HarmonyCoroutinePatchProcessor
     /// </summary>
     /// <param name="targetType">検索対象のクラス</param>
     /// <param name="coroutineMethodName">コルーチンメソッドの名前</param>
-    /// <param name="requiredProperty">同名の候補を絞り込むインスタンスプロパティ名</param>
     /// <returns>見つかった内部クラス、見つからない場合はnull</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Type FindCoroutineTypeWithCache(Type targetType, string coroutineMethodName, string requiredProperty)
+    private static Type FindCoroutineTypeWithCache(Type targetType, string coroutineMethodName)
     {
-        var cacheKey = (targetType, coroutineMethodName, requiredProperty);
+        var cacheKey = (targetType, coroutineMethodName);
 
         if (_coroutineTypeCache.TryGetValue(cacheKey, out var cachedType))
         {
             return cachedType;
         }
 
-        var coroutineType = FindCoroutineType(targetType, coroutineMethodName, requiredProperty);
-        if (coroutineType != null) _coroutineTypeCache.TryAdd(cacheKey, coroutineType);
+        var coroutineType = FindCoroutineType(targetType, coroutineMethodName);
+        _coroutineTypeCache.TryAdd(cacheKey, coroutineType);
         return coroutineType;
     }
 
@@ -369,9 +367,8 @@ public static class HarmonyCoroutinePatchProcessor
     /// </summary>
     /// <param name="targetType">検索対象のクラス</param>
     /// <param name="coroutineMethodName">コルーチンメソッドの名前</param>
-    /// <param name="requiredProperty">指定時は完全一致するメソッド名の候補から一意に選択する</param>
     /// <returns>見つかった内部クラス、見つからない場合はnull</returns>
-    internal static Type FindCoroutineType(Type targetType, string coroutineMethodName, string requiredProperty = null)
+    private static Type FindCoroutineType(Type targetType, string coroutineMethodName)
     {
         try
         {
@@ -382,7 +379,7 @@ public static class HarmonyCoroutinePatchProcessor
             var pattern1 = $"<{coroutineMethodName}>d__";
             var pattern2 = $"_{coroutineMethodName}_d__";
 
-            Type match = null;
+            // 高速パターンマッチング（最適化）
             for (int i = 0; i < nestedTypes.Length; i++)
             {
                 var nestedType = nestedTypes[i];
@@ -391,16 +388,9 @@ public static class HarmonyCoroutinePatchProcessor
                 if (typeName.StartsWith(pattern1, StringComparison.Ordinal) ||
                     typeName.StartsWith(pattern2, StringComparison.Ordinal))
                 {
-                    if (requiredProperty == null) return nestedType;
-                    if (nestedType.GetProperty(requiredProperty, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) == null)
-                        continue;
-                    if (match != null) return null;
-                    match = nestedType;
+                    return nestedType;
                 }
             }
-
-            // 同名オーバーロードの選別時は、似た名前の別メソッドへフォールバックしない。
-            if (requiredProperty != null) return match;
 
             // フォールバック：より寛容なマッチング
             for (int i = 0; i < nestedTypes.Length; i++)
