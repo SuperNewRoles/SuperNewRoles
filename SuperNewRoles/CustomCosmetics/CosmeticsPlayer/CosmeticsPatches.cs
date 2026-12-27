@@ -272,7 +272,7 @@ public static class VitalsPanel_SetPlayer
     public static void Postfix(VitalsPanel __instance)
     {
         CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(__instance.PlayerIcon.cosmetics);
-        CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer, force: true);
+        CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer);
     }
 }
 [HarmonyPatch(typeof(PoolablePlayer), nameof(PoolablePlayer.UpdateFromEitherPlayerDataOrCache))]
@@ -335,7 +335,7 @@ public static class ChatBubble_SetCosmetics
         Logger.Info("ChatBubble_SetCosmetics");
         Logger.Info($"ChatBubble_SetCosmetics: {__instance.Player.name}");
         CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(__instance.Player.cosmetics);
-        CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer, force: true);
+        CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer);
     }
 }
 [HarmonyPatch(typeof(CosmeticsLayer), nameof(CosmeticsLayer.SetMaskType))]
@@ -362,6 +362,10 @@ public static class CustomCosmeticsLayerMask
     public static void ApplyMaskType(CustomCosmeticsLayer customCosmeticsLayer, PlayerMaterial.MaskType type)
     {
         if (customCosmeticsLayer == null) return;
+
+        // 見た目の再読み込みで投票欄のマスクが ComplexUI に戻るのを防ぐ。
+        if (customCosmeticsLayer.VoteClip != null)
+            type = PlayerMaterial.MaskType.None;
 
         customCosmeticsLayer.hat1?.SetMaskType(type);
         customCosmeticsLayer.hat2?.SetMaskType(type);
@@ -516,7 +520,6 @@ public static class MeetingHud_PopulateButtons
     public static void Postfix(MeetingHud __instance)
     {
         Logger.Info("MeetingHud_PopulateButtons.Postfix");
-        CustomCosmeticsMeetingMask.ClearAppliedLayers();
 
         foreach (var playerState in __instance.playerStates)
         {
@@ -556,7 +559,7 @@ public static class MeetingHud_PopulateButtons
                 iconLayer.visor2.gameObject.SetActive(true);
             }
 
-            CustomCosmeticsMeetingMask.SetSimpleUiMask(iconLayer);
+            VoteAreaCosmeticsClip.Apply(playerState, iconLayer);
         }
     }
 }
@@ -570,29 +573,15 @@ public static class MeetingHud_Update
             if (playerState?.PlayerIcon?.cosmetics == null) continue;
 
             CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(playerState.PlayerIcon.cosmetics);
-            CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer);
+            VoteAreaCosmeticsClip.Apply(playerState, customCosmeticsLayer);
         }
     }
 }
 public static class CustomCosmeticsMeetingMask
 {
-    private static readonly System.Collections.Generic.HashSet<int> AppliedLayers = new();
-
-    public static void ClearAppliedLayers()
-    {
-        AppliedLayers.Clear();
-    }
-
-    public static void SetSimpleUiMask(CustomCosmeticsLayer customCosmeticsLayer, bool force = false)
+    public static void SetSimpleUiMask(CustomCosmeticsLayer customCosmeticsLayer)
     {
         if (customCosmeticsLayer == null) return;
-
-        int layerId = customCosmeticsLayer.cosmeticsLayer != null
-            ? customCosmeticsLayer.cosmeticsLayer.GetInstanceID()
-            : customCosmeticsLayer.GetHashCode();
-        if (!force && !AppliedLayers.Add(layerId)) return;
-        if (force)
-            AppliedLayers.Add(layerId);
 
         SetSimpleUiMaskInteraction(customCosmeticsLayer.hat1);
         SetSimpleUiMaskInteraction(customCosmeticsLayer.hat2);
@@ -692,7 +681,7 @@ public static class MeetingIntroAnimation_Init
         if (area?.PlayerIcon?.cosmetics == null) return;
 
         CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(area.PlayerIcon.cosmetics);
-        CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer, force: true);
+        CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer);
     }
 }
 [HarmonyCoroutinePatch(typeof(MushroomMixupPlayerAnimation), nameof(MushroomMixupPlayerAnimation.CoPlay))]
