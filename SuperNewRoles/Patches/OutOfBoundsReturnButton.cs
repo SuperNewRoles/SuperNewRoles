@@ -1,3 +1,4 @@
+using HarmonyLib;
 using InnerNet;
 using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Modules;
@@ -9,6 +10,7 @@ using MapData = SuperNewRoles.MapDatabase.MapDatabase;
 
 namespace SuperNewRoles.Patches;
 
+[HarmonyPatch]
 internal static class OutOfBoundsReturnButton
 {
     private const float ReturnRadius = 1.5f;
@@ -22,14 +24,21 @@ internal static class OutOfBoundsReturnButton
     private static SpriteRenderer icon;
     private static TextMeshPro label;
     private static CircleCollider2D hitBox;
-    private static HudManager outsideHud;
-    private static PlayerControl outsidePlayer;
     private static float showAt;
     private static float nextCheck;
     private static float nextSearch;
     private static Vector2 lastSearchPosition;
     private static int searchIndex;
     private static Vector2 destination;
+
+    // 判定間隔内に初期化が完了した場合も、以前の待機時間を引き継がない。
+    [HarmonyPostfix]
+    [HarmonyPatch(typeof(HudManager), nameof(HudManager.Start))]
+    private static void OnHudStarted() => Hide();
+
+    [HarmonyPostfix]
+    [HarmonyPatch(typeof(CosmeticsLayer), nameof(CosmeticsLayer.SetAsLocalPlayer))]
+    private static void OnLocalPlayerSet() => Hide();
 
     internal static void Update(HudManager hud)
     {
@@ -41,10 +50,6 @@ internal static class OutOfBoundsReturnButton
             Hide();
             Object.Destroy(root);
             root = null;
-        }
-        else if (showAt > 0 && (outsideHud != hud || outsidePlayer != player))
-        {
-            Hide();
         }
         bool checkOutside = now >= nextCheck || root == null || !root.activeSelf;
         if (checkOutside) nextCheck = now + CheckInterval;
@@ -60,7 +65,7 @@ internal static class OutOfBoundsReturnButton
             return;
         }
 
-        if (!CanShowAfterDelay(hud, player, now)) return;
+        if (!CanShowAfterDelay(now)) return;
 
         if (root == null && !Create(hud))
         {
@@ -71,15 +76,10 @@ internal static class OutOfBoundsReturnButton
         UpdateDestination(player, map, now);
     }
 
-    private static bool CanShowAfterDelay(HudManager hud, PlayerControl player, float now)
+    private static bool CanShowAfterDelay(float now)
     {
         // 境界付近で一時的に場外と判定されても、待機中はボタン生成・復帰先探索を行わない。
-        if (showAt == 0)
-        {
-            outsideHud = hud;
-            outsidePlayer = player;
-            showAt = now + ShowDelaySeconds;
-        }
+        if (showAt == 0) showAt = now + ShowDelaySeconds;
         if (now >= showAt) return true;
         nextCheck = Mathf.Min(nextCheck, showAt);
         return false;
@@ -134,8 +134,6 @@ internal static class OutOfBoundsReturnButton
 
     private static void Hide()
     {
-        outsideHud = null;
-        outsidePlayer = null;
         showAt = 0;
         searchIndex = 0;
         if (root != null && root.activeSelf) root.SetActive(false);
