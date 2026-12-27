@@ -25,7 +25,7 @@ public class CustomVisorLayer : MonoBehaviour
     public SpriteRenderer Image;
 
     public SpriteAnimNodeSync nodeSync;
-    private bool attachedToKillOverlay;
+    private bool attachedToVisor;
 
     private PlayerMaterial.Properties matProperties;
 
@@ -78,26 +78,21 @@ public class CustomVisorLayer : MonoBehaviour
         // 空装備でも装着・表示切替は呼べるように、GameObject はそのまま残す。
         ICosmeticData visor = Visor;
         bool hasVisor = visor != null && visor.ProdId != VisorData.EmptyId;
-        enabled = hasVisor && !attachedToKillOverlay;
+        enabled = hasVisor && !attachedToVisor;
         if (!enabled && nodeSync != null)
             nodeSync.enabled = false;
         count = 0;
     }
 
-    internal void AttachToKillOverlay(Transform anchor, bool faceLeft)
+    internal void AttachToVisor(Transform anchor)
     {
-        if (!attachedToKillOverlay)
-        {
-            attachedToKillOverlay = true;
-            // 通常のノード同期と親 Transform による追従を二重に適用しない。
-            RefreshUpdateState();
-            transform.SetParent(anchor, false);
-            transform.localPosition = new Vector3(0f, 0f, transform.localPosition.z);
-            transform.localRotation = Quaternion.identity;
-            transform.localScale = Vector3.one;
-        }
-        // 読み込み完了時に PopulateFromViewData がこの向きでスプライトを選ぶ。
-        Image.flipX = faceLeft;
+        attachedToVisor = true;
+        // 通常のノード同期と親 Transform による追従を二重に適用しない。
+        RefreshUpdateState();
+        transform.SetParent(anchor, false);
+        transform.localPosition = new Vector3(0f, 0f, transform.localPosition.z);
+        transform.localRotation = Quaternion.identity;
+        transform.localScale = Vector3.one;
     }
 
     public void SetVisor(string visorId, int colorId)
