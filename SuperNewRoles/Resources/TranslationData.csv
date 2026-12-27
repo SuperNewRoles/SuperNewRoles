@@ -696,6 +696,15 @@ Shielder,シールダー,Shielder,护盾者,護盾者
 Moving,ムービング,Moving,移动者,移動者
 EvilMoving,イビルムービング,Evil Moving,邪恶的移动者,邪惡移動者
 HauntedWolf,狼憑き,HauntedWolf,隐狼,狼憑
+Telepath,テレパス,Telepath,心灵感应者,心靈感應者
+Telepath.Description,タスクターンに発動する能力を有するインポスター専用モディファイアです。\n相方の情報を知ることが出来ます。\nどの情報を知ることが出来るかは、設定によって異なります。,An Impostor-only modifier active during the task phase.\nLearn about your fellow Impostors.\nThe settings determine what information you receive.,仅限内鬼的附加身份。在任务阶段生效。\n可以得知队友的信息。\n可获得的信息取决于设置。,僅限內鬼的附加身分。在任務階段生效。\n可以得知隊友的資訊。\n可獲得的資訊取決於設定。
+TelepathIntro1,そしてあなた達はつながっている,And you are all connected,你们的心灵彼此相连,你們的心靈彼此相連
+TelepathKnowRole,相方の役職がわかる,See partners' roles,可查看队友的身份,可查看隊友的身分
+TelepathMeetings,わかるまでに必要なターン数,Meetings required to reveal roles,查看身份所需的会议次数,查看身分所需的會議次數
+TelepathKnowModifiers,相方のモディファイアもわかる,Also see partners' modifiers,同时显示队友的附加身份,同時顯示隊友的附加身分
+TelepathKnowPosition,相方の位置がわかる,Track partners' positions,可追踪队友的位置,可追蹤隊友的位置
+TelepathArrowInterval,矢印の更新間隔,Arrow update interval,箭头更新间隔,箭頭更新間隔
+TelepathKnowKill,相方のキルタイミングがわかる,Flash when a partner kills,队友击杀时闪屏,隊友擊殺時閃屏
 ModifierHauntedWolf,モディファイア狼憑き,Modifier Haunted Wolf,附加隐狼,附加狼憑
 Magaziner,マガジナー,Magaziner,弹匣师,彈匣師
 Banshee,バンシー,Banshee,报丧女妖,報喪女妖

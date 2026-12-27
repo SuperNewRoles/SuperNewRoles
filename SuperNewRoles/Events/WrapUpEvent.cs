@@ -24,6 +24,7 @@ public class WrapUpEvent : EventTargetBase<WrapUpEvent, WrapUpEventData>
 {
     public static void Invoke(NetworkedPlayerInfo exiled)
     {
+        MeetingStartEvent.CompletedCount = MeetingStartEvent.MeetingCount + 1;
         PostMeetingSpawnTracker.AwaitLocalSpawn();
         MoiraMeetingAbility.ApplyWrapUp(exiled);
         var data = new WrapUpEventData(exiled);

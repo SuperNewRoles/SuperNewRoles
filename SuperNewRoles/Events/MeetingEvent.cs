@@ -58,6 +58,7 @@ public class MeetingStartEventData : IEventData
 public class MeetingStartEvent : EventTargetBase<MeetingStartEvent, MeetingStartEventData>
 {
     public static int MeetingCount = -1;
+    public static int CompletedCount { get; internal set; }
 
     public static void Invoke()
     {
@@ -249,6 +250,7 @@ public static class CoStartGamePatch
     public static void Postfix()
     {
         MeetingStartEvent.MeetingCount = -1;
+        MeetingStartEvent.CompletedCount = 0;
     }
 }
 [HarmonyPatch(typeof(MeetingHud), nameof(MeetingHud.CheckForEndVoting))]

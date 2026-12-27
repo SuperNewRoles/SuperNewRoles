@@ -53,7 +53,7 @@ public static partial class AssignRoles
         var crew = players.Where(p => p.Data.Role.IsSimpleRole && !p.Data.Role.IsImpostor).ToList();
         var fixedPlayers = players.Where(p => !p.Data.Role.IsSimpleRole).ToList();
         int fixedImpostors = fixedPlayers.Count(p => p.Data.Role.IsImpostor);
-        var draws = RollModifiers(random);
+        var draws = RollModifiers(random, impostors.Count + fixedImpostors);
         RoleOptionManager.TryGetModifierRoleOption(ModifierRoleId.Lovers, out var loversOption);
         var pairRolls = Enumerable.Range(0, Math.Min(players.Count / 2, Lovers.LoversMaxCoupleCount))
             .Where(_ => random.Next(100) < Lovers.LoversSpawnChance).ToArray();
@@ -218,12 +218,13 @@ public static partial class AssignRoles
     private static int Roll(Random random, int count, int chance) =>
         Enumerable.Range(0, count).Count(_ => random.Next(100) < chance);
 
-    private static List<ModifierDraw> RollModifiers(Random random)
+    private static List<ModifierDraw> RollModifiers(Random random, int impostorCount)
     {
         var draws = new List<ModifierDraw>();
         foreach (var modifier in CustomRoleManager.AllModifiers)
         {
             var id = modifier.ModifierRole;
+            if (id == ModifierRoleId.Telepath && !Telepath.CanAssign(impostorCount)) continue;
             if (modifier.HiddenOption || id == ModifierRoleId.Lovers ||
                 !RoleOptionManager.TryGetModifierRoleOption(id, out var option)) continue;
 

@@ -519,6 +519,8 @@ public static partial class AssignRoles
         foreach (var modifierBase in allModifiers)
         {
             var modifierRoleId = modifierBase.ModifierRole;
+            if (modifierRoleId == ModifierRoleId.Telepath &&
+                !Telepath.CanAssign(allPlayers.Count(p => p.Data?.Role != null && p.IsAlive() && p.IsImpostor()))) continue;
             Logger.Info($"AssignModifiers: Modifier処理開始 - ModifierRole = {modifierRoleId}");
 
             var modifierRoleOption = RoleOptionManager.ModifierRoleOptions.FirstOrDefault(x => x.ModifierRoleId == modifierRoleId);

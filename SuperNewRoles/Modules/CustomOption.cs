@@ -1012,7 +1012,7 @@ public static class RoleOptionManager
 
     // キャッシュ用のディクショナリ
     private static Dictionary<ushort, RoleOption> _roleOptionsByByte = new();
-    private static Dictionary<ushort, ModifierRoleOption> _modifierRoleOptionsByByte = new();
+    private static Dictionary<ModifierRoleId, ModifierRoleOption> _modifierRoleOptionsById = new();
     private static Dictionary<ushort, GhostRoleOption> _ghostRoleOptionsByByte = new();
 
     /// <summary>
@@ -1025,14 +1025,13 @@ public static class RoleOptionManager
         return _roleOptionsByByte.TryGetValue((ushort)role, out var roleOption) ? roleOption : null;
     }
 
-    /// <summary>
-    /// ModifierRoleIdをbyteにキャストしたものからModifierRoleOptionを取得します
-    /// </summary>
-    /// <param name="modifierRoleIdByte">ModifierRoleIdをbyteにキャストした値</param>
-    /// <returns>対応するModifierRoleOption、見つからない場合はnull</returns>
+    // 一括同期のキーは1バイト。既存の単一ビット値を維持し、9番目には単独のIDに使われない値を割り当てる。
+    internal static byte ModifierSyncKey(ModifierRoleId id)
+        => id == ModifierRoleId.Telepath ? (byte)3 : checked((byte)id);
+
     public static ModifierRoleOption? GetModifierRoleOption(ModifierRoleId modifierRoleId)
     {
-        return _modifierRoleOptionsByByte.TryGetValue((ushort)modifierRoleId, out var modifierRoleOption) ? modifierRoleOption : null;
+        return _modifierRoleOptionsById.TryGetValue(modifierRoleId, out var modifierRoleOption) ? modifierRoleOption : null;
     }
 
     /// <summary>
@@ -1052,7 +1051,7 @@ public static class RoleOptionManager
 
     public static bool TryGetModifierRoleOption(ModifierRoleId modifierRoleId, out ModifierRoleOption modifierRoleOption)
     {
-        return _modifierRoleOptionsByByte.TryGetValue((ushort)modifierRoleId, out modifierRoleOption);
+        return _modifierRoleOptionsById.TryGetValue(modifierRoleId, out modifierRoleOption);
     }
 
     public static bool TryGetGhostRoleOption(GhostRoleId ghostRoleId, out GhostRoleOption ghostRoleOption)
@@ -1076,12 +1075,12 @@ public static class RoleOptionManager
         }
 
         // ModifierRoleOptionsのキャッシュを更新
-        _modifierRoleOptionsByByte.Clear();
+        _modifierRoleOptionsById.Clear();
         if (ModifierRoleOptions != null)
         {
             foreach (var modifierRoleOption in ModifierRoleOptions)
             {
-                _modifierRoleOptionsByByte[(byte)modifierRoleOption.ModifierRoleId] = modifierRoleOption;
+                _modifierRoleOptionsById[modifierRoleOption.ModifierRoleId] = modifierRoleOption;
             }
         }
 
@@ -1249,7 +1248,7 @@ public static class RoleOptionManager
     {
         foreach (var modifierRoleOption in ModifierRoleOptions)
         {
-            if (options.TryGetValue((byte)modifierRoleOption.ModifierRoleId, out var values))
+            if (options.TryGetValue(ModifierSyncKey(modifierRoleOption.ModifierRoleId), out var values))
             {
                 modifierRoleOption.UpdateValues(values.Item1, values.Item2, values.Item3, values.Item4, values.Item5, values.Item6, values.Item7, values.Item8);
             }
@@ -1353,7 +1352,7 @@ public static class RoleOptionManager
             o => (o.NumberOfCrews, o.Percentage));
         _RpcSyncRoleOptionsAll(roleOptions);
         var modifierRoleOptions = ModifierRoleOptions.ToDictionary(
-            o => (byte)o.ModifierRoleId,
+            o => ModifierSyncKey(o.ModifierRoleId),
             o => (o.NumberOfCrews, o.Percentage, o.MaxImpostors, o.ImpostorChance, o.MaxNeutrals, o.NeutralChance, o.MaxCrewmates, o.CrewmateChance));
         _RpcSyncModifierRoleOptionsAll(modifierRoleOptions);
         var ghostRoleOptions = GhostRoleOptions.ToDictionary( // GhostRole用

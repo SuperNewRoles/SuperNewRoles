@@ -178,6 +178,7 @@ public enum ModifierRoleId : short
     ModifierSpelunker = 1 << 5,
     ModifierHawk = 1 << 6,
     ModifierHauntedWolf = 1 << 7,
+    Telepath = 1 << 8,
 }
 
 public enum QuoteMod : byte
