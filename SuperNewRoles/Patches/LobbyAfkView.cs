@@ -59,19 +59,19 @@ internal static class LobbyAfkView
         return hud.PetButton != null && hud.PetButton.isActiveAndEnabled ? hud.PetButton.transform : null;
     }
 
-    internal static void Update(GameStartManager lobby, HashSet<int> away, LobbyAfk.ButtonState state, LobbyAfk.Status status)
+    internal static void Update(GameStartManager lobby, HashSet<int> away, LobbyAfk.ButtonState state, bool isAway)
     {
         UpdateEffects(away);
         var hud = HudManager.Instance;
         if (hud == null || hud.roomTracker == null || hud.roomTracker.text == null) return;
         UpdateButton(hud, state);
-        UpdateOverlay(hud, status);
+        UpdateOverlay(hud, isAway);
         UpdateCount(hud, lobby, away.Count);
     }
 
-    private static void UpdateOverlay(HudManager hud, LobbyAfk.Status status)
+    private static void UpdateOverlay(HudManager hud, bool isAway)
     {
-        if (status == LobbyAfk.Status.Ready)
+        if (!isAway)
         {
             if (overlay != null && overlay.activeSelf) overlay.SetActive(false);
             return;
@@ -91,7 +91,7 @@ internal static class LobbyAfkView
             notice.richText = true;
         }
         if (!overlay.activeSelf) overlay.SetActive(true);
-        notice.text = ModTranslation.GetString(status == LobbyAfk.Status.Applying ? "LobbyAfkPending" : "LobbyAfkNotice");
+        notice.text = ModTranslation.GetString("LobbyAfkNotice");
     }
 
     private static void UpdateCount(HudManager hud, GameStartManager lobby, int total)

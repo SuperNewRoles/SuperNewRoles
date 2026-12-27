@@ -121,7 +121,11 @@ public static class SyncVersion
             return;
 
         ApplyPayloadToVersionData(payload);
+        // 途中入室者のロビー初期化を確認できた時点で、離席中の本人だけが再通知する。
+        bool firstReport = !VersionData.ReportedClientByPlayer.TryGetValue(payload.PlayerId, out int previousOwner)
+            || previousOwner != sender.OwnerId;
         VersionData.ReportedClientByPlayer[payload.PlayerId] = sender.OwnerId;
+        if (firstReport && !sender.AmOwner) LobbyAfk.OnPlayerReady();
 
         string logDisplay = SanitizeAmongUsDisplayVersion(payload.AmongUsDisplayVersion);
         var playerData = player.Data;

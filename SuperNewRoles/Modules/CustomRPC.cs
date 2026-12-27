@@ -23,7 +23,7 @@ public class CustomRPCAttribute : Attribute
     public bool OnlyOtherPlayer { get; }
     public bool HostOnly { get; set; }
     /// <summary>
-    /// 本人の分だけを報告するRPC用。受信時に第1引数のExPlayerControlと、
+    /// 本人の分だけを報告するRPC用。受信時に第1引数のExPlayerControlまたはOwnerIdと、
     /// RPCを受け取ったPlayerControl（送信側が指定したNetId）との不一致を拒否する。
     /// 通信相手の認証や報告内容の正しさまでは保証しない。
     /// </summary>
@@ -111,7 +111,6 @@ public static class CustomRPCManager
     /// ネットワーク移動用のRPC識別子
     /// </summary>
     public const byte SNRNetworkTransformRpc = SNRBaseRpcId - 2;
-    internal const byte SNRLobbyAfkRpc = SNRBaseRpcId - 3;
     /// <summary>
     /// 受信した RPC の元メソッド。
     ///
@@ -454,9 +453,8 @@ public static class CustomRPCManager
         {
             switch (callId)
             {
-                case SNRLobbyAfkRpc:
-                    // 配役前のロビー専用。バニラの HandleRoleRpc には渡さない。
-                    LobbyAfk.Receive(__instance, reader);
+                case SNRRpcId:
+                    // 配役前のロビーでも独自RPCはPostfixでのみ処理する。
                     return false;
                 case (byte)RpcCalls.CheckSpore:
                     if (LevelImposterSupport.IsCustomMap)
@@ -542,9 +540,17 @@ public static class CustomRPCManager
                         }
 
                         if (__instance == null) return;
-                        if (SenderCheckedMethods.Contains(method) &&
-                            (argsRecv.Length == 0 || argsRecv[0] is not ExPlayerControl sender || sender.Player != __instance))
-                            return;
+                        if (SenderCheckedMethods.Contains(method))
+                        {
+                            // ロビーでは ExPlayerControl が未初期化のため、接続の OwnerId でも照合する。
+                            bool matches = argsRecv.Length > 0 && (argsRecv[0] switch
+                            {
+                                ExPlayerControl sender => sender.Player == __instance,
+                                int owner => owner == __instance.OwnerId,
+                                _ => false
+                            });
+                            if (!matches) return;
+                        }
                         ReceivedRpcMethod = method;
                         try
                         {
