@@ -17,7 +17,7 @@ namespace SuperNewRoles.Tests;
 public class CustomOptionTests
 {
     [Fact]
-    public void LobbySyncRequiresMatchingRepliesFromEachClientForCurrentRevision()
+    public void LobbySyncIgnoresRepliesFromPreviousSettings()
     {
         var round = new LobbyOptionRound();
         round.Begin(42);
@@ -25,16 +25,70 @@ public class CustomOptionTests
         round.Reply(1, first, 42);
         round.Confirmed(1).Should().BeTrue();
         round.Confirmed(2).Should().BeFalse();
-        round.NeedsResend.Should().BeFalse();
+        round.NeedsResend([]).Should().BeFalse();
         round.Reply(2, first, 41);
-        round.NeedsResend.Should().BeTrue();
-        round.Begin(42);
+        round.NeedsResend([]).Should().BeTrue();
+        round.Begin(43);
         round.Reply(2, first, 42);
         round.Confirmed(1).Should().BeFalse();
         round.Confirmed(2).Should().BeFalse();
-        round.NeedsResend.Should().BeFalse();
-        round.Reply(2, round.Revision, 42);
+        round.NeedsResend([]).Should().BeFalse();
+        round.Reply(2, round.Revision, 43);
         round.Confirmed(2).Should().BeTrue();
+    }
+
+    [Fact]
+    public void LobbySyncKeepsMismatchUntilCurrentReplyOrDeparture()
+    {
+        var round = new LobbyOptionRound();
+        round.Begin(42);
+        uint previous = round.Revision;
+        round.Reply(1, previous, 41);
+        round.Reply(2, previous, 40);
+        round.Retry();
+        round.Reply(1, previous, 42);
+        round.BlocksStart(1, []).Should().BeTrue();
+        round.Reply(1, round.Revision, 42);
+        round.Confirmed(1).Should().BeTrue();
+        round.NeedsResend([]).Should().BeTrue();
+        round.Forget(2);
+        round.NeedsResend([]).Should().BeFalse();
+    }
+
+    [Fact]
+    public void LobbySyncOnlyExemptsTheClientWithDifferentDllHash()
+    {
+        var round = new LobbyOptionRound();
+        HashSet<int> warningOnly = [1];
+        round.Begin(42);
+        round.Reply(1, round.Revision, 41);
+        round.HasReply(1).Should().BeTrue();
+        round.Confirmed(1).Should().BeFalse();
+        round.BlocksStart(1, warningOnly).Should().BeFalse();
+        round.NeedsResend(warningOnly).Should().BeFalse();
+
+        round.Reply(2, round.Revision, 40);
+        round.BlocksStart(2, warningOnly).Should().BeTrue();
+        round.NeedsResend(warningOnly).Should().BeTrue();
+        round.Retry();
+        round.Reply(2, round.Revision, 42);
+        round.NeedsResend(warningOnly).Should().BeFalse();
+        round.NeedsResend([]).Should().BeTrue();
+    }
+
+    [Fact]
+    public void LobbySyncCountdownAllowsMissingReplyButRejectsCurrentMismatch()
+    {
+        var round = new LobbyOptionRound();
+        round.Begin(42);
+        round.Reply(1, round.Revision, 42);
+        uint previous = round.Revision;
+        round.Begin(42);
+        round.Reply(1, previous, 41);
+        round.Confirmed(1).Should().BeFalse();
+        round.NeedsResend([]).Should().BeFalse();
+        round.Reply(1, round.Revision, 41);
+        round.NeedsResend([]).Should().BeTrue();
     }
 
     private static FieldInfo GetField(Type t, string name) => t.GetField(name, BindingFlags.Public | BindingFlags.Static)!;
