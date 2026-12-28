@@ -104,9 +104,10 @@ public static class MeetingTimerSyncPatch
     internal static void ResetVotesAfterShot(byte? victimId, byte? deadShooterId = null)
     {
         var hud = MeetingHud.Instance;
-        if (hud == null || !IsVotingPhase(hud.state) || (victimId == null && deadShooterId == null))
+        if (hud == null || (victimId == null && deadShooterId == null))
             return;
 
+        // 射撃通知より先に結果画面へ移った端末でも死亡表示は反映する。
         foreach (PlayerVoteArea area in hud.playerStates)
         {
             if (area.PlayerId == victimId || area.PlayerId == deadShooterId)
@@ -114,8 +115,12 @@ public static class MeetingTimerSyncPatch
                 area.SetDead(true);
                 area.Overlay.gameObject.SetActive(true);
             }
-            area.UnsetVote();
         }
+
+        if (!IsVotingPhase(hud.state)) return;
+
+        foreach (PlayerVoteArea area in hud.playerStates)
+            area.UnsetVote();
         hud.ClearVote(PlayerControl.LocalPlayer.PlayerId, true);
 
         // 相討ちでも射撃1回につき、投票終了の判定前に一度だけ残り時間を補う。
