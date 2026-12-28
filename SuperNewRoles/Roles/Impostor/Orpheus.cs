@@ -7,7 +7,6 @@ using InnerNet;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using SuperNewRoles.CustomObject;
 using SuperNewRoles.CustomOptions;
-using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Events;
 using SuperNewRoles.Events.PCEvents;
 using SuperNewRoles.Modules;
@@ -80,22 +79,18 @@ public sealed class OrpheusMainAbility : AbilityBase
 
     internal struct ReviveChatState
     {
-        private byte? awaitingSync;
         private byte? pendingRevive;
 
-        public void AwaitSync(byte id) => awaitingSync = id;
-        public void EndSyncWait() => awaitingSync = null;
         public void Reserve(byte id) => pendingRevive = id;
 
-        public void Sync(byte id, bool reversible)
+        public void Cancel(byte id)
         {
-            if (awaitingSync == id) EndSyncWait();
-            if (!reversible && pendingRevive == id) pendingRevive = null;
+            if (pendingRevive == id) pendingRevive = null;
         }
 
         // 予約済みの蘇生は、最後のオルフェウスが死亡しても WrapUp で実行される。
         public readonly bool ShouldHide(byte id, bool reversible, bool orpheusAlive) =>
-            pendingRevive == id || ((awaitingSync == id || reversible) && orpheusAlive);
+            pendingRevive == id || (reversible && orpheusAlive);
     }
 
     // CalledMeetingEvent では通報対象が通常死体か儀式死体か判別できないため、直近の儀式死体通報だけを一時記録する。
@@ -348,11 +343,13 @@ public sealed class OrpheusMainAbility : AbilityBase
 
     private static void SetCorpseReversibleLocal(byte victimId, bool reversible)
     {
-        localChat.Sync(victimId, reversible);
         if (reversible)
             ReversibleCorpseVictims.Add(victimId);
         else
+        {
+            localChat.Cancel(victimId);
             ReversibleCorpseVictims.Remove(victimId);
+        }
 
         if (ExPlayerControl.LocalPlayer?.PlayerId == victimId)
             NameText.UpdateAllNameInfo();
@@ -386,14 +383,7 @@ public sealed class OrpheusMainAbility : AbilityBase
         EnsureStateForCurrentShip();
 
         if (!AmongUsClient.Instance.AmHost)
-        {
-            // 死亡からホストの対象通知までに届いた霊界チャットも履歴に残さない。
-            if (GameSettingOptions.HideGhostChatWhileRevivable && data.player.AmOwner &&
-                !ReversibleCorpseVictims.Contains(data.player.PlayerId) &&
-                CanCreateManagedCorpse(ExPlayerControl.LocalPlayer) && AnyOrpheusAlive())
-                localChat.AwaitSync(data.player.PlayerId);
             return;
-        }
 
         if (!AnyOrpheusAlive())
             return;
@@ -466,7 +456,6 @@ public sealed class OrpheusMainAbility : AbilityBase
 
     private static void OnWrapUp(WrapUpEventData _)
     {
-        localChat.EndSyncWait();
         ReportedRitualCorpseVictims.Clear();
         if (!AmongUsClient.Instance.AmHost)
             return;
@@ -704,7 +693,7 @@ public sealed class OrpheusMainAbility : AbilityBase
     [CustomRPC]
     public static void RpcRollbackConsumedCorpse(byte victimId)
     {
-        localChat.Sync(victimId, false);
+        localChat.Cancel(victimId);
         ProctedMessager.UnscheduleProctedMessage(ModTranslation.GetString("OrpheusMeetingBanner"));
     }
 
@@ -714,7 +703,7 @@ public sealed class OrpheusMainAbility : AbilityBase
         ExPlayerControl ex = ExPlayerControl.ById(victimId);
         if (ex?.Player == null)
         {
-            localChat.Sync(victimId, false);
+            localChat.Cancel(victimId);
             ReversibleCorpseVictims.Remove(victimId);
             return;
         }

@@ -16,14 +16,9 @@ public class RoleOptionBehaviorTests
     public void Orpheus_ChatRestrictionFollowsDeathSyncAndExpiry()
     {
         var chat = new OrpheusMainAbility.ReviveChatState();
-        chat.AwaitSync(1);
-        chat.ShouldHide(1, false, true).Should().BeTrue();
-        chat.ShouldHide(2, false, true).Should().BeFalse();
-        chat.Sync(1, true);
+        chat.ShouldHide(1, false, true).Should().BeFalse();
         chat.ShouldHide(1, true, true).Should().BeTrue();
         chat.ShouldHide(1, true, false).Should().BeFalse();
-        chat.Sync(1, false);
-        chat.ShouldHide(1, false, true).Should().BeFalse();
     }
 
     [Fact]
@@ -31,10 +26,10 @@ public class RoleOptionBehaviorTests
     {
         var chat = new OrpheusMainAbility.ReviveChatState();
         chat.Reserve(1);
-        chat.Sync(2, false);
-        chat.EndSyncWait();
+        chat.Cancel(2);
+        chat.ShouldHide(2, false, true).Should().BeFalse();
         chat.ShouldHide(1, true, false).Should().BeTrue();
-        chat.Sync(1, false);
+        chat.Cancel(1);
         chat.ShouldHide(1, false, true).Should().BeFalse();
     }
 
