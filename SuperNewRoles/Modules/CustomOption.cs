@@ -1025,9 +1025,9 @@ public static class RoleOptionManager
         return _roleOptionsByByte.TryGetValue((ushort)role, out var roleOption) ? roleOption : null;
     }
 
-    // 一括同期のキーは1バイト。既存の単一ビット値を維持し、9番目には単独のIDに使われない値を割り当てる。
+    // 一括同期では単一ビットの位置を送る。None (0) はどのビット位置とも重ならない 32 になる。
     internal static byte ModifierSyncKey(ModifierRoleId id)
-        => id == ModifierRoleId.Telepath ? (byte)3 : checked((byte)id);
+        => (byte)System.Numerics.BitOperations.TrailingZeroCount(unchecked((uint)id));
 
     public static ModifierRoleOption? GetModifierRoleOption(ModifierRoleId modifierRoleId)
     {
@@ -1243,8 +1243,9 @@ public static class RoleOptionManager
             }
         }
     }
+    // 旧方式と引数の型が同じため、RPC名で同期キーの違いを識別する。
     [CustomRPC]
-    public static void _RpcSyncModifierRoleOptionsAll(Dictionary<byte, (byte, int, int, int, int, int, int, int)> options)
+    public static void _RpcSyncModifierRoleOptionsByBitIndex(Dictionary<byte, (byte, int, int, int, int, int, int, int)> options)
     {
         foreach (var modifierRoleOption in ModifierRoleOptions)
         {
@@ -1354,7 +1355,7 @@ public static class RoleOptionManager
         var modifierRoleOptions = ModifierRoleOptions.ToDictionary(
             o => ModifierSyncKey(o.ModifierRoleId),
             o => (o.NumberOfCrews, o.Percentage, o.MaxImpostors, o.ImpostorChance, o.MaxNeutrals, o.NeutralChance, o.MaxCrewmates, o.CrewmateChance));
-        _RpcSyncModifierRoleOptionsAll(modifierRoleOptions);
+        _RpcSyncModifierRoleOptionsByBitIndex(modifierRoleOptions);
         var ghostRoleOptions = GhostRoleOptions.ToDictionary( // GhostRole用
             o => (byte)o.RoleId,
             o => (o.NumberOfCrews, o.Percentage));

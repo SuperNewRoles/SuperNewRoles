@@ -40,11 +40,20 @@ public class TelepathTests
     }
 
     [Fact]
-    public void BulkSyncKeysAreUniqueAndKeepExistingValues()
+    public void BulkSyncKeysAreUnique()
     {
         var ids = Enum.GetValues<ModifierRoleId>();
         Assert.Equal(ids.Length, ids.Select(RoleOptionManager.ModifierSyncKey).Distinct().Count());
-        foreach (var id in ids.Where(id => (int)id <= byte.MaxValue))
-            Assert.Equal((byte)id, RoleOptionManager.ModifierSyncKey(id));
+    }
+
+    [Fact]
+    public void BulkSyncKeysUseBitPositionsAcrossByteBoundary()
+    {
+        for (int bit = 0; bit < sizeof(short) * 8; bit++)
+        {
+            var id = unchecked((ModifierRoleId)(1 << bit));
+            Assert.Equal((byte)bit, RoleOptionManager.ModifierSyncKey(id));
+        }
+        Assert.Equal((byte)32, RoleOptionManager.ModifierSyncKey(ModifierRoleId.None));
     }
 }
