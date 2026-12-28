@@ -134,9 +134,13 @@ public class NecromancerCurseButtonAbility : TargetCustomButtonBase, IAbilityCou
         game.enabled = false;
         game.StopAllCoroutines();
 
+        var sounds = SoundManager.Instance;
+        if (sounds == null) return;
+
         if (canisters != null)
         {
-            StopTaskLoop(canisters.FillLoop);
+            var fillLoop = canisters.FillLoop;
+            if (fillLoop != null) sounds.StopSound(fillLoop);
             return;
         }
 
@@ -144,15 +148,9 @@ public class NecromancerCurseButtonAbility : TargetCustomButtonBase, IAbilityCou
         var clips = monitor.DragSounds;
         if (clips == null) return;
         foreach (var clip in clips)
-            StopTaskLoop(clip);
-    }
-
-    private static void StopTaskLoop(AudioClip clip)
-    {
-        var sounds = SoundManager.Instance;
-        if (clip == null || sounds == null || sounds.allSources == null) return;
-        if (sounds.allSources.TryGetValue(clip, out var source) && source != null && source.loop && source.clip == clip)
-            source.Stop();
+        {
+            if (clip != null) sounds.StopSound(clip);
+        }
     }
 }
 
