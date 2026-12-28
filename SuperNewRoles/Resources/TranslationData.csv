@@ -639,6 +639,25 @@ NiceNekomata,ナイス猫又,Nice Nekomata,正义的倭猫,正義的倭貓
 EvilNekomata,イビル猫又,Evil Nekomata,邪恶的倭猫,邪惡的倭貓
 Taskmaster,タスクマスター,Taskmaster,任务大师,任務大師
 Tasker,タスカー,Tasker,特务,特務
+Collator,臨床検査技師,Collator,临床检验技师,臨床檢驗技師
+CollatorIntro1,科学は真実を証明する,Science proves the truth,科学证明真相,科學證明真相
+Collator.Description,タスク中に「採取」で他のプレイヤーのサンプルを集めます。\n会議中に投票欄の照合ボタンまたは試験管から異なる2人を選ぶと、照合時点で同陣営かどうかが自分だけのチャットに表示されます。\n照合するたびに2人のサンプルを1本ずつ消費します。死亡者や切断者のサンプルも照合できます。,Use Sample during tasks to collect samples from other players.\nDuring a meeting select two different players using their comparison buttons or test tubes. Only you see whether they are on the same team in chat.\nEach comparison uses one sample from each player. Samples from dead or disconnected players still work.,在任务阶段使用「采样」收集其他玩家的样本。\n会议中通过投票栏的比对按钮或试管选择两名不同的玩家。聊天中仅你可见他们当前是否属于同一阵营。\n每次比对各消耗一份样本。死亡或断线玩家的样本仍可使用。,在任務階段使用「採樣」收集其他玩家的樣本。\n會議中透過投票欄的比對按鈕或試管選擇兩名不同的玩家。聊天中僅你可見他們目前是否屬於同一陣營。\n每次比對各消耗一份樣本。死亡或斷線玩家的樣本仍可使用。
+CollatorSampling,採取,Sample,采样,採樣
+CollatorCooldown,採取クールタイム,Sampling cooldown,采样冷却时间,採樣冷卻時間
+CollatorTotalChecks,照合可能回数,Comparisons per game,每局可比对次数,每局可比對次數
+CollatorCapacity,試験管数,Number of test tubes,试管数量,試管數量
+CollatorKeepSamples,召集時サンプルを保持,Keep samples after meetings,会议后保留样本,會議後保留樣本
+CollatorChecks,1会議あたりの照合数,Comparisons per meeting,每次会议的比对次数,每次會議的比對次數
+CollatorMadTeam,マッドメイトの判定,Classify Madmates as,叛徒的判定,叛徒的判定
+CollatorStrict,第三陣営の厳密な区別,Distinguish neutral teams,严格区分第三方阵营,嚴格區分第三方陣營
+CollatorFriendTeam,ジャッカルフレンズの判定,Classify Jackal Friends as,狈的判定,狽的判定
+CollatorTeam.Crewmate,クルーメイト,Crewmate,船员,船員
+CollatorTeam.Impostor,インポスター,Impostor,伪装者,偽裝者
+CollatorTeam.Jackal,ジャッカル,Jackal,豺狼,豺狼
+CollatorRemaining,照合可能回数：{0}回(残り：{1}回),Checks: {0} (Remaining: {1}),可比对次数：{0}次(剩余：{1}次),可比對次數：{0}次(剩餘：{1}次)
+CollatorResult,照合結果\n{0}と{1}は{2}でした,Comparison result\n{0} and {1} were on {2}.,比对结果\n{0}和{1}属于{2},比對結果\n{0}和{1}屬於{2}
+CollatorSame,<color=#55DD77>同陣営</color>,<color=#55DD77>the same team</color>,<color=#55DD77>同一阵营</color>,<color=#55DD77>同一陣營</color>
+CollatorDifferent,<color=#FF5555>別陣営</color>,<color=#FF5555>different teams</color>,<color=#FF5555>不同阵营</color>,<color=#FF5555>不同陣營</color>
 ToiletFan,トイレファン,ToiletFan,厕所管理员,廁所管理員
 JumboModifier,ジャンボ,Jumbo,巨汉,巨漢
 VentTrapper,ベントトラッパー,Vent Trapper,管道工,管道工

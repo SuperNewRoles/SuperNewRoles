@@ -27,6 +27,7 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
     private readonly bool madmateSuicide;
     // ※ 画面上に既にUIが存在しているか確認するためのフィールド
     private GameObject guesserUI;
+    internal bool IsRoleSelectionOpen => guesserUI != null;
     private bool HideButtons = false;
     public override bool HasButtonLocalPlayer => false;
     private int ShotThisMeeting;
