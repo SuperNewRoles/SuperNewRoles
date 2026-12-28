@@ -145,6 +145,8 @@ class RevenantAbility : TargetCustomButtonBase
     private void OnWrapUp(WrapUpEventData data)
     {
         if (!Player.AmOwner) return;
+        // ホスト離脱などで完了確認が届かなかった場合は、会議終了時に再配布する。
+        CompletePendingTaskReset();
         foreach (var haunted in HauntedPlayers.ToArray())
         {
             RpcSetRevenantStatus(this, haunted.player, false);
@@ -178,7 +180,9 @@ class RevenantAbility : TargetCustomButtonBase
            Player.Data.IsDead && !Player.Data.Disconnected;
 
     [CustomRPC(onlyOtherPlayer: true, HostOnly = true)]
-    public void RpcConfirmRevenantTasks()
+    public void RpcConfirmRevenantTasks() => CompletePendingTaskReset();
+
+    private void CompletePendingTaskReset()
     {
         if (!Player.AmOwner || !waitingForTaskReset || !CanResetTasks()) return;
         waitingForTaskReset = false;
