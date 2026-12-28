@@ -92,7 +92,7 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
     private void OnTryKill(TryKillEventData data)
     {
         if (!data.RefSuccess || data.RefTarget != Player || data.Killer == Player) return;
-        int guardId = data.HostWiseManGuardId ?? AvailableGuardId;
+        int guardId = data.SyncedWiseManGuardId ?? AvailableGuardId;
         if (guardId == 0) return;
         data.RefSuccess = false;
         // 発動通知より先に防御結果が届いても記録し、過去の結果で次の盾を消費しない。

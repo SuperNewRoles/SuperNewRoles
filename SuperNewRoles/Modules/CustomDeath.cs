@@ -17,15 +17,30 @@ public static class CustomDeathExtensions
     {
         player.CustomDeath(deathType);
     }
-    [CustomRPC]
     public static void RpcCustomDeath(this ExPlayerControl source, ExPlayerControl target, CustomDeathType deathType)
     {
+        if (deathType == CustomDeathType.Kill)
+        {
+            // 通常ボタンはホスト、役職キルは操作端末で一度だけ判定する。
+            // 盾がない場合も 0 を送り、受信時の発動状態で再判定させない。
+            int guardId = source != target ? target?.GetAbility<WiseManAbility>()?.AvailableGuardId ?? 0 : 0;
+            RpcNormalKill(source, target, guardId);
+            return;
+        }
+        RpcSpecialDeath(source, target, deathType);
+    }
+
+    [CustomRPC]
+    private static void RpcSpecialDeath(ExPlayerControl source, ExPlayerControl target, CustomDeathType deathType)
+    {
+        if (deathType == CustomDeathType.Kill) return;
         CustomDeath(target, deathType, source);
     }
-    [CustomRPC(HostOnly = true)]
-    internal static void RpcKillWiseMan(ExPlayerControl source, ExPlayerControl target, int guardId)
+
+    [CustomRPC]
+    private static void RpcNormalKill(ExPlayerControl source, ExPlayerControl target, int guardId)
     {
-        if (source?.Player == null || target?.Player == null) return;
+        if (source?.Player == null || target?.Player == null || guardId < 0) return;
         LogDeath(target, CustomDeathType.Kill, source);
         ResolveNormalKill(source, target, guardId);
     }
@@ -33,7 +48,7 @@ public static class CustomDeathExtensions
     private static void ResolveNormalKill(ExPlayerControl source, ExPlayerControl target, int? guardId = null)
     {
         if (source == null) throw new ArgumentNullException(nameof(source));
-        var attempt = new TryKillEventData(source, target, true, CustomDeathType.Kill) { HostWiseManGuardId = guardId };
+        var attempt = new TryKillEventData(source, target, true, CustomDeathType.Kill) { SyncedWiseManGuardId = guardId };
         TryKillEvent.Dispatch(attempt);
         if (!attempt.RefSuccess || attempt.RefTarget?.Player == null) return;
         target = attempt.RefTarget;
