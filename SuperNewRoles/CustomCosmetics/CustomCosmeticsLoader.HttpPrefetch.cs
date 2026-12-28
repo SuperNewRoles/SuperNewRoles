@@ -585,7 +585,9 @@ public partial class CustomCosmeticsLoader
         }
     }
 
-    // 配布一覧の記載を優先し、404 のときだけ同じ配布元で確認した別名を一度試す。
+    // TODO: 配布元のファイル名の誤記3件に対する暫定対応。404 のときだけ別名を一度試す。
+    // 配布元に修正を依頼し、配布一覧のURLで取得できるようになった項目から表を削除する。
+    // 全件解消後は、この表と GetSpriteRetry、通常取得・プリフェッチ双方の再試行処理を削除する。
     internal static string GetSpriteFallbackUrl(string url, long responseCode)
     {
         if (responseCode != 404) return null;
