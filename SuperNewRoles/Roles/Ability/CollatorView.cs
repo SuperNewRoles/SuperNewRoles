@@ -27,7 +27,8 @@ internal sealed class CollatorView(CollatorSamples samples, Action<byte> select)
     private (float Width, float Height, bool Meeting) layout;
     private float step;
     private const int TaskColumns = 8;
-    private const float RowHeight = 0.55f;
+    private const float TaskTubeSize = 0.615f;
+    private const float RowHeight = 0.72f;
 
     internal static bool CanInteract => MeetingHud.Instance != null &&
         MeetingHud.Instance.state is (MeetingHud.MeetingStates.Discussion or MeetingHud.MeetingStates.NotVoted or MeetingHud.MeetingStates.Voted) &&
@@ -245,13 +246,14 @@ internal sealed class CollatorView(CollatorSamples samples, Action<byte> select)
         layout = (halfWidth, halfHeight, meeting);
         // 会議中はスキップとタイマーの間に配置し、下端の Ping 表示を避ける。
         float span = Mathf.Min(3.9f, halfWidth * 0.8f);
-        step = meeting ? Mathf.Min(0.36f, span / tubes.Count) : 0.31f;
+        step = meeting ? Mathf.Min(0.36f, span / tubes.Count) : 0.28f;
         int columns = meeting ? tubes.Count : TaskColumns;
         float center = (columns - 1) * step / 2;
         float left = meeting ? -center - 0.2f : -halfWidth + 0.32f;
-        root.transform.localPosition = new(left, -halfHeight + (meeting ? 0.78f : 0.4f), meeting ? -40f : -5f);
+        root.transform.localPosition = new(left, -halfHeight + (meeting ? 0.78f : 0.5f), meeting ? -40f : -5f);
         // 試験管の正方形スプライトには左右に透明な余白がある。
-        float scale = empty == null ? 1f : Mathf.Min(step * 1.32f, meeting ? 0.42f : 0.52f) / empty.bounds.size.y;
+        float size = meeting ? Mathf.Min(step * 1.32f, 0.42f) : TaskTubeSize;
+        float scale = empty == null ? 1f : size / empty.bounds.size.y;
         for (int i = 0; i < tubes.Count; i++)
         {
             var t = tubes[i].Glass.transform;
@@ -263,20 +265,31 @@ internal sealed class CollatorView(CollatorSamples samples, Action<byte> select)
     private int HitTest(Camera camera, Vector2 screen)
     {
         Vector3 point = root.transform.InverseTransformPoint(camera.ScreenToWorldPoint(screen));
-        for (int i = 0; i < samples.Tubes.Count; i++)
-        {
-            var delta = point - tubes[i].Glass.transform.localPosition;
-            if (Mathf.Abs(delta.x) <= step / 2 && Mathf.Abs(delta.y) <= 0.21f) return i;
-        }
-        return -1;
+        // 採取演出で動くスプライトとは独立に、配置時の行と列から判定する。
+        bool meeting = samples.InMeeting;
+        int row = meeting ? 0 : Mathf.RoundToInt(point.y / RowHeight);
+        float dy = point.y - row * RowHeight;
+        if (row < 0 || Mathf.Abs(dy) > (meeting ? 0.21f : TaskTubeSize / 2)) return -1;
+
+        // 傾きを補正し、隣り合う列の境界は右側の試験管だけに割り当てる。
+        float x = meeting ? point.x : point.x - dy * 0.55f;
+        int column = Mathf.FloorToInt(x / step + 0.5f);
+        int columns = meeting ? tubes.Count : TaskColumns;
+        if (column < 0 || column >= columns) return -1;
+        int index = row * columns + column;
+        return index < samples.Tubes.Count ? index : -1;
     }
 
     private void ShowName(int index)
     {
         tooltip.text = samples.Tubes[index].Name;
         var pos = tubes[index].Glass.transform.localPosition;
-        if (!samples.InMeeting) pos.x = Mathf.Max(pos.x, 0.7f);
-        tooltip.transform.localPosition = pos + new Vector3(0, 0.34f, -0.1f);
+        if (!samples.InMeeting)
+        {
+            pos.x = Mathf.Max(pos.x, 0.7f);
+            pos.y = Mathf.Max(pos.y, (tubes.Count - 1) / TaskColumns * RowHeight);
+        }
+        tooltip.transform.localPosition = pos + new Vector3(0, samples.InMeeting ? 0.34f : 0.46f, -0.1f);
     }
 
     private int HandleTouch(Camera camera)
