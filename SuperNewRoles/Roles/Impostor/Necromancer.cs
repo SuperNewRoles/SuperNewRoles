@@ -105,15 +105,6 @@ public class NecromancerCurseButtonAbility : TargetCustomButtonBase, IAbilityCou
         return (tasks, completed);
     }
 
-    // 旧RPCの受信経路を残す。新規の付与では再配布前の同じタスク情報を全端末に送る。
-    [CustomRPC]
-    public static void RpcAssignRevenant(ExPlayerControl player)
-    {
-        if (!CanAssign(player)) return;
-        var (tasks, completed) = CaptureTasks(player);
-        AssignRevenant(player, tasks, completed);
-    }
-
     [CustomRPC]
     private void RpcAssignRevenantWithTasks(ExPlayerControl player, List<byte> tasks, List<uint> completed)
     {
