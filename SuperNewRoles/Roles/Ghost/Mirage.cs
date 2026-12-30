@@ -87,20 +87,19 @@ public class MirageAbility : CustomButtonBase, IAbilityCount
 
     public override void OnClick()
     {
-        HashSet<byte> seen = new();
-        List<PlayerControl> players = new();
-        foreach (var body in GameObject.FindObjectsOfType<DeadBody>())
-        {
-            var player = GetCopySource(body);
-            if (player != null && seen.Add(body.ParentId))
-                players.Add(player);
-        }
-        if (players.Count == 0)
+        // 儀式死体を除外してから、通常死体が複数あるプレイヤーも1人分として抽選する。
+        var source = GameObject.FindObjectsOfType<DeadBody>()
+            .Select(GetCopySource)
+            .Where(player => player != null)
+            .DistinctBy(player => player.PlayerId)
+            .ToList()
+            .GetRandom();
+        if (source == null)
             return;
 
         if (LimitUse)
             this.UseAbilityCount();
-        RpcSpawnDeadbody(players.GetRandom(), ExPlayerControl.LocalPlayer.transform.position);
+        RpcSpawnDeadbody(source, ExPlayerControl.LocalPlayer.transform.position);
     }
 
     private void OnPlayerDead(DieEventData data)
