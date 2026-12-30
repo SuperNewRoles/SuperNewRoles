@@ -118,7 +118,8 @@ public class MushroomerAbility : AbilityBase
     private void CustomTriggerSpores(Mushroom mushroom)
     {
         mushroom.secondsSporeIsActive = explosionDurationTime;
-        mushroom.transform.localScale = Vector3.one * explosionRange;
+        // Z まで拡大すると子の胞子マスクが遮蔽できる奥行きから外れる。
+        mushroom.transform.localScale = new Vector3(explosionRange, explosionRange, 1f);
         mushroom.TriggerSpores();
         // カスタムキノコはテンプレートから生成されるため、TriggerSpores() 後に sporeMask が非アクティブのまま残ることがある。
         // バニラと同じ視界になるよう、明示的に有効化してスケールを設定する。

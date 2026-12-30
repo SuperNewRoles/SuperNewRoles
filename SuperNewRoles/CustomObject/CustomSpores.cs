@@ -50,8 +50,8 @@ public static class CustomSpores
     public static Mushroom AddMushroomAsync(FungleShipStatus ship, Vector2 position, int id = -1)
     {
         Dictionary<int, Mushroom> mushrooms = mushRooms;
-        Vector3 position3 = position;
-        position3.z = 1;
+        // 天然キノコと同じ Z に置く。奥にずれると胞子のマスクがプレイヤーを隠せない。
+        Vector3 position3 = new(position.x, position.y, 0f);
         Il2CppSystem.Collections.Generic.Dictionary<int, Mushroom> mushroomsShip = null;
 
         if (ModHelpers.IsMap(MapNames.Fungle))
