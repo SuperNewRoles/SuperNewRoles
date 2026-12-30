@@ -5,6 +5,7 @@ using SuperNewRoles.Events.PCEvents;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Roles.Ability;
 using SuperNewRoles.Roles.Ability.CustomButton;
+using SuperNewRoles.Roles.Impostor;
 using UnityEngine;
 
 namespace SuperNewRoles.Roles.Ghost;
@@ -60,9 +61,19 @@ public class MirageAbility : CustomButtonBase, IAbilityCount
         SubscribeWithAbility(DieEvent.Instance, OnPlayerDead);
     }
 
+    private static ExPlayerControl GetCopySource(DeadBody body)
+    {
+        if (body == null || OrpheusMainAbility.IsManagedCorpseBody(body))
+            return null;
+        return ExPlayerControl.ById(body.ParentId);
+    }
+
     public override bool CheckIsAvailable()
     {
-        return GameObject.FindObjectsOfType<DeadBody>().Length > 0;
+        foreach (var body in GameObject.FindObjectsOfType<DeadBody>())
+            if (GetCopySource(body) != null)
+                return true;
+        return false;
     }
 
     public override bool CheckHasButton()
@@ -72,15 +83,13 @@ public class MirageAbility : CustomButtonBase, IAbilityCount
 
     public override void OnClick()
     {
-        HashSet<byte> deadPlayers = new();
-        foreach (var deadBody in GameObject.FindObjectsOfType<DeadBody>())
-            deadPlayers.Add(deadBody.ParentId);
+        HashSet<byte> seen = new();
         List<ExPlayerControl> players = new();
-        foreach (var player in deadPlayers)
+        foreach (var body in GameObject.FindObjectsOfType<DeadBody>())
         {
-            ExPlayerControl pl = ExPlayerControl.ById(player);
-            if (pl != null)
-                players.Add(pl);
+            var player = GetCopySource(body);
+            if (player != null && seen.Add(body.ParentId))
+                players.Add(player);
         }
         if (players.Count == 0)
             return;
