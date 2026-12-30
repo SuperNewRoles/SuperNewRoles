@@ -12,10 +12,10 @@ public class ResultGhostRoleTests
         var first = new AdditionalTempData.PlayerRoleInfo { PlayerId = 1, PlayerName = "A" };
         var second = new AdditionalTempData.PlayerRoleInfo { PlayerId = 2, PlayerName = "A", GhostRoleId = GhostRoleId.Mirage };
         var roles = new[] { first, second };
-        Assert.Same(first, EndGameManagerSetUpPatch.FindWinnerRole(roles, 1, "A"));
-        Assert.Same(second, EndGameManagerSetUpPatch.FindWinnerRole(roles, 2, "A"));
-        Assert.Null(EndGameManagerSetUpPatch.FindWinnerRole(roles, null, "A"));
-        Assert.Same(first, EndGameManagerSetUpPatch.FindWinnerRole([first], null, "A"));
+        Assert.Same(first, ResultRoles.FindWinnerRole(roles, 1, "A"));
+        Assert.Same(second, ResultRoles.FindWinnerRole(roles, 2, "A"));
+        Assert.Null(ResultRoles.FindWinnerRole(roles, null, "A"));
+        Assert.Same(first, ResultRoles.FindWinnerRole([first], null, "A"));
     }
 
     [Theory]
@@ -27,23 +27,23 @@ public class ResultGhostRoleTests
     {
         string Label(GhostRoleId id) => $"<color=red>{id}</color>";
         string expected = $" [{Label(role)}]";
-        Assert.Equal(expected, EndGameManagerSetUpPatch.FormatGhostHistory([role], role, Label));
-        Assert.Equal(expected, EndGameManagerSetUpPatch.FormatGhostHistory([], role, Label));
-        Assert.Equal(expected, EndGameManagerSetUpPatch.FormatGhostHistory(null, role, Label));
+        Assert.Equal(expected, ResultRoles.FormatGhostHistory([role], role, Label));
+        Assert.Equal(expected, ResultRoles.FormatGhostHistory([], role, Label));
+        Assert.Equal(expected, ResultRoles.FormatGhostHistory(null, role, Label));
     }
 
     [Fact]
     public void UnassignedPlayerHasNoGhostLabel()
     {
         const GhostRoleId none = GhostRoleId.None;
-        Assert.Empty(EndGameManagerSetUpPatch.FormatGhostHistory([none], none, id => id.ToString()));
-        Assert.Empty(EndGameManagerSetUpPatch.FormatGhostHistory([], none, id => id.ToString()));
+        Assert.Empty(ResultRoles.FormatGhostHistory([none], none, id => id.ToString()));
+        Assert.Empty(ResultRoles.FormatGhostHistory([], none, id => id.ToString()));
     }
 
     [Fact]
     public void RemovalAndReassignmentPreserveOrderWithoutInternalNoneLabel()
     {
-        var text = EndGameManagerSetUpPatch.FormatGhostHistory(
+        var text = ResultRoles.FormatGhostHistory(
             [GhostRoleId.Cantera, GhostRoleId.None, GhostRoleId.Mirage], GhostRoleId.Mirage, id => id.ToString());
         Assert.Equal(" [Cantera → − → Mirage]", text);
     }

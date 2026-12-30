@@ -176,7 +176,7 @@ public static class SendChatPatch
             else
                 builder.Append("　");
             var taskInfo = data.TasksTotal > 0 ? $"<color=#FAD934FF>({data.TasksCompleted}/{data.TasksTotal})</color>" : "";
-            string roleText = EndGameManagerSetUpPatch.BuildFinalRoleText(data);
+            string roleText = ResultRoles.BuildFinalRoleText(data);
             string playerName = ModHelpers.Cs(Palette.PlayerColors[data.ColorId], data.PlayerName);
             if (data.LoversHeartColor != null)
                 playerName += ModHelpers.Cs(data.LoversHeartColor.Value, " ♥");
