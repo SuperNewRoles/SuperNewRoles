@@ -107,7 +107,7 @@ internal sealed class CollatorAbility : TargetCustomButtonBase
             ModTranslation.GetString("CollatorResult", pair.First.Name, pair.Second.Name, ModTranslation.GetString(key)));
     }
 
-    [CustomRPC(onlyOtherPlayer: true, RequireSenderAsFirstArgument = true)]
+    [CustomRPC(onlyOtherPlayer: true)]
     public static void RpcSyncCollatorRemaining(ExPlayerControl sender, int meeting, int remaining)
     {
         if (sender == null || meeting != MeetingStartEvent.MeetingCount) return;
