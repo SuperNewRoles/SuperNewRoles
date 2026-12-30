@@ -90,12 +90,12 @@ public sealed class RocketLauncherKillAnimation : ICustomKillAnimation
             _victimPlayer.cosmetics.UpdateNameVisibility();
         }
 
+        // UIカメラの対象にしつつ、本体・ハット・バイザーの描画順は維持する。
         foreach (var renderer in _victimPlayer.GetComponentsInChildren<SpriteRenderer>(true))
         {
             if (renderer == null)
                 continue;
             renderer.gameObject.layer = 5;
-            renderer.sortingOrder = 10;
         }
     }
 
