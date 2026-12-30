@@ -40,8 +40,8 @@ internal sealed class Telepath : ModifierBase<Telepath>
     [CustomOptionBool("TelepathKnowKill", true)]
     public static bool TelepathKnowKill;
 
-    internal static bool CanAssign(int impostors)
-        => CanAssign(impostors, TelepathKnowRole, TelepathKnowPosition, TelepathKnowKill);
+    public override bool CanAssign(int impostorCount)
+        => CanAssign(impostorCount, TelepathKnowRole, TelepathKnowPosition, TelepathKnowKill);
 
     internal static bool CanAssign(int impostors, bool role, bool position, bool kill)
         => impostors >= 2 && (role || position || kill);

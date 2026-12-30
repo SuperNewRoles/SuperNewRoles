@@ -224,7 +224,7 @@ public static partial class AssignRoles
         foreach (var modifier in CustomRoleManager.AllModifiers)
         {
             var id = modifier.ModifierRole;
-            if (id == ModifierRoleId.Telepath && !Telepath.CanAssign(impostorCount)) continue;
+            if (!modifier.CanAssign(impostorCount)) continue;
             if (modifier.HiddenOption || id == ModifierRoleId.Lovers ||
                 !RoleOptionManager.TryGetModifierRoleOption(id, out var option)) continue;
 
