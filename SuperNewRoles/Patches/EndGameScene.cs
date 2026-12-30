@@ -555,18 +555,7 @@ public class EndGameManagerSetUpPatch
         }
         string roleChain = string.Join($" {arrow} ", parts);
 
-        if (roleInfo.GhostRoleHistory != null && roleInfo.GhostRoleHistory.Count > 1)
-        {
-            var ghostParts = new List<string>();
-            foreach (var g in roleInfo.GhostRoleHistory)
-            {
-                if (CustomRoleManager.TryGetGhostRoleById(g, out var ghostRole))
-                    ghostParts.Add(ModHelpers.CsWithTranslation(ghostRole.RoleColor, g.ToString()));
-                else
-                    ghostParts.Add(g.ToString());
-            }
-            roleChain += $"\n[Ghost] {string.Join($" {arrow} ", ghostParts)}";
-        }
+        roleChain += FormatGhostHistory(roleInfo.GhostRoleHistory, roleInfo.GhostRoleId, GhostRoleLabel);
 
         if (roleInfo.modifierMarks.Count > 0)
         {
@@ -576,6 +565,24 @@ public class EndGameManagerSetUpPatch
         }
 
         return roleChain;
+    }
+
+    private static string GhostRoleLabel(GhostRoleId id)
+        => CustomRoleManager.TryGetGhostRoleById(id, out var role)
+            ? ModHelpers.CsWithTranslation(role.RoleColor, id.ToString())
+            : id.ToString();
+
+    internal static string FormatGhostHistory(IReadOnlyList<GhostRoleId> history, GhostRoleId current,
+        Func<GhostRoleId, string> label)
+    {
+        // 切断時など履歴が空なら、保存されている最終役職を使う。
+        if (history == null || history.Count == 0)
+            return current == GhostRoleId.None ? "" : $" [{label(current)}]";
+        if (history.All(id => id == GhostRoleId.None)) return "";
+
+        // 解除は履歴に残し、通常の未割り当てとは区別する。
+        var parts = history.Select(id => id == GhostRoleId.None ? "−" : label(id));
+        return $" [{string.Join(" → ", parts)}]";
     }
 
     private static void CreateRoleSummary(EndGameManager instance)
