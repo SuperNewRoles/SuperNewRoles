@@ -286,11 +286,14 @@ public class CustomCosmeticsLayer
         cosmeticsLayer.transform.localPosition = new(0, 0, -0.0001f);
 
         var hat = cosmeticsLayer.hat;
+        // プレイヤーのハットはアニメーションで親のZが本体に同期する。
+        // Backをさらに奥に置くとデッキに隠れるため、前後関係はsortingOrderだけで決める。
+        bool isPlayer = cosmeticsLayer.transform.parent.GetComponent<PlayerControl>() != null;
         visor1 = CreateVisorLayer(cosmeticsLayer, "visor1", -0.8f, 40);
-        hat1 = CreateHatLayer(cosmeticsLayer, hat, "hat1", 30, 4);
+        hat1 = CreateHatLayer(cosmeticsLayer, hat, "hat1", isPlayer ? 0f : 0.7f, 30, 4);
         hat1.LayerNumber = 1;
         visor2 = CreateVisorLayer(cosmeticsLayer, "visor2", -0.51f, 20);
-        hat2 = CreateHatLayer(cosmeticsLayer, hat, "hat2", 10, 5);
+        hat2 = CreateHatLayer(cosmeticsLayer, hat, "hat2", isPlayer ? 0f : 0.6f, 10, 5);
         hat2.LayerNumber = 2;
 
         CustomCosmeticsLayers.visorLayer1s[cosmeticsLayer.visor.GetInstanceID()] = visor1;
@@ -333,7 +336,7 @@ public class CustomCosmeticsLayer
         // if (cosmeticsLayer.visor)
         return visorLayer;
     }
-    private CustomHatLayer CreateHatLayer(CosmeticsLayer baseLayer, HatParent hatParent, string hatName, int sortingOrder, int sortingOrderBack)
+    private CustomHatLayer CreateHatLayer(CosmeticsLayer baseLayer, HatParent hatParent, string hatName, float backOffsetZ, int sortingOrder, int sortingOrderBack)
     {
         // 新しいCustomHatLayerの生成と共通設定の適用
         CustomHatLayer hatLayer = new GameObject(hatName).AddComponent<CustomHatLayer>();
@@ -362,8 +365,7 @@ public class CustomCosmeticsLayer
         // バックレイヤーの作成と設定
         hatLayer.BackLayer = new GameObject("back").AddComponent<SpriteRenderer>();
         hatLayer.BackLayer.transform.parent = hatLayer.transform;
-        // Backをプレイヤーの奥に離すとAirshipのデッキに隠れる。2枚の前後関係はsortingOrderで決める。
-        hatLayer.BackLayer.transform.localPosition = new Vector3(0f, 0f, 0.6f);
+        hatLayer.BackLayer.transform.localPosition = new Vector3(0f, 0f, backOffsetZ);
         hatLayer.BackLayer.transform.localScale = Vector3.one;
         hatLayer.BackLayer.gameObject.layer = baseLayer.gameObject.layer;
         hatLayer.BackLayer.material = hatParent.BackLayer.material;
