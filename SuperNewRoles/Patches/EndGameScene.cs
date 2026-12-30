@@ -428,6 +428,7 @@ public class EndGameManagerSetUpPatch
     private static void CreatePlayerObjects(EndGameManager instance)
     {
         textMeshPros.Clear();
+        bool hasGhostWinner = false;
         // 既存のプレイヤーオブジェクトを削除
         foreach (PoolablePlayer pb in instance.transform.GetComponentsInChildren<PoolablePlayer>())
         {
@@ -483,10 +484,11 @@ public class EndGameManagerSetUpPatch
             if (roleInfo != null)
             {
                 string roleText = ResultRoles.BuildFinalRoleText(roleInfo);
+                hasGhostWinner |= roleInfo.GhostRoleId != GhostRoleId.None;
                 string playerName = ModHelpers.Cs(Palette.PlayerColors[roleInfo.ColorId], roleInfo.PlayerName);
                 if (roleInfo.LoversHeartColor != null)
                     playerName += ModHelpers.Cs(roleInfo.LoversHeartColor.Value, " ♥");
-                nameText.text = $"{playerName}{roleInfo.NameSuffix}\n{string.Join("\n", roleText)}";
+                nameText.text = $"{playerName}{roleInfo.NameSuffix}\n{roleText}";
                 customCosmeticsLayer.hat2?.SetHat(roleInfo.Hat2Id, roleInfo.ColorId);
                 customCosmeticsLayer.visor2?.SetVisor(roleInfo.Visor2Id, roleInfo.ColorId);
                 playerObj.transform.localScale *= roleInfo.additionalSize;
@@ -528,6 +530,34 @@ public class EndGameManagerSetUpPatch
                     playerObj.cosmetics.nameTextContainer.transform.localPosition = new(0.2f, -0.2f, 0f);
                 }
             }
+        }
+        if (hasGhostWinner && textMeshPros.Count > 1)
+            LayoutWinnerLabels(Camera.main);
+    }
+
+    private static void LayoutWinnerLabels(Camera camera)
+    {
+        // 左右の操作ボタンを避け、中央から左右交互に並ぶ勝者のラベルを千鳥配置にする。
+        int count = textMeshPros.Count;
+        int rows = Mathf.CeilToInt(Mathf.Sqrt(count / 2f));
+        float step = 0.68f / (2 * (count / 2) + rows);
+        float rowHeight = 0.24f / rows;
+        float height = camera.orthographicSize * 2f;
+        for (int i = 0; i < count; i++)
+        {
+            var label = textMeshPros[i];
+            int column = i % 2 == 0 ? -i / 2 : (i + 1) / 2;
+            int row = (column % rows + rows) % rows;
+            var center = camera.ViewportToWorldPoint(new Vector3(
+                0.5f + column * step, 0.03f + (row + 0.5f) * rowHeight, camera.nearClipPlane));
+            label.ForceMeshUpdate();
+            var bounds = label.bounds;
+            float scale = Mathf.Min(label.transform.localScale.x,
+                height * camera.aspect * step * rows * 0.94f / Mathf.Max(bounds.size.x, 0.01f),
+                height * rowHeight * 0.9f / Mathf.Max(bounds.size.y, 0.01f));
+            label.transform.localScale = Vector3.one * scale;
+            center.z = label.transform.position.z;
+            label.transform.position = center - bounds.center * scale;
         }
     }
 
