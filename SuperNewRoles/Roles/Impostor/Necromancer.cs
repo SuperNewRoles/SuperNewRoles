@@ -81,7 +81,6 @@ public class NecromancerCurseButtonAbility : TargetCustomButtonBase, IAbilityCou
         var target = Target;
         if (!HasCount || !CanAssign(target)) return;
         var (tasks, completed) = CaptureTasks(target);
-        if (!IsValidTaskSnapshot(tasks, completed)) return;
         this.UseAbilityCount();
         RpcAssignRevenantWithTasks(target, tasks, completed);
     }
@@ -108,20 +107,8 @@ public class NecromancerCurseButtonAbility : TargetCustomButtonBase, IAbilityCou
     [CustomRPC]
     private void RpcAssignRevenantWithTasks(ExPlayerControl player, List<byte> tasks, List<uint> completed)
     {
-        if (!CanAssign(player) || !IsValidTaskSnapshot(tasks, completed)) return;
+        if (!CanAssign(player)) return;
         AssignRevenant(player, tasks, completed);
-    }
-
-    private static bool IsValidTaskSnapshot(List<byte> tasks, List<uint> completed)
-    {
-        if (tasks == null || completed == null || completed.Count > tasks.Count) return false;
-        var ship = ShipStatus.Instance;
-        if (ship == null || tasks.Any(id => ship.GetTaskById(id) == null)) return false;
-        for (int i = 0; i < completed.Count; i++)
-        {
-            if (completed[i] >= tasks.Count || (i > 0 && completed[i] <= completed[i - 1])) return false;
-        }
-        return true;
     }
 
     private static void AssignRevenant(ExPlayerControl player, List<byte> tasks, List<uint> completed)
