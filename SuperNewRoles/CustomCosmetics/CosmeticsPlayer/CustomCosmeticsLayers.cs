@@ -289,11 +289,11 @@ public class CustomCosmeticsLayer
         // プレイヤーのハットはアニメーションで親のZが本体に同期する。
         // Backをさらに奥に置くとデッキに隠れるため、前後関係はsortingOrderだけで決める。
         bool isPlayer = cosmeticsLayer.transform.parent.GetComponent<PlayerControl>() != null;
-        visor1 = CreateVisorLayer(cosmeticsLayer, "visor1", -0.8f, 40);
-        hat1 = CreateHatLayer(cosmeticsLayer, hat, "hat1", isPlayer ? 0f : 0.7f, 30, 4);
+        visor1 = CreateVisorLayer(cosmeticsLayer, "visor1", -0.8f, 11);
+        hat1 = CreateHatLayer(cosmeticsLayer, hat, "hat1", isPlayer ? 0f : 0.7f, 10, 4);
         hat1.LayerNumber = 1;
-        visor2 = CreateVisorLayer(cosmeticsLayer, "visor2", -0.51f, 20);
-        hat2 = CreateHatLayer(cosmeticsLayer, hat, "hat2", isPlayer ? 0f : 0.6f, 10, 5);
+        visor2 = CreateVisorLayer(cosmeticsLayer, "visor2", -0.51f, 9);
+        hat2 = CreateHatLayer(cosmeticsLayer, hat, "hat2", isPlayer ? 0f : 0.6f, 8, 5);
         hat2.LayerNumber = 2;
 
         CustomCosmeticsLayers.visorLayer1s[cosmeticsLayer.visor.GetInstanceID()] = visor1;
