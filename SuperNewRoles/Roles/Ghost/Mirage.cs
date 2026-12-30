@@ -61,11 +61,15 @@ public class MirageAbility : CustomButtonBase, IAbilityCount
         SubscribeWithAbility(DieEvent.Instance, OnPlayerDead);
     }
 
-    private static ExPlayerControl GetCopySource(DeadBody body)
+    private static bool CanSpawnBody(PlayerControl player)
+        => player != null && player.Data != null && player.Data.Role != null;
+
+    private static PlayerControl GetCopySource(DeadBody body)
     {
         if (body == null || OrpheusMainAbility.IsManagedCorpseBody(body))
             return null;
-        return ExPlayerControl.ById(body.ParentId);
+        var player = ExPlayerControl.ById(body.ParentId)?.Player;
+        return CanSpawnBody(player) ? player : null;
     }
 
     public override bool CheckIsAvailable()
@@ -84,7 +88,7 @@ public class MirageAbility : CustomButtonBase, IAbilityCount
     public override void OnClick()
     {
         HashSet<byte> seen = new();
-        List<ExPlayerControl> players = new();
+        List<PlayerControl> players = new();
         foreach (var body in GameObject.FindObjectsOfType<DeadBody>())
         {
             var player = GetCopySource(body);
@@ -109,6 +113,9 @@ public class MirageAbility : CustomButtonBase, IAbilityCount
     [CustomRPC]
     public void RpcSpawnDeadbody(PlayerControl player, Vector3 position)
     {
+        if (!CanSpawnBody(player))
+            return;
+
         DeadBody deadBody = GameObject.Instantiate<DeadBody>(GameManager.Instance.GetDeadBody(Player.Data.Role));
         deadBody.ParentId = player.PlayerId;
         foreach (var bodyRenderer in deadBody.bodyRenderers)
