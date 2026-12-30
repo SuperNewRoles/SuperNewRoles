@@ -34,11 +34,9 @@ public static class CustomSpores
     {
         var currentShip = ShipStatus.Instance;
         if (currentShip == null) return;
-        FungleShipStatus fungleShipStatus = currentShip.TryCast<FungleShipStatus>();
-        if (fungleShipStatus != null)
-        {
-            Place(fungleShipStatus);
-        }
+        var fungle = currentShip.TryCast<FungleShipStatus>();
+        if (fungle != null)
+            Place(fungle);
         else
             MapLoader.LoadMap(MapNames.Fungle, map => Place(map?.TryCast<FungleShipStatus>()));
 
@@ -53,29 +51,19 @@ public static class CustomSpores
 
     public static Mushroom AddMushroomAsync(FungleShipStatus ship, Vector2 position, int id = -1)
     {
-        Dictionary<int, Mushroom> mushrooms = mushRooms;
-        // 天然キノコと同じ Z に置く。奥にずれると胞子のマスクがプレイヤーを隠せない。
-        Vector3 position3 = new(position.x, position.y, 0f);
-        Il2CppSystem.Collections.Generic.Dictionary<int, Mushroom> mushroomsShip = null;
-
-        if (ModHelpers.IsMap(MapNames.Fungle))
-        {
-            mushroomsShip = ship.sporeMushrooms;
-            mushrooms = null;
-        }
-        else
-        {
-            mushroomsShip = null;
-        }
+        // ship は別マップから読み込んだプレハブの場合がある。登録先はプレイ中のマップで決める。
+        var currentShip = ShipStatus.Instance;
+        if (currentShip == null || ship == null) return null;
+        var fungle = currentShip.TryCast<FungleShipStatus>();
 
         if (id == -1)
         {
-            if (mushrooms != null)
-                id = mushrooms.Count <= 0 ? 0 : mushrooms.Max(x => x.Key) + 1;
+            if (fungle == null)
+                id = mushRooms.Count == 0 ? 0 : mushRooms.Keys.Max() + 1;
             else
             {
                 int maxId = 0;
-                foreach (var kvp in mushroomsShip)
+                foreach (var kvp in fungle.sporeMushrooms)
                 {
                     if (kvp.Key > maxId) maxId = kvp.Key;
                 }
@@ -92,17 +80,19 @@ public static class CustomSpores
             return null;
         }
 
-        Mushroom newmushRoom = UnityEngine.Object.Instantiate(templateMushroom, ShipStatus.Instance.transform);
-        newmushRoom.transform.position = position3;
-        newmushRoom.id = id;
-        newmushRoom.origPosition = position3;
+        var mushroom = UnityEngine.Object.Instantiate(templateMushroom, currentShip.transform);
+        // 天然キノコと同じ Z に置く。奥にずれると胞子のマスクがプレイヤーを隠せない。
+        Vector3 origin = new(position.x, position.y, 0f);
+        mushroom.transform.position = origin;
+        mushroom.id = id;
+        mushroom.origPosition = origin;
 
-        if (mushrooms != null)
-            mushrooms.Add(id, newmushRoom);
+        if (fungle == null)
+            mushRooms.Add(id, mushroom);
         else
-            mushroomsShip.Add(id, newmushRoom);
+            fungle.sporeMushrooms.Add(id, mushroom);
 
-        return newmushRoom;
+        return mushroom;
     }
 
     public static Mushroom GetMushroomFromId(int id)
