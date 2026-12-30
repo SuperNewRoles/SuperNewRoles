@@ -25,6 +25,7 @@ public class AreaKillButtonAbility : CustomButtonBase
     public Color? CustomColor { get; }
     public CustomDeathType CustomDeathType { get; }
     public bool IsUsed { get; private set; }
+    private readonly bool _resetUsageOnRevive;
     public override Sprite Sprite => CustomSprite ?? HudManager.Instance?.KillButton?.graphic?.sprite;
     public override string buttonText => CustomButtonText ?? FastDestroyableSingleton<TranslationController>.Instance.GetString(StringNames.KillLabel);
     protected override KeyType keytype => KeyType.Ability1;
@@ -45,7 +46,8 @@ public class AreaKillButtonAbility : CustomButtonBase
         Color? customColor = null,
         CustomDeathType customDeathType = CustomDeathType.Kill,
         Action<List<ExPlayerControl>> beforeKillCallback = null,
-        Action callback = null
+        Action callback = null,
+        bool resetUsageOnRevive = false
     )
     {
         CanKill = canKill;
@@ -64,12 +66,12 @@ public class AreaKillButtonAbility : CustomButtonBase
         IsUsed = false;
         BeforeKillCallback = beforeKillCallback;
         Callback = callback;
+        _resetUsageOnRevive = resetUsageOnRevive;
     }
 
-    internal void RestoreSelfBombAfterRevive()
+    internal void OnRevived()
     {
-        // 同じ範囲キルでも侍の必殺技は試合中に一度だけ。
-        if (!IsUsed || Player.Role != RoleId.SelfBomber) return;
+        if (!_resetUsageOnRevive || !IsUsed) return;
         IsUsed = false;
         ResetTimer();
     }

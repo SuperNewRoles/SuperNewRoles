@@ -30,6 +30,7 @@ class SelfBomber : RoleBase<SelfBomber>
             customSprite: AssetManager.GetAsset<Sprite>("SelfBomberBomButton.png"),
             customButtonText: ModTranslation.GetString("SelfBomberKillButtonText"),
             customDeathType: CustomDeathType.BombBySelfBomb,
+            resetUsageOnRevive: true,
             callback: () =>
             {
                 RpcSelfBomberCallback(ExPlayerControl.LocalPlayer);
