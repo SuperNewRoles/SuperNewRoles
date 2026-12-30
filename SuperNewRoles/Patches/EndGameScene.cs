@@ -425,6 +425,23 @@ public class EndGameManagerSetUpPatch
         SuperTrophyManager.OnEndGame();
     }
 
+    internal static AdditionalTempData.PlayerRoleInfo FindWinnerRole(
+        IReadOnlyList<AdditionalTempData.PlayerRoleInfo> roles, int? playerId, string playerName)
+    {
+        if (playerId.HasValue)
+            return roles.FirstOrDefault(role => role.PlayerId == playerId.Value);
+
+        // 勝者IDを取得できない場合も、同名の別人の役職を表示しない。
+        AdditionalTempData.PlayerRoleInfo match = null;
+        foreach (var role in roles)
+        {
+            if (role.PlayerName != playerName) continue;
+            if (match != null) return null;
+            match = role;
+        }
+        return match;
+    }
+
     private static void CreatePlayerObjects(EndGameManager instance)
     {
         textMeshPros.Clear();
@@ -435,9 +452,14 @@ public class EndGameManagerSetUpPatch
         }
 
         int totalCount = Mathf.CeilToInt(7.5f);
-        IEnumerable<CachedPlayerData> winners = EndGameResult.CachedWinners.ToArray().OrderBy(b => !b.IsYou ? 0 : -1);
+        // OnGameEndPatch が勝者ID順に作ったキャッシュを、本人を先頭に並べ替える前に照合する。
+        var cached = EndGameResult.CachedWinners.ToArray();
+        var ids = endGameCondition?.winners;
+        var winners = cached.Select((data, index) => (data, role: FindWinnerRole(
+            AdditionalTempData.playerRoles, ids?.Count == cached.Length ? ids[index] : null, data.PlayerName)))
+            .OrderByDescending(winner => winner.data.IsYou);
         int i = -1;
-        foreach (CachedPlayerData data in winners)
+        foreach (var (data, roleInfo) in winners)
         {
             i++;
             int direction = (i % 2 == 0) ? -1 : 1;
@@ -475,9 +497,8 @@ public class EndGameManagerSetUpPatch
 
             CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(playerObj.cosmetics);
 
-            foreach (var roleInfo in AdditionalTempData.playerRoles)
+            if (roleInfo != null)
             {
-                if (roleInfo.PlayerName != data.PlayerName) continue;
                 string roleText = BuildFinalRoleText(roleInfo);
                 string playerName = ModHelpers.Cs(Palette.PlayerColors[roleInfo.ColorId], roleInfo.PlayerName);
                 if (roleInfo.LoversHeartColor != null)
