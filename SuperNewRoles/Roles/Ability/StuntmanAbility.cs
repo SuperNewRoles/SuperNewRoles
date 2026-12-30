@@ -19,9 +19,8 @@ public class StuntmanAbility : AbilityBase, IAbilityCount
     private void OnTryKill(TryKillEventData data)
     {
         if (data.RefTarget != Player) return;
-        if (!HasCount) return;
-        Count--;
-        data.RefSuccess = false;
+        if (!data.TryGuard(this, () => HasCount)) return;
+        if (HasCount) Count--;
         if (data.Killer.AmOwner || ExPlayerControl.LocalPlayer.IsDead())
             data.RefTarget.Player.ShowFailedMurder();
         if (data.Killer.AmOwner)

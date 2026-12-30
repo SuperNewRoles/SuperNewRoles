@@ -257,11 +257,8 @@ internal sealed class SecondLittlePigGuardAbility : AbilityBase, IAbilityCount
     private void OnTryKill(TryKillEventData data)
     {
         if (data.RefTarget != Player) return;
-        if (!HasCount) return;
-        if (!IsTaskConditionMet()) return;
-
-        Count--;
-        data.RefSuccess = false;
+        if (!data.TryGuard(this, () => HasCount && IsTaskConditionMet())) return;
+        if (HasCount) Count--;
         if (data.Killer.AmOwner || ExPlayerControl.LocalPlayer.IsDead())
             data.RefTarget.Player.ShowFailedMurder();
         if (data.Killer.AmOwner)
@@ -299,12 +296,8 @@ internal sealed class ThirdLittlePigCounterAbility : AbilityBase, IAbilityCount
     private void OnTryKill(TryKillEventData data)
     {
         if (data.RefTarget != Player) return;
-        if (!HasCount) return;
-        if (!IsTaskConditionMet()) return;
-
-        // Block incoming kill
-        Count--;
-        data.RefSuccess = false;
+        if (!data.TryGuard(this, () => HasCount && IsTaskConditionMet())) return;
+        if (HasCount) Count--;
 
         // Counter-kill the attacker (host only to avoid duplicate RPC spam)
         if (AmongUsClient.Instance.AmHost && data.Killer != null && data.Killer.IsAlive())

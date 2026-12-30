@@ -33,9 +33,7 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
     public bool Active { get; private set; }
     private Vector3 position;
     public bool Guarded { get; set; }
-    private int _activationId;
-    private int _lastGuardedId;
-    internal int AvailableGuardId => Active && !Guarded ? _activationId : 0;
+    private readonly GuardActivation _shield = new();
 
     public WiseManAbility(float coolDown, float duration, bool enableWalk)
     {
@@ -92,13 +90,9 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
     private void OnTryKill(TryKillEventData data)
     {
         if (!data.RefSuccess || data.RefTarget != Player || data.Killer == Player) return;
-        int guardId = data.SyncedWiseManGuardId ?? AvailableGuardId;
-        if (guardId == 0) return;
-        data.RefSuccess = false;
-        // 発動通知より先に防御結果が届いても記録し、過去の結果で次の盾を消費しない。
-        if (guardId <= _lastGuardedId) return;
-        _lastGuardedId = guardId;
-        if (guardId == _activationId && Active)
+        if (!data.TryResolve(AbilityId, () => Active && !Guarded ? (true, _shield.Current) : null, out int guardId)) return;
+        if (!_shield.TryConsume(guardId)) return;
+        if (guardId == _shield.Current && Active)
             Guarded = true;
 
         // 波動砲自体は専用の反射処理に任せる。波動砲持ちの通常キルには反撃する。
@@ -118,12 +112,12 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
         // 同じ発信元の Reliable RPC は順番に届く。無視する発動も番号だけは進める。
         if (isActive)
         {
-            _activationId++;
+            _shield.Begin();
             if (Player.IsDead() || MeetingHud.Instance != null) return;
         }
         Active = isActive;
         this.position = position;
-        Guarded = isActive && _lastGuardedId >= _activationId;
+        Guarded = isActive && _shield.Consumed;
     }
 
     private void PhysicsUpdate(PlayerPhysicsFixedUpdateEventData data)

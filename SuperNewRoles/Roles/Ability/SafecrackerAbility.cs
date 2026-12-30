@@ -157,10 +157,9 @@ public class SafecrackerAbility : AbilityBase
     {
         if (data.RefTarget != Player) return;
 
-        if (CanKillGuard())
+        if (data.TryGuard(this, CanKillGuard))
         {
-            data.RefSuccess = false;
-            _killGuardCount++;
+            if (_killGuardCount < MaxKillGuardCount) _killGuardCount++;
             if (data.Killer.AmOwner)
                 ExPlayerControl.LocalPlayer.ResetKillCooldown();
 

@@ -115,7 +115,7 @@ public class PenguinAbility : TargetCustomButtonBase, IButtonEffect
 
     private void OnTryKill(TryKillEventData data)
     {
-        if (data.Killer != Player || data.RefTarget != targetPlayer) return;
+        if (data.IsEvaluating || data.Killer != Player || data.RefTarget != targetPlayer) return;
         EndPenguin();
     }
 

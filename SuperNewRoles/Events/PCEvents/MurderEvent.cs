@@ -1,7 +1,9 @@
+using System;
 using HarmonyLib;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Modules.Events.Bases;
 using SuperNewRoles.Mode;
+using SuperNewRoles.Roles.Ability;
 
 namespace SuperNewRoles.Events.PCEvents;
 
@@ -18,14 +20,43 @@ public class MurderEventData : IEventData
         this.resultFlags = resultFlags;
     }
 }
+
+// Detail は選ばれた能力だけが解釈する発動番号や陣営などの値。
+internal readonly record struct KillDecision(bool Blocked, ulong AbilityId, int Detail);
+
 public class TryKillEventData : IEventData
 {
     public ExPlayerControl Killer { get; }
     public CustomDeathType DeathType { get; }
     public ExPlayerControl RefTarget { get; set; }
     public bool RefSuccess { get; set; }
-    // null はローカル判定、0 は反撃なし、正数は送信者が判定したシールドの発動番号。
-    internal int? SyncedWiseManGuardId { get; init; }
+    internal bool IsEvaluating { get; init; }
+    internal KillDecision? SyncedDecision { get; init; }
+    internal KillDecision Decision { get; private set; }
+
+    internal bool TryGuard(AbilityBase ability, Func<bool> canGuard)
+        => TryResolve(ability.AbilityId, () => canGuard() ? (true, 0) : null, out _);
+
+    // 通常キルの送信前は判定のみ。送信元を含む全端末で選ばれた能力だけが効果を適用する。
+    // 特殊死など同期結果のない呼び出しでは従来どおりその場で判定・適用する。
+    internal bool TryResolve(ulong abilityId, Func<(bool Blocked, int Detail)?> evaluate, out int detail)
+    {
+        detail = 0;
+        if (!RefSuccess) return false;
+        if (SyncedDecision is { } synced)
+        {
+            if (synced == default || synced.AbilityId != abilityId) return false;
+            Decision = synced;
+        }
+        else
+        {
+            if (evaluate() is not { } result) return false;
+            Decision = new(result.Blocked, abilityId, result.Detail);
+        }
+        RefSuccess = !Decision.Blocked;
+        detail = Decision.Detail;
+        return !IsEvaluating;
+    }
 
     public TryKillEventData(ExPlayerControl killer, ExPlayerControl target, bool success, CustomDeathType deathType)
     {
@@ -58,11 +89,11 @@ public class TryKillEvent : EventTargetBase<TryKillEvent, TryKillEventData>
     internal static void Dispatch(TryKillEventData data)
     {
         Instance.Awake(data);
-        // 防御確定後に受信側で役職が外れていても、死亡処理やキル確定イベントに進めない。
-        if (data.SyncedWiseManGuardId is > 0)
-            data.RefSuccess = false;
         if (data.RefSuccess)
             FinalizeTryKillEvent.Instance.Awake(data);
+        // 受信前に能力が外れても送信側の生死判定を維持する。
+        if (data.SyncedDecision is { } decision)
+            data.RefSuccess = !decision.Blocked;
     }
 }
 

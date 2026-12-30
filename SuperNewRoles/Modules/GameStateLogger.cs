@@ -72,6 +72,7 @@ public static class GameStateLogger
 
     private static void OnTryKill(TryKillEventData data)
     {
+        if (data.IsEvaluating) return;
         Logger.Info($"[TryKill] {FormatPlayer(data.Killer)} -> {FormatPlayer(data.RefTarget)}, Success: {data.RefSuccess}", Source);
     }
 

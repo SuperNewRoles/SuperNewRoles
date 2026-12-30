@@ -138,10 +138,8 @@ public sealed class FrankensteinAbility : AbilityBase
 
     private void OnTryKill(TryKillEventData data)
     {
-        if (!ShouldBlockIncomingKill(IsMonster, _isMonsterKillInProgress)) return;
         if (data.RefTarget != Player) return;
-
-        data.RefSuccess = false;
+        if (!data.TryGuard(this, () => ShouldBlockIncomingKill(IsMonster, _isMonsterKillInProgress))) return;
 
         if (data.Killer.AmOwner)
         {

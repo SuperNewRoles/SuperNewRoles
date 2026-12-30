@@ -22,9 +22,12 @@ public static class CustomDeathExtensions
         if (deathType == CustomDeathType.Kill)
         {
             // 通常ボタンはホスト、役職キルは操作端末で一度だけ判定する。
-            // 盾がない場合も 0 を送り、受信時の発動状態で再判定させない。
-            int guardId = source != target ? target?.GetAbility<WiseManAbility>()?.AvailableGuardId ?? 0 : 0;
-            RpcNormalKill(source, target, guardId);
+            if (source?.Player == null || target?.Player == null) return;
+            var attempt = new TryKillEventData(source, target, true, deathType) { IsEvaluating = true };
+            TryKillEvent.Dispatch(attempt);
+            var decision = attempt.Decision;
+            RpcNormalKill(source, attempt.RefTarget, !attempt.RefSuccess, decision.AbilityId, decision.Detail,
+                GetNormalKillResultFlags(source, attempt.RefTarget));
             return;
         }
         RpcSpecialDeath(source, target, deathType);
@@ -33,26 +36,27 @@ public static class CustomDeathExtensions
     [CustomRPC]
     private static void RpcSpecialDeath(ExPlayerControl source, ExPlayerControl target, CustomDeathType deathType)
     {
-        if (deathType == CustomDeathType.Kill) return;
         CustomDeath(target, deathType, source);
     }
 
     [CustomRPC]
-    private static void RpcNormalKill(ExPlayerControl source, ExPlayerControl target, int guardId)
+    private static void RpcNormalKill(ExPlayerControl source, ExPlayerControl target, bool blocked,
+        ulong abilityId, int detail, MurderResultFlags flags)
     {
-        if (source?.Player == null || target?.Player == null || guardId < 0) return;
+        if (source?.Player == null || target?.Player == null) return;
         LogDeath(target, CustomDeathType.Kill, source);
-        ResolveNormalKill(source, target, guardId);
+        ResolveNormalKill(source, target, new KillDecision(blocked, abilityId, detail), flags);
     }
 
-    private static void ResolveNormalKill(ExPlayerControl source, ExPlayerControl target, int? guardId = null)
+    private static void ResolveNormalKill(ExPlayerControl source, ExPlayerControl target,
+        KillDecision? decision = null, MurderResultFlags? syncedFlags = null)
     {
         if (source == null) throw new ArgumentNullException(nameof(source));
-        var attempt = new TryKillEventData(source, target, true, CustomDeathType.Kill) { SyncedWiseManGuardId = guardId };
+        var attempt = new TryKillEventData(source, target, true, CustomDeathType.Kill) { SyncedDecision = decision };
         TryKillEvent.Dispatch(attempt);
         if (!attempt.RefSuccess || attempt.RefTarget?.Player == null) return;
         target = attempt.RefTarget;
-        var flags = GetNormalKillResultFlags(source, target);
+        var flags = syncedFlags ?? GetNormalKillResultFlags(source, target);
         source.Player.MurderPlayer(target.Player, flags);
         if (!flags.HasFlag(MurderResultFlags.Succeeded)) return;
         FinalStatusManager.SetFinalStatus(target, FinalStatus.Kill);
