@@ -4,6 +4,7 @@ using System.Linq;
 using UnityEngine;
 using SuperNewRoles.Roles.Ability.CustomButton;
 using SuperNewRoles.CustomObject;
+using SuperNewRoles.MapCustoms;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Events;
 using HarmonyLib;
@@ -126,7 +127,7 @@ public class MushroomerAbility : AbilityBase
         if (mushroom.sporeMask != null)
         {
             mushroom.sporeMask.gameObject.SetActive(true);
-            mushroom.sporeMask.transform.localScale = new Vector3(2.4f, 2.4f, 1.2f);
+            HideSporeMask.Apply(mushroom);
         }
     }
 
@@ -147,7 +148,7 @@ public class MushroomerAbility : AbilityBase
             //デフォルトに戻す
             __instance.transform.localScale = Vector3.one;
             __instance.secondsSporeIsActive = 5f;
-            __instance.sporeMask.transform.localScale = new(2.4f, 2.4f, 1.2f);
+            HideSporeMask.Apply(__instance);
         }
     }
 
