@@ -12,7 +12,7 @@ namespace SuperNewRoles.Roles.Ability;
 public class LadderDeathAbility : AbilityBase
 {
     public int DeathChance { get; private set; }
-    private Dictionary<byte, Vector3> _targetLadderData = new();
+    private readonly Dictionary<byte, Vector3> _targetLadderData = new();
 
     public LadderDeathAbility(int deathChance)
     {
@@ -24,6 +24,13 @@ public class LadderDeathAbility : AbilityBase
         base.AttachToLocalPlayer();
         SubscribeWithAbility(FixedUpdateEvent.Instance, OnFixedUpdate);
         SubscribeWithAbility(ClimbLadderEvent.Instance, OnClimbLadder);
+    }
+
+    public override void DetachToLocalPlayer()
+    {
+        // 交換が巻き戻されても、交換前のはしごの着地点で死亡させない。
+        _targetLadderData.Clear();
+        base.DetachToLocalPlayer();
     }
 
     private void OnFixedUpdate()

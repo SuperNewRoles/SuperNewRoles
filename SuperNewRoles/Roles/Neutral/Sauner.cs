@@ -69,6 +69,9 @@ public class SaunerAbility : AbilityBase
     private int _lastTaskRemaining = int.MinValue;
     private bool _lastTaskInMeeting;
     private bool _otherTasksHidden;
+    // 本人の一覧から除いた分も役職交換時に復元できるよう、Unity オブジェクトを持たずに保存する。
+    private readonly List<(uint Id, byte Index, bool IsComplete)> _hiddenTasks = new();
+    internal IEnumerable<(uint Id, byte Index, bool IsComplete)> HiddenTasks => _hiddenTasks;
 
     public SaunerAbility(SaunerConfig config)
     {
@@ -395,13 +398,14 @@ public class SaunerAbility : AbilityBase
 
     private void DestroyTask()
     {
+        _hiddenTasks.Clear();
+        _otherTasksHidden = false;
+        _lastTaskRemaining = int.MinValue;
         if (_task == null) return;
         var pc = Player?.Player;
         if (pc != null) pc.myTasks.Remove(_task);
         UnityEngine.Object.Destroy(_task.gameObject);
         _task = null;
-        _otherTasksHidden = false;
-        _lastTaskRemaining = int.MinValue;
     }
 
     private void UpdateTaskText(bool inMeeting)
@@ -447,23 +451,17 @@ public class SaunerAbility : AbilityBase
 
         if (_otherTasksHidden) return;
 
-        int index = 0;
-        for (int i = 0; i < pc.myTasks.Count; i++)
+        for (int i = pc.myTasks.Count - 1; i >= 0; i--)
         {
-            PlayerTask t = pc.myTasks[i];
-            NormalPlayerTask npt = t.TryCast<NormalPlayerTask>();
-            if (npt != null)
+            var task = pc.myTasks[i]?.TryCast<NormalPlayerTask>();
+            if (task == null) continue;
+            if (task.Length == NormalPlayerTask.TaskLength.Common)
             {
-                if (npt.Length != NormalPlayerTask.TaskLength.Common)
-                {
-                    pc.myTasks.RemoveAt(index);
-                    i--;
-                    index--;
-                }
-                else
-                    npt.HasLocation = false;
+                task.HasLocation = false;
+                continue;
             }
-            index++;
+            _hiddenTasks.Add((task.Id, (byte)task.Index, task.IsComplete));
+            pc.myTasks.RemoveAt(i);
         }
         _otherTasksHidden = true;
     }
