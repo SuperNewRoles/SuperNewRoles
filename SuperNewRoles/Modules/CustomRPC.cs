@@ -23,7 +23,7 @@ public class CustomRPCAttribute : Attribute
     public bool OnlyOtherPlayer { get; }
     public bool HostOnly { get; set; }
     /// <summary>
-    /// 本人の分だけを報告するRPC用。受信時に第1引数のExPlayerControlまたはOwnerIdと、
+    /// 本人の分だけを報告するRPC用。受信時に第1引数のExPlayerControlと、
     /// RPCを受け取ったPlayerControl（送信側が指定したNetId）との不一致を拒否する。
     /// 通信相手の認証や報告内容の正しさまでは保証しない。
     /// </summary>
@@ -540,17 +540,9 @@ public static class CustomRPCManager
                         }
 
                         if (__instance == null) return;
-                        if (SenderCheckedMethods.Contains(method))
-                        {
-                            // ロビーでは ExPlayerControl が未初期化のため、接続の OwnerId でも照合する。
-                            bool matches = argsRecv.Length > 0 && (argsRecv[0] switch
-                            {
-                                ExPlayerControl sender => sender.Player == __instance,
-                                int owner => owner == __instance.OwnerId,
-                                _ => false
-                            });
-                            if (!matches) return;
-                        }
+                        if (SenderCheckedMethods.Contains(method) &&
+                            (argsRecv.Length == 0 || argsRecv[0] is not ExPlayerControl sender || sender.Player != __instance))
+                            return;
                         ReceivedRpcMethod = method;
                         try
                         {

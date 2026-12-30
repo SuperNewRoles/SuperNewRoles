@@ -123,7 +123,7 @@ internal static class LobbyAfk
             RpcSetAway(PlayerControl.LocalPlayer.OwnerId, true);
     }
 
-    [CustomRPC(onlyOtherPlayer: true, RequireSenderAsFirstArgument = true)]
+    [CustomRPC(onlyOtherPlayer: true)]
     private static void RpcSetAway(int owner, bool away)
     {
         if (!InLobby || lobby == null || AmongUsClient.Instance.GetClient(owner) == null) return;
