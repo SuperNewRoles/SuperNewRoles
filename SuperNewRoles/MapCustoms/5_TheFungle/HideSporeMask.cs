@@ -1,8 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using HarmonyLib;
 using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Modules;
@@ -12,24 +7,22 @@ using SuperNewRoles.Roles.Impostor;
 namespace SuperNewRoles.MapCustoms;
 public static class HideSporeMask
 {
+    internal static bool IsSporeEffectDisabled(bool hasGasMask, bool isFungle, bool fungleEnabled,
+        bool disableSpores, bool impostorsOnly, bool isImpostor)
+        => hasGasMask || (isFungle && fungleEnabled && disableSpores && (!impostorsOnly || isImpostor));
+
     [HarmonyPatch(typeof(Mushroom), nameof(Mushroom.FixedUpdate))]
     public static class MushroomFixedUpdatePatch
     {
         public static bool CanUseGasMask()
         {
-            // マッシュルーマーのガスマスク設定をチェック
-            if (ExPlayerControl.LocalPlayer.Role is RoleId.Mushroomer &&
-                Mushroomer.MushroomerHasGasMask)
-                return true;
-
-            if (MapCustomHandler.IsMapCustom(MapCustomHandler.MapCustomId.TheFungle)
-                && MapEditSettingsOptions.TheFungleHideSporeMask)
-            {
-                if (!MapEditSettingsOptions.TheFungleHideSporeMaskOnlyImpostor ||
-                ExPlayerControl.LocalPlayer.IsImpostor())
-                    return true;
-            }
-            return false;
+            var player = ExPlayerControl.LocalPlayer;
+            if (player == null) return false;
+            return IsSporeEffectDisabled(
+                player.Role == RoleId.Mushroomer && Mushroomer.MushroomerHasGasMask,
+                MapCustomHandler.IsMapCustom(MapCustomHandler.MapCustomId.TheFungle, checkOption: false),
+                MapEditSettingsOptions.TheFungleSetting, MapEditSettingsOptions.TheFungleHideSporeMask,
+                MapEditSettingsOptions.TheFungleHideSporeMaskOnlyImpostor, player.IsImpostor());
         }
         public static void Postfix(Mushroom __instance)
         {
