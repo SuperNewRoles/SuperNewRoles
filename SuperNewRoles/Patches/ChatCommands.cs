@@ -5,7 +5,6 @@ using AmongUs.GameOptions;
 using HarmonyLib;
 using InnerNet;
 using SuperNewRoles.Modules;
-using SuperNewRoles.Roles;
 
 namespace SuperNewRoles.Patches;
 
@@ -177,11 +176,7 @@ public static class SendChatPatch
             else
                 builder.Append("　");
             var taskInfo = data.TasksTotal > 0 ? $"<color=#FAD934FF>({data.TasksCompleted}/{data.TasksTotal})</color>" : "";
-            string roleText = ModHelpers.Cs(data.roleBase.RoleColor, CustomRoleManager.GetRoleName(data.roleBase.Role));
-            if (data.modifierMarks.Count > 0)
-                roleText += " ";
-            foreach (var modifier in data.modifierMarks)
-                roleText = modifier.Replace("{0}", roleText);
+            string roleText = EndGameManagerSetUpPatch.BuildFinalRoleText(data);
             string playerName = ModHelpers.Cs(Palette.PlayerColors[data.ColorId], data.PlayerName);
             if (data.LoversHeartColor != null)
                 playerName += ModHelpers.Cs(data.LoversHeartColor.Value, " ♥");

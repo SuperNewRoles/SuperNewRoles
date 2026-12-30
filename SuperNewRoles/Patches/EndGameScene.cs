@@ -123,8 +123,6 @@ static class AdditionalTempData
     {
         public string PlayerName { get; set; }
         public string NameSuffix { get; set; }
-        public IRoleBase roleBase { get; set; }
-        public IGhostRoleBase ghostRoleBase { get; set; }
         public List<IModifierBase> modifierRoleBases { get; set; }
         public List<string> modifierMarks { get; set; }
         public string RoleString { get; set; }
@@ -480,15 +478,7 @@ public class EndGameManagerSetUpPatch
             foreach (var roleInfo in AdditionalTempData.playerRoles)
             {
                 if (roleInfo.PlayerName != data.PlayerName) continue;
-                string roleText = ModHelpers.CsWithTranslation(roleInfo.roleBase.RoleColor, roleInfo.roleBase.Role.ToString());
-                if (roleInfo.GhostRoleId != GhostRoleId.None)
-                    roleText = $"{ModHelpers.CsWithTranslation(roleInfo.ghostRoleBase.RoleColor, roleInfo.GhostRoleId.ToString())} ({roleText}) ";
-                if (roleInfo.modifierMarks.Count > 0)
-                    roleText += " ";
-                foreach (var modifier in roleInfo.modifierMarks)
-                {
-                    roleText = modifier.Replace("{0}", roleText);
-                }
+                string roleText = BuildFinalRoleText(roleInfo);
                 string playerName = ModHelpers.Cs(Palette.PlayerColors[roleInfo.ColorId], roleInfo.PlayerName);
                 if (roleInfo.LoversHeartColor != null)
                     playerName += ModHelpers.Cs(roleInfo.LoversHeartColor.Value, " ♥");
@@ -537,35 +527,37 @@ public class EndGameManagerSetUpPatch
         }
     }
 
+    internal static string BuildFinalRoleText(AdditionalTempData.PlayerRoleInfo roleInfo)
+    {
+        string text = RoleLabel(roleInfo.RoleId);
+        if (roleInfo.GhostRoleId != GhostRoleId.None)
+            text = $"{GhostRoleLabel(roleInfo.GhostRoleId)} ({text})";
+        return ApplyModifierMarks(text, roleInfo.modifierMarks);
+    }
+
     private static string BuildRoleHistoryText(AdditionalTempData.PlayerRoleInfo roleInfo)
     {
-        string arrow = "→";
-
         var history = roleInfo.RoleHistory;
-        if (history == null || history.Count == 0)
-            history = new List<RoleId> { roleInfo.RoleId };
-
-        var parts = new List<string>();
-        foreach (var r in history)
-        {
-            if (CustomRoleManager.TryGetRoleById(r, out var role))
-                parts.Add(ModHelpers.CsWithTranslation(role.RoleColor, r.ToString()));
-            else
-                parts.Add(r.ToString());
-        }
-        string roleChain = string.Join($" {arrow} ", parts);
-
+        string roleChain = history is { Count: > 0 }
+            ? string.Join(" → ", history.Select(RoleLabel))
+            : RoleLabel(roleInfo.RoleId);
         roleChain += FormatGhostHistory(roleInfo.GhostRoleHistory, roleInfo.GhostRoleId, GhostRoleLabel);
-
-        if (roleInfo.modifierMarks.Count > 0)
-        {
-            roleChain += " ";
-            foreach (var modifier in roleInfo.modifierMarks)
-                roleChain = modifier.Replace("{0}", roleChain);
-        }
-
-        return roleChain;
+        return ApplyModifierMarks(roleChain, roleInfo.modifierMarks);
     }
+
+    private static string ApplyModifierMarks(string text, List<string> marks)
+    {
+        if (marks == null || marks.Count == 0) return text;
+        text += " ";
+        foreach (var mark in marks)
+            text = mark.Replace("{0}", text);
+        return text;
+    }
+
+    private static string RoleLabel(RoleId id)
+        => CustomRoleManager.TryGetRoleById(id, out var role)
+            ? ModHelpers.CsWithTranslation(role.RoleColor, id.ToString())
+            : id.ToString();
 
     private static string GhostRoleLabel(GhostRoleId id)
         => CustomRoleManager.TryGetGhostRoleById(id, out var role)
@@ -784,8 +776,6 @@ public static class OnGameEndPatch
             ModifierRoleId = modifierRoleId,
             isImpostor = isImpostor,
             Status = status,
-            roleBase = CustomRoleManager.TryGetRoleById(roleId, out var role) ? role : null,
-            ghostRoleBase = CustomRoleManager.TryGetGhostRoleById(ghostRoleId, out var ghostRole) ? ghostRole : null,
             modifierRoleBases = modifierRoleId != ModifierRoleId.None ? CustomRoleManager.TryGetModifierById(modifierRoleId, out var modifierRole) ? new List<IModifierBase> { modifierRole } : new List<IModifierBase>() : new List<IModifierBase>(),
             modifierMarks = modifierMarks,
             Hat2Id = hat2Id,
