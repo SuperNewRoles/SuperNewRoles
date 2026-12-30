@@ -1,31 +1,12 @@
 using FluentAssertions;
 using SuperNewRoles.Patches;
 using SuperNewRoles.Roles;
-using SuperNewRoles.Roles.Ability;
 using Xunit;
 
 namespace SuperNewRoles.Tests;
 
 public class HawkPatchTests
 {
-    [Fact]
-    public void GetEffectState_BlocksMovementOnlyWhileRestrictingHawkIsActive()
-    {
-        var mobile = new HawkAbility(25f, 10f, 2f, false);
-        var stationary = new HawkAbility(25f, 10f, 2f, true);
-        var abilities = new[] { mobile, stationary };
-
-        HawkAbility.GetEffectState(abilities).Should().Be((false, false));
-        mobile.isEffectActive = true;
-        HawkAbility.GetEffectState(abilities).Should().Be((true, false));
-        stationary.isEffectActive = true;
-        HawkAbility.GetEffectState(abilities).Should().Be((true, true));
-        stationary.isEffectActive = false;
-        HawkAbility.GetEffectState(abilities).Should().Be((true, false));
-        mobile.isEffectActive = false;
-        HawkAbility.GetEffectState(abilities).Should().Be((false, false));
-    }
-
     // ヘルプメニュー表示中は、スクロールをヘルプ側だけに使わせるため死亡後手動ズーム入力を処理しない。
     [Theory]
     [InlineData(false, true)]

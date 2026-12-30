@@ -51,6 +51,7 @@ public class ExPlayerControlMoreTests
         SetField(ex, "_abilitiesById", new Dictionary<ulong, AbilityBase>());
         SetField(ex, "_issuedAbilityIds", new HashSet<ulong>());
         SetField(ex, "ventEntryBlockers", new HashSet<AbilityBase>());
+        SetField(ex, "movementBlockers", new HashSet<AbilityBase>());
         SetAutoProp(ex, nameof(ExPlayerControl.ModifierRoleBases), new List<IModifierBase>());
 
         SetField(ex, "_typeIdAbilityCache", new Dictionary<int, AbilityBase>());

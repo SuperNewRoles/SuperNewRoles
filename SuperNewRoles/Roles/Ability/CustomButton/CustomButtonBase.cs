@@ -97,7 +97,8 @@ public abstract class CustomButtonBase : AbilityBase
         // playerIdHands には降りた後もエントリが残るため、移動中の判定には使わない。
         bool isTraversing = player.onLadder || player.inMovingPlat;
         if (isTraversing) return GameSettingOptions.DecreaseAbilityCooldownDuringTraversal;
-        return player.moveable && !HawkAbility.IsMovementBlocked(player);
+        ExPlayerControl owner = player;
+        return owner != null && owner.Player == player ? owner.moveable : player.moveable;
     }
 
     private static KeyCode GetKeyCode(KeyType keyType)

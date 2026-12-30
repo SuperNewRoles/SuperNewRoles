@@ -80,6 +80,7 @@ public class ExPlayerControlTests
         SetField(ex, "_abilitiesById", new Dictionary<ulong, AbilityBase>());
         SetField(ex, "_issuedAbilityIds", new HashSet<ulong>());
         SetField(ex, "ventEntryBlockers", new HashSet<AbilityBase>());
+        SetField(ex, "movementBlockers", new HashSet<AbilityBase>());
 
         // Initialize optimized caches
         SetField(ex, "_typeIdAbilityCache", new Dictionary<int, AbilityBase>());
@@ -87,6 +88,40 @@ public class ExPlayerControlTests
         SetField(ex, "_prioritizedAbilities", new Dictionary<int, List<AbilityBase>>());
 
         return ex;
+    }
+
+    private sealed class TestHawk(bool stationary) : HawkAbility(25f, 10f, 2f, stationary)
+    {
+        protected override bool IsLocalPlayer(PlayerControl player) => false;
+    }
+
+    [Fact]
+    public void MovementRemainsBlockedUntilLastRestrictingEffectEnds()
+    {
+        var player = CreateBareEx();
+        var mobile = new TestHawk(false);
+        var stationary = new TestHawk(true);
+        var other = new AlphaAbility();
+        Attach(player, mobile);
+        Attach(player, stationary);
+
+        player.HasMovementBlocker.Should().BeFalse();
+        mobile.isEffectActive = true;
+        player.HasMovementBlocker.Should().BeFalse();
+        stationary.isEffectActive = true;
+        player.HasMovementBlocker.Should().BeTrue();
+        player.BlockMovement(other);
+        player.BlockMovement(other);
+        stationary.isEffectActive = false;
+        player.HasMovementBlocker.Should().BeTrue();
+        player.UnblockMovement(other);
+        player.HasMovementBlocker.Should().BeFalse();
+        mobile.isEffectActive.Should().BeTrue();
+
+        stationary.isEffectActive = true;
+        player.HasMovementBlocker.Should().BeTrue();
+        Detach(player, stationary);
+        player.HasMovementBlocker.Should().BeFalse();
     }
 
     // 自動実装プロパティのバックフィールドへ直接代入する
