@@ -15,7 +15,7 @@ public static class HideSporeMask
     private static bool CanUseGasMask()
     {
         var player = ExPlayerControl.LocalPlayer;
-        if (player == null) return false;
+        if (player?.Data == null || player.Data.Role == null) return false;
         return IsSporeEffectDisabled(
             player.Role == RoleId.Mushroomer && Mushroomer.MushroomerHasGasMask,
             MapCustomHandler.IsMapCustom(MapCustomHandler.MapCustomId.TheFungle, checkOption: false),

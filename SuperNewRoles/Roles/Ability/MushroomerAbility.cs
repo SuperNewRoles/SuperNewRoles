@@ -60,7 +60,7 @@ public class MushroomerAbility : AbilityBase
     {
         foreach (Mushroom mushRoom in NextturnActivateMushrooms)
         {
-            SetActiveMushroom(mushRoom, true);
+            if (mushRoom != null) SetActiveMushroom(mushRoom, true);
         }
         NextturnActivateMushrooms.Clear();
     }
@@ -76,18 +76,18 @@ public class MushroomerAbility : AbilityBase
     [CustomRPC]
     public void RpcPlantMushroom(Vector2 position)
     {
+        bool showBeforeTrigger = !activeUsedMushroom || Player.AmOwner;
         CustomSpores.AddMushroom(position, (mushRoom) =>
         {
             mushRoom.gameObject.SetActive(false);
-            mushRoom.mushroom.enabled = !activeUsedMushroom || Player.AmOwner;
+            mushRoom.mushroom.enabled = showBeforeTrigger;
             CreatedMushrooms.Add(mushRoom);
             NextturnActivateMushrooms.Add(mushRoom);
 
             // インポスターには非有効状態でも見えるように設定
-            if (ExPlayerControl.LocalPlayer.IsImpostor())
+            var local = ExPlayerControl.LocalPlayer;
+            if (local?.Data != null && local.Data.Role != null && local.IsImpostor())
                 SetActiveMushroom(mushRoom, false);
-            else
-                mushRoom.gameObject.SetActive(false);
         });
     }
 
@@ -101,7 +101,7 @@ public class MushroomerAbility : AbilityBase
             {
                 foreach (var mushrooms in fungleStatus.sporeMushrooms)
                 {
-                    if (mushrooms.Value.isActiveAndEnabled)
+                    if (mushrooms.Value != null && mushrooms.Value.isActiveAndEnabled)
                         CustomTriggerSpores(mushrooms.Value);
                 }
             }
@@ -110,7 +110,7 @@ public class MushroomerAbility : AbilityBase
         {
             foreach (var mushrooms in CustomSpores.mushRooms)
             {
-                if (mushrooms.Value.isActiveAndEnabled)
+                if (mushrooms.Value != null && mushrooms.Value.isActiveAndEnabled)
                     CustomTriggerSpores(mushrooms.Value);
             }
         }

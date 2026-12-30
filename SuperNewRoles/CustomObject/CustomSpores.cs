@@ -32,19 +32,23 @@ public static class CustomSpores
 
     public static void AddMushroom(Vector2 position, Action<Mushroom> callback, int id = -1)
     {
-        FungleShipStatus fungleShipStatus = ShipStatus.Instance.TryCast<FungleShipStatus>();
-        Mushroom mushroom = null;
+        var currentShip = ShipStatus.Instance;
+        if (currentShip == null) return;
+        FungleShipStatus fungleShipStatus = currentShip.TryCast<FungleShipStatus>();
         if (fungleShipStatus != null)
         {
-            mushroom = AddMushroomAsync(fungleShipStatus, position, id);
-            callback(mushroom);
+            Place(fungleShipStatus);
         }
         else
-            MapLoader.LoadMap(MapNames.Fungle, (map) =>
-            {
-                mushroom = AddMushroomAsync(map.TryCast<FungleShipStatus>(), position, id);
-                callback(mushroom);
-            });
+            MapLoader.LoadMap(MapNames.Fungle, map => Place(map?.TryCast<FungleShipStatus>()));
+
+        void Place(FungleShipStatus template)
+        {
+            // 別マップでの非同期読み込み完了時に、前の試合のキノコを持ち越さない。
+            if (template == null || currentShip == null || currentShip != ShipStatus.Instance) return;
+            var mushroom = AddMushroomAsync(template, position, id);
+            if (mushroom != null) callback(mushroom);
+        }
     }
 
     public static Mushroom AddMushroomAsync(FungleShipStatus ship, Vector2 position, int id = -1)
