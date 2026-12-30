@@ -304,6 +304,39 @@ public class CustomOptionTests
         DummyOptions.Movement.Should().Be(NetworkTransformType.ModdedLowLatency);
     }
 
+    [Theory]
+    [InlineData(RoleOptionManager.RoleEntryBytes, 0, 1)]
+    [InlineData(RoleOptionManager.RoleEntryBytes, 150, 1)]
+    [InlineData(RoleOptionManager.RoleEntryBytes, 151, 2)]
+    [InlineData(RoleOptionManager.RoleEntryBytes, 256, 2)]
+    [InlineData(RoleOptionManager.ModifierEntryBytes, 30, 1)]
+    [InlineData(RoleOptionManager.ModifierEntryBytes, 31, 2)]
+    public void RoleSyncChunks_KeepEveryEntryWithinMessageBudget(int bytes, int count, int expected)
+    {
+        var options = Enumerable.Range(0, count).ToDictionary(i => (byte)i, i => i);
+        var chunks = RoleOptionManager.BuildRoleSyncChunks(options, bytes).ToArray();
+        chunks.Should().HaveCount(expected);
+        chunks.Should().OnlyContain(chunk => chunk.Count * bytes <= 900);
+        chunks.SelectMany(chunk => chunk).ToDictionary(pair => pair.Key, pair => pair.Value).Should().Equal(options);
+    }
+
+    // ゲーム外ではIL2CPPのNetHelpersを呼べないため、比較関数だけ差し替える。
+    private static CustomOptionManager.OptionSequences NewSequences()
+        => new((next, last) => unchecked((short)(next - last)) > 0);
+
+    [Fact]
+    public void OptionSequences_TrackWrapPerOptionAndClearOnHostChange()
+    {
+        var sequences = NewSequences();
+        sequences.Accept(1, ushort.MaxValue).Should().BeTrue();
+        sequences.Accept(1, 0).Should().BeTrue();
+        sequences.Accept(1, 0).Should().BeFalse();
+        sequences.Accept(1, ushort.MaxValue).Should().BeFalse();
+        sequences.Accept(2, ushort.MaxValue).Should().BeTrue();
+        sequences.Clear();
+        sequences.Accept(1, ushort.MaxValue).Should().BeTrue();
+    }
+
     [Fact]
     public void OlderReset_PreservesNewerIndividualChangeAndAppliesOtherOptions()
     {
@@ -313,7 +346,7 @@ public class CustomOptionTests
         var flag = new CustomOption(new CustomOptionBoolAttribute("Flag", false),
             GetField(typeof(DummyOptions), nameof(DummyOptions.FeatureToggle))) { IndexId = 2 };
         var options = new[] { movement, flag };
-        var revisions = new Dictionary<ushort, uint>();
+        var revisions = NewSequences();
 
         CustomOptionManager.ApplySyncedOptions(options, new() { [450] = 1 }, false, revisions, 12);
         CustomOptionManager.ApplySyncedOptions(options, new() { [2] = 1 }, true, revisions, 11);

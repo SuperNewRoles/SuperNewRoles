@@ -223,14 +223,14 @@ internal static class LobbyOptionSync
     {
         var client = AmongUsClient.Instance;
         if (!Active(client) || client.AmHost || PlayerControl.LocalPlayer == null) return;
-        RpcReportLobbyOptions(client.ClientId, revision, Fingerprint(true));
+        RpcReportLobbyOptions(revision, Fingerprint(true));
     }
 
     [CustomRPC(onlyOtherPlayer: true)]
-    public static void RpcReportLobbyOptions(int owner, uint revision, uint actual)
+    public static void RpcReportLobbyOptions(uint revision, uint actual)
     {
         var client = AmongUsClient.Instance;
-        if (Active(client) && client.AmHost && Members.ContainsKey(owner))
+        if (Active(client) && client.AmHost && CustomRPCManager.ReceivedOwnerId is int owner && Members.ContainsKey(owner))
             Round.Reply(owner, revision, actual);
     }
 
