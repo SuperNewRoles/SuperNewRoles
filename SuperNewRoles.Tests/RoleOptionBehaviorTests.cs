@@ -13,24 +13,19 @@ namespace SuperNewRoles.Tests;
 public class RoleOptionBehaviorTests
 {
     [Fact]
-    public void Orpheus_ChatRestrictionFollowsDeathSyncAndExpiry()
+    public void Orpheus_UnreservedRevivalRequiresReversibleCorpseAndLivingOwner()
     {
-        var chat = new OrpheusMainAbility.ReviveChatState();
-        chat.ShouldHide(1, false, true).Should().BeFalse();
-        chat.ShouldHide(1, true, true).Should().BeTrue();
-        chat.ShouldHide(1, true, false).Should().BeFalse();
+        OrpheusMainAbility.CanReviveForChat(1, null, false, true).Should().BeFalse();
+        OrpheusMainAbility.CanReviveForChat(1, null, true, true).Should().BeTrue();
+        OrpheusMainAbility.CanReviveForChat(1, null, true, false).Should().BeFalse();
     }
 
     [Fact]
-    public void Orpheus_ReservedRevivalKeepsChatHiddenUntilCancelledOrRevived()
+    public void Orpheus_DeadOwnerKeepsOnlyReservedPlayersChatHidden()
     {
-        var chat = new OrpheusMainAbility.ReviveChatState();
-        chat.Reserve(1);
-        chat.Cancel(2);
-        chat.ShouldHide(2, false, true).Should().BeFalse();
-        chat.ShouldHide(1, true, false).Should().BeTrue();
-        chat.Cancel(1);
-        chat.ShouldHide(1, false, true).Should().BeFalse();
+        OrpheusMainAbility.CanReviveForChat(2, 1, true, false).Should().BeFalse();
+        OrpheusMainAbility.CanReviveForChat(1, 1, true, false).Should().BeTrue();
+        OrpheusMainAbility.CanReviveForChat(1, null, true, false).Should().BeFalse();
     }
 
     [Theory]

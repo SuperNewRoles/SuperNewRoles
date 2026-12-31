@@ -74,24 +74,8 @@ public sealed class OrpheusMainAbility : AbilityBase
     private static readonly Dictionary<byte, CorpseEntry> HostEntries = new();
     private static readonly HashSet<byte> ActiveRitualCorpseVictims = new();
     private static readonly HashSet<byte> ReversibleCorpseVictims = new();
-    // チャット受信側だけで使う。ホストの蘇生判定や役職・投票の表示には影響させない。
-    private static ReviveChatState localChat;
-
-    internal struct ReviveChatState
-    {
-        private byte? pendingRevive;
-
-        public void Reserve(byte id) => pendingRevive = id;
-
-        public void Cancel(byte id)
-        {
-            if (pendingRevive == id) pendingRevive = null;
-        }
-
-        // 予約済みの蘇生は、最後のオルフェウスが死亡しても WrapUp で実行される。
-        public readonly bool ShouldHide(byte id, bool reversible, bool orpheusAlive) =>
-            pendingRevive == id || (reversible && orpheusAlive);
-    }
+    // ホスト以外でも自分の蘇生予約を判別する。予約はオルフェウス全員で共有される。
+    private static byte? pendingLocalRevive;
 
     // CalledMeetingEvent では通報対象が通常死体か儀式死体か判別できないため、直近の儀式死体通報だけを一時記録する。
     private static readonly HashSet<byte> ReportedRitualCorpseVictims = new();
@@ -126,6 +110,10 @@ public sealed class OrpheusMainAbility : AbilityBase
         OrpheusReviveButtonAbility reviveButton = new();
         reviveButton.BindParent(this);
         Player.AttachAbility(reviveButton, new AbilityParentAbility(this));
+
+        Player.AttachAbility(new HideGhostChatAbility(receiver =>
+            CanReviveForChat(receiver.PlayerId, pendingLocalRevive,
+                ReversibleCorpseVictims.Contains(receiver.PlayerId), Player.IsAlive())), new AbilityParentAbility(this));
     }
 
     public override void DetachToAlls()
@@ -150,9 +138,13 @@ public sealed class OrpheusMainAbility : AbilityBase
     public static bool ShouldHideGhostRolesFor(byte playerId) =>
         ReversibleCorpseVictims.Contains(playerId) && AnyOrpheusAlive();
 
-    internal static bool ShouldHideGhostChatFor(byte playerId)
+    // 予約済みなら、死亡したオルフェウスも会議終了時に蘇生処理を行う。
+    internal static bool CanReviveForChat(byte receiver, byte? pending, bool reversible, bool alive) =>
+        pending == receiver || (reversible && alive);
+
+    private static void ClearLocalRevive(byte victimId)
     {
-        return localChat.ShouldHide(playerId, ReversibleCorpseVictims.Contains(playerId), AnyOrpheusAlive());
+        if (pendingLocalRevive == victimId) pendingLocalRevive = null;
     }
 
     public static bool WasRitualCorpseReported(byte playerId) =>
@@ -335,7 +327,7 @@ public sealed class OrpheusMainAbility : AbilityBase
         HostEntries.Clear();
         ActiveRitualCorpseVictims.Clear();
         ReversibleCorpseVictims.Clear();
-        localChat = default;
+        pendingLocalRevive = null;
         ReportedRitualCorpseVictims.Clear();
         HiddenMeetingCorpseVictims.Clear();
         CurrentMeetingReportedBodyId = byte.MaxValue;
@@ -347,7 +339,7 @@ public sealed class OrpheusMainAbility : AbilityBase
             ReversibleCorpseVictims.Add(victimId);
         else
         {
-            localChat.Cancel(victimId);
+            ClearLocalRevive(victimId);
             ReversibleCorpseVictims.Remove(victimId);
         }
 
@@ -685,7 +677,7 @@ public sealed class OrpheusMainAbility : AbilityBase
     [CustomRPC]
     public static void RpcConsumeCorpse(byte victimId)
     {
-        if (ExPlayerControl.LocalPlayer?.PlayerId == victimId) localChat.Reserve(victimId);
+        if (ExPlayerControl.LocalPlayer?.PlayerId == victimId) pendingLocalRevive = victimId;
         DestroyDeadBodiesForVictim(victimId);
         ProctedMessager.ScheduleProctedMessage(ModTranslation.GetString("OrpheusMeetingBanner"));
     }
@@ -693,7 +685,7 @@ public sealed class OrpheusMainAbility : AbilityBase
     [CustomRPC]
     public static void RpcRollbackConsumedCorpse(byte victimId)
     {
-        localChat.Cancel(victimId);
+        ClearLocalRevive(victimId);
         ProctedMessager.UnscheduleProctedMessage(ModTranslation.GetString("OrpheusMeetingBanner"));
     }
 
@@ -703,7 +695,7 @@ public sealed class OrpheusMainAbility : AbilityBase
         ExPlayerControl ex = ExPlayerControl.ById(victimId);
         if (ex?.Player == null)
         {
-            localChat.Cancel(victimId);
+            ClearLocalRevive(victimId);
             ReversibleCorpseVictims.Remove(victimId);
             return;
         }
