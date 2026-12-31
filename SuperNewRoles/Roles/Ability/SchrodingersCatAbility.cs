@@ -64,14 +64,21 @@ public class SchrodingersCatAbility : AbilityBase
         SubscribeWithAbility(NameTextUpdateEvent.Instance, OnNameTextUpdate);
         SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
         SubscribeWithAbility(FinalizeTryKillEvent.Instance, OnFinalizeTryKill);
+        SubscribeWithAbility(KillResultEvent.Instance, OnKillResult);
     }
 
     private void OnFinalizeTryKill(TryKillEventData data)
     {
-        if (data.RefSuccess && data.RefTarget == Player && data.RefTarget?.Player != null &&
-            !data.RefTarget.Player.protectedByGuardianThisRound &&
-            TryObserve(data.Killer, data.RefTarget, inMeeting: false, out _))
-            data.RefSuccess = false;
+        if (data.RefTarget != Player || data.RefTarget?.Player == null) return;
+        if (data.Killer == null || data.Killer == Player || !Player.IsAlive() ||
+            Player.Player.protectedByGuardianThisRound || CurrentTeam != SchrodingersCatTeam.SchrodingersCat) return;
+        data.ObserveCat(AbilityId, GetFaction(data.Killer));
+    }
+
+    private void OnKillResult(KillResultEventData data)
+    {
+        if (data.Target == Player && data.AppliesTo(AbilityId) && CurrentTeam == SchrodingersCatTeam.SchrodingersCat)
+            Observe(data.Killer, data.Decision.CatTeam, false, out _);
     }
 
     private void AttachKillButton(AbilityParentAbility parent)
@@ -105,13 +112,12 @@ public class SchrodingersCatAbility : AbilityBase
         var ability = target.GetAbility<SchrodingersCatAbility>();
         if (ability == null || ability.CurrentTeam != SchrodingersCatTeam.SchrodingersCat)
             return false;
-        return ability.Observe(killer, inMeeting, out killerDies);
+        return ability.Observe(killer, GetFaction(killer), inMeeting, out killerDies);
     }
 
-    private bool Observe(ExPlayerControl killer, bool inMeeting, out bool killerDies)
+    private bool Observe(ExPlayerControl killer, SchrodingersCatTeam faction, bool inMeeting, out bool killerDies)
     {
         killerDies = false;
-        var faction = GetFaction(killer);
         if (faction == SchrodingersCatTeam.SchrodingersCat)
         {
             if (_data.CrewOnKillByNonSpecific)
