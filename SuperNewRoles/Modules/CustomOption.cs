@@ -28,6 +28,7 @@ public static class CustomOptionManager
 
     private static Dictionary<string, CustomOptionBaseAttribute> CustomOptionAttributes { get; } = new();
     public static List<CustomOption> CustomOptions { get; } = new();
+    internal static CustomOption[] OptionsByIndex { get; private set; } = Array.Empty<CustomOption>();
     public static List<CustomOptionCategory> OptionCategories { get; } = new();
     public static Dictionary<string, CustomOptionCategory> CategoryByFieldName { get; } = new();
     public static IReadOnlyList<CustomOption> GetCustomOptions() => CustomOptions.AsReadOnly();
@@ -37,6 +38,13 @@ public static class CustomOptionManager
     public static class AmongUsClientOnPlayerJoinedPatch
     {
         private static LateTask _lateTask;
+        internal static bool IsSyncPending => _lateTask != null;
+        internal static void CancelPendingSync()
+        {
+            _lateTask?.Cancel();
+            _lateTask = null;
+        }
+
         public static void Postfix()
         {
             if (!AmongUsClient.Instance.AmHost) return;
@@ -45,12 +53,17 @@ public static class CustomOptionManager
             if (_lateTask != null)
                 _lateTask.UpdateDelay(1.5f);
             else
-                _lateTask = new LateTask(() =>
+            {
+                LateTask scheduled = null;
+                _lateTask = scheduled = new LateTask(() =>
                 {
-                    RpcSyncOptionsAll();
-                    RoleOptionManager.RpcSyncRoleOptionsAll();
+                    if (_lateTask != scheduled) return;
                     _lateTask = null;
+                    if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost ||
+                        PlayerControl.LocalPlayer == null) return;
+                    SyncAllSettings();
                 }, 2f, "CustomOptionManager.RpcSyncOptionsAll");
+            }
         }
     }
     [HarmonyPatch(typeof(AmongUsClient), nameof(AmongUsClient.OnGameJoined))]
@@ -58,6 +71,8 @@ public static class CustomOptionManager
     {
         public static void Postfix(AmongUsClient __instance)
         {
+            AmongUsClientOnPlayerJoinedPatch.CancelPendingSync();
+            ReceivedSequences.Clear();
             // 新規作成では OnBecomeHost が呼ばれない。以前参加した部屋の値が
             // 役職フィールドに残らないよう、自分の部屋への入室時にも復元する。
             if (__instance.AmHost)
@@ -100,6 +115,7 @@ public static class CustomOptionManager
         {
             // ゲーム開始時に一度だけ同期する(AmongUsClient.StartGameが呼ばれるのはホストのみ)
             if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost) return;
+            AmongUsClientOnPlayerJoinedPatch.CancelPendingSync();
             SyncOptionsWhenLocalPlayerReady();
         }
 
@@ -123,8 +139,7 @@ public static class CustomOptionManager
                 return;
             }
 
-            RpcSyncOptionsAll();
-            RoleOptionManager.RpcSyncRoleOptionsAll();
+            SyncAllSettings();
         }
     }
     [HarmonyPatch(typeof(IGameOptionsExtensions), nameof(IGameOptionsExtensions.GetAdjustedNumImpostors))]
@@ -137,31 +152,51 @@ public static class CustomOptionManager
         }
 
     }
-    [CustomRPC]
-    public static void RpcSyncOption(string optionId, byte selection)
+    private static ushort sentSequenceId;
+    private static int syncHost;
+    private static readonly OptionSequences ReceivedSequences = new((next, last) => NetHelpers.SidGreaterThan(next, last));
+
+    private static ushort NextSequenceId() => unchecked(++sentSequenceId);
+
+    private static bool PrepareIncomingSync()
     {
+        var client = AmongUsClient.Instance;
+        if (client == null || !client.AmConnected || ShouldIgnoreIncomingOptionSync()) return false;
+        if (client.HostId != syncHost)
+        {
+            ReceivedSequences.Clear();
+            syncHost = client.HostId;
+        }
+        return true;
+    }
+
+    public static void RpcSyncOption(string optionId, byte selection)
+        => _RpcSyncOption(optionId, selection, NextSequenceId());
+
+    [CustomRPC(HostOnly = true)]
+    public static void _RpcSyncOption(string optionId, byte selection, ushort sequenceId)
+    {
+        // 個別変更は送信元のホストでも適用し、受信順の判定はゲストだけで行う。
+        bool local = AmongUsClient.Instance != null && AmongUsClient.Instance.AmHost;
+        if (!local && !PrepareIncomingSync()) return;
         var option = CustomOptions.FirstOrDefault(o => o.Id == optionId);
         if (option == null)
         {
             Logger.Warning($"オプションが見つかりません: {optionId}");
             return;
         }
+        if (!local && !ReceivedSequences.Accept(option.IndexId, sequenceId)) return;
         bool changed = option.Selection != selection;
         option.UpdateSelection(selection);
         if (changed)
             SnrSettingChangeNotifier.NotifyOptionChanged(option, SnrSettingChangeNotifier.ShouldPlayRemoteSound());
     }
-    [CustomRPC(onlyOtherPlayer: true)]
-    public static void _RpcSyncOptionsAll(Dictionary<ushort, byte> options, bool resetToDefault)
+    [CustomRPC(onlyOtherPlayer: true, HostOnly = true)]
+    public static void _RpcSyncOptionsAll(Dictionary<ushort, byte> options, bool resetToDefault, ushort sequenceId)
     {
-        // ホストは送信元なので再適用しない。
-        // 試合開始同期の先頭チャンクは resetToDefault 付きで、自分宛 RPC やローカル実行に
-        // 乗ると保存済み設定が既定値へ戻る。
-        if (ShouldIgnoreIncomingOptionSync())
-            return;
-
-        Logger.Info("RpcSyncOptionsAll");
-        ApplySyncedOptions(CustomOptions, options, resetToDefault);
+        if (options == null || !PrepareIncomingSync()) return;
+        ApplySyncedOptions(CustomOptions, options, resetToDefault, ReceivedSequences, sequenceId);
+        LogOptionSync("receive", options.Count, resetToDefault);
     }
 
     internal static bool ShouldIgnoreIncomingOptionSync()
@@ -176,46 +211,76 @@ public static class CustomOptionManager
         }
     }
 
-    internal static void ApplySyncedOptions(IList<CustomOption> customOptions, Dictionary<ushort, byte> options, bool resetToDefault)
+    // 別チャンクや個別変更が先着しても、更新対象が異なる項目まで破棄しない。
+    internal sealed class OptionSequences(Func<ushort, ushort, bool> isNewer)
+    {
+        private readonly Dictionary<ushort, ushort> lastByOption = new();
+
+        public void Clear() => lastByOption.Clear();
+
+        public bool Accept(ushort id, ushort sequenceId)
+        {
+            if (lastByOption.TryGetValue(id, out var last) && !isNewer(sequenceId, last)) return false;
+            lastByOption[id] = sequenceId;
+            return true;
+        }
+    }
+
+    internal static void ApplySyncedOptions(IList<CustomOption> customOptions, Dictionary<ushort, byte> options,
+        bool resetToDefault, OptionSequences? sequences = null, ushort sequenceId = 0)
     {
         if (customOptions == null)
             return;
 
-        if (resetToDefault)
-        {
-            foreach (var option in customOptions)
-            {
-                option.UpdateSelection(option.DefaultSelection);
-            }
-        }
-
-        if (options == null)
-            return;
-
+        // 同じ項目を既定値→受信値の順で二重に反映しない。
         foreach (var option in customOptions)
         {
-            if (options.TryGetValue(option.IndexId, out var selection))
-                option.UpdateSelection(selection);
+            if (options == null || !options.TryGetValue(option.IndexId, out var selection))
+            {
+                if (!resetToDefault) continue;
+                selection = option.DefaultSelection;
+            }
+            if (sequences != null && !sequences.Accept(option.IndexId, sequenceId)) continue;
+            option.UpdateSelection(selection);
         }
     }
+    internal static void SyncAllSettings()
+    {
+        RpcSyncOptionsAll();
+        RoleOptionManager.RpcSyncRoleOptionsAll();
+    }
+
     public static void RpcSyncOptionsAll()
     {
+        if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost) return;
         foreach (var (options, reset) in BuildSyncChunks(CustomOptions))
-            _RpcSyncOptionsAll(options, reset);
+        {
+            LogOptionSync("send", options.Count, reset);
+            _RpcSyncOptionsAll(options, reset, NextSequenceId());
+        }
     }
+
+    private static void LogOptionSync(string direction, int count, bool reset) =>
+        Logger.Info($"RpcSyncOptionsAll {direction}: count={count}, reset={reset}, " +
+            $"movement={GeneralSettingOptions.NetworkTransformType}, level={GeneralSettingOptions.NetworkTransformTypeLowLatencyLevel}");
+
+    // 1項目は ushort + byte。1通の辞書本体を最大904バイトに収める。
+    private const int MaxOptionsPerMessage = 300;
 
     internal static IEnumerable<(Dictionary<ushort, byte> Options, bool Reset)> BuildSyncChunks(IEnumerable<CustomOption> options)
     {
-        // IndexId が離れていても、送信する設定の件数で分割する。
-        bool first = true;
-        foreach (var chunk in options.Where(o => !o.IsDefaultValue).OrderBy(o => o.IndexId).Chunk(30))
+        var snapshot = options.Select(o => (o.IndexId, o.Selection, o.DefaultSelection)).ToArray();
+        var changed = snapshot.Where(o => o.Selection != o.DefaultSelection).ToArray();
+        if (changed.Length <= MaxOptionsPerMessage)
         {
-            yield return (chunk.ToDictionary(o => o.IndexId, o => o.Selection), first);
-            first = false;
+            // 既定値へのリセットと全差分を必ず同じRPCで届ける。
+            yield return (changed.ToDictionary(o => o.IndexId, o => o.Selection), true);
+            yield break;
         }
-        // 全項目が既定値でも、ゲストに残った前回の設定を解除する。
-        if (first)
-            yield return (new Dictionary<ushort, byte>(), true);
+
+        // 分割時は全項目を明示し、他のチャンクの値を消さない。順不同・重複受信でも同じ結果になる。
+        foreach (var chunk in snapshot.OrderBy(o => o.IndexId).Chunk(MaxOptionsPerMessage))
+            yield return (chunk.ToDictionary(o => o.IndexId, o => o.Selection), false);
     }
     // カスタムオプションをロードするメソッド
     public static void Load()
@@ -365,10 +430,10 @@ public static class CustomOptionManager
 
     private static void SortAndAssignIntIds()
     {
-        var sortedOptions = CustomOptions.OrderBy(x => x.Id, StringComparer.Ordinal).ToList();
-        for (int i = 0; i < sortedOptions.Count; i++)
+        OptionsByIndex = CustomOptions.OrderBy(x => x.Id, StringComparer.Ordinal).ToArray();
+        for (int i = 0; i < OptionsByIndex.Length; i++)
         {
-            sortedOptions[i].IndexId = (ushort)i;
+            OptionsByIndex[i].IndexId = (ushort)i;
         }
     }
 }
@@ -624,6 +689,22 @@ public static class RoleOptionManager
     public static readonly Dictionary<ModifierRoleId, LateTask> DelayedSyncTasksModifier = new();
     public static readonly Dictionary<GhostRoleId, LateTask> DelayedSyncTasksGhost = new(); // GhostRole用 RoleId -> GhostRoleId
     private static readonly float SyncDelay = 0.5f; // 0.5秒の遅延
+    internal static bool HasPendingSync =>
+        DelayedSyncTasks.Count != 0 || DelayedSyncTasksModifier.Count != 0 || DelayedSyncTasksGhost.Count != 0;
+
+    internal static void CancelPendingSync()
+    {
+        Cancel(DelayedSyncTasks);
+        Cancel(DelayedSyncTasksModifier);
+        Cancel(DelayedSyncTasksGhost);
+
+        static void Cancel<TKey>(Dictionary<TKey, LateTask> tasks) where TKey : notnull
+        {
+            foreach (var task in tasks.Values) task.Cancel();
+            tasks.Clear();
+        }
+    }
+
     public static List<ExclusivityData> LocalExclusivitySettings { get; } = new();
     public static List<ExclusivityData> HostExclusivitySettings { get; } = new();
 
@@ -1136,86 +1217,53 @@ public static class RoleOptionManager
     /// <param name="percentage">確率</param>
     public static void RpcSyncRoleOptionDelay(RoleId roleId, byte numberOfCrews, int percentage)
     {
-        // ホストでない場合は何もしない
-        if (!AmongUsClient.Instance.AmHost) return;
-
-        // 既存のタスクがあれば遅延をリセット
-        if (DelayedSyncTasks.TryGetValue(roleId, out var existingTask))
+        QueueRoleSync(DelayedSyncTasks, roleId, "SyncRoleOption", () =>
         {
-            existingTask.UpdateDelay(SyncDelay);
-        }
-        else
-        {
-            // 新しいタスクを作成
-            var task = new LateTask(() =>
-            {
-                var opt = RoleOptions.FirstOrDefault(o => o.RoleId == roleId);
-                if (opt == null) return;
-                // 実際の同期を実行
-                RpcSyncRoleOption(roleId, opt.NumberOfCrews, opt.Percentage);
-                // タスクとペンディング変更を削除
-                DelayedSyncTasks.Remove(roleId);
-            }, SyncDelay, $"SyncRoleOption_{roleId}");
-
-            // タスクを保存
-            DelayedSyncTasks[roleId] = task;
-        }
+            var opt = RoleOptions.FirstOrDefault(o => o.RoleId == roleId);
+            if (opt == null) return;
+            RpcSyncRoleOption(roleId, opt.NumberOfCrews, opt.Percentage);
+        });
     }
 
     public static void RpcSyncModifierRoleOptionDelay(ModifierRoleId modifierRoleId, byte numberOfCrews, int percentage)
     {
-        // ホストでない場合は何もしない
-        if (!AmongUsClient.Instance.AmHost) return;
-
-        // 既存のタスクがあれば遅延をリセット
-        if (DelayedSyncTasksModifier.TryGetValue(modifierRoleId, out var existingTask))
+        QueueRoleSync(DelayedSyncTasksModifier, modifierRoleId, "SyncModifierRoleOption", () =>
         {
-            existingTask.UpdateDelay(SyncDelay);
-        }
-        else
-        {
-            // 新しいタスクを作成
-            var task = new LateTask(() =>
-            {
-                var opt = ModifierRoleOptions.FirstOrDefault(o => o.ModifierRoleId == modifierRoleId);
-                if (opt == null) return;
-                // 実際の同期を実行
-                RpcSyncModifierRoleOption(modifierRoleId, opt.NumberOfCrews, opt.Percentage, opt.MaxImpostors, opt.ImpostorChance, opt.MaxNeutrals, opt.NeutralChance, opt.MaxCrewmates, opt.CrewmateChance);
-                // タスクとペンディング変更を削除
-                DelayedSyncTasksModifier.Remove(modifierRoleId);
-            }, SyncDelay, $"SyncModifierRoleOption_{modifierRoleId}");
-
-            // タスクを保存
-            DelayedSyncTasksModifier[modifierRoleId] = task;
-        }
+            var opt = ModifierRoleOptions.FirstOrDefault(o => o.ModifierRoleId == modifierRoleId);
+            if (opt == null) return;
+            RpcSyncModifierRoleOption(modifierRoleId, opt.NumberOfCrews, opt.Percentage, opt.MaxImpostors, opt.ImpostorChance, opt.MaxNeutrals, opt.NeutralChance, opt.MaxCrewmates, opt.CrewmateChance);
+        });
     }
 
-    public static void RpcSyncGhostRoleOptionDelay(GhostRoleId roleId, byte numberOfCrews, int percentage) // RoleId -> GhostRoleId
+    public static void RpcSyncGhostRoleOptionDelay(GhostRoleId roleId, byte numberOfCrews, int percentage)
     {
-        // ホストでない場合は何もしない
-        if (!AmongUsClient.Instance.AmHost) return;
-
-        // 既存のタスクがあれば遅延をリセット
-        if (DelayedSyncTasksGhost.TryGetValue(roleId, out var existingTask))
+        QueueRoleSync(DelayedSyncTasksGhost, roleId, "SyncGhostRoleOption", () =>
         {
-            existingTask.UpdateDelay(SyncDelay);
-        }
-        else
-        {
-            // 新しいタスクを作成
-            var task = new LateTask(() =>
-            {
-                var opt = GhostRoleOptions.FirstOrDefault(o => o.RoleId == roleId);
-                if (opt == null) return;
-                // 実際の同期を実行 (GhostRoleも通常のRoleOptionとして同期)
-                RpcSyncGhostRoleOption(roleId, opt.NumberOfCrews, opt.Percentage); // Change to RpcSyncGhostRoleOption
-                // タスクとペンディング変更を削除
-                DelayedSyncTasksGhost.Remove(roleId);
-            }, SyncDelay, $"SyncGhostRoleOption_{roleId}");
+            var opt = GhostRoleOptions.FirstOrDefault(o => o.RoleId == roleId);
+            if (opt == null) return;
+            RpcSyncGhostRoleOption(roleId, opt.NumberOfCrews, opt.Percentage);
+        });
+    }
 
-            // タスクを保存
-            DelayedSyncTasksGhost[roleId] = task;
+    private static void QueueRoleSync<TKey>(Dictionary<TKey, LateTask> tasks, TKey key, string name, Action send)
+        where TKey : notnull
+    {
+        if (AmongUsClient.Instance == null || !AmongUsClient.Instance.AmHost) return;
+        if (tasks.TryGetValue(key, out var pending))
+        {
+            pending.UpdateDelay(SyncDelay);
+            return;
         }
+
+        LateTask task = null;
+        task = new LateTask(() =>
+        {
+            // Cancel はフレーム末に反映されるため、前のロビーの処理で新しい予約を消さない。
+            if (!tasks.TryGetValue(key, out var current) || !ReferenceEquals(current, task)) return;
+            tasks.Remove(key);
+            if (AmongUsClient.Instance != null && AmongUsClient.Instance.AmHost) send();
+        }, SyncDelay, $"{name}_{key}");
+        tasks[key] = task;
     }
 
     [CustomRPC]
@@ -1345,21 +1393,40 @@ public static class RoleOptionManager
         }
     }
 
+    // 辞書の件数(int)を除いた本体をカスタム設定と同じ900バイト以内に収める。
+    // 役職・幽霊役職はIDと人数と確率、モディファイアはさらに陣営別の設定6個。
+    internal const int RoleEntryBytes = 2 * sizeof(byte) + sizeof(int);
+    internal const int ModifierEntryBytes = RoleEntryBytes + 6 * sizeof(int);
+
+    internal static IEnumerable<Dictionary<byte, T>> BuildRoleSyncChunks<T>(Dictionary<byte, T> options, int entryBytes)
+    {
+        int limit = 900 / entryBytes;
+        if (options.Count <= limit)
+        {
+            yield return options;
+            yield break;
+        }
+        foreach (var chunk in options.Chunk(limit))
+            yield return chunk.ToDictionary(pair => pair.Key, pair => pair.Value);
+    }
+
     public static void RpcSyncRoleOptionsAll()
     {
-        // 変更されたロールオプションだけを送信
         var roleOptions = RoleOptions.ToDictionary(
             o => (byte)o.RoleId,
             o => (o.NumberOfCrews, o.Percentage));
-        _RpcSyncRoleOptionsAll(roleOptions);
+        foreach (var chunk in BuildRoleSyncChunks(roleOptions, RoleEntryBytes))
+            _RpcSyncRoleOptionsAll(chunk);
         var modifierRoleOptions = ModifierRoleOptions.ToDictionary(
             o => (byte)o.ModifierRoleId,
             o => (o.NumberOfCrews, o.Percentage, o.MaxImpostors, o.ImpostorChance, o.MaxNeutrals, o.NeutralChance, o.MaxCrewmates, o.CrewmateChance));
-        _RpcSyncModifierRoleOptionsAll(modifierRoleOptions);
+        foreach (var chunk in BuildRoleSyncChunks(modifierRoleOptions, ModifierEntryBytes))
+            _RpcSyncModifierRoleOptionsAll(chunk);
         var ghostRoleOptions = GhostRoleOptions.ToDictionary( // GhostRole用
             o => (byte)o.RoleId,
             o => (o.NumberOfCrews, o.Percentage));
-        _RpcSyncGhostRoleOptionsAll(ghostRoleOptions); // GhostRole用
+        foreach (var chunk in BuildRoleSyncChunks(ghostRoleOptions, RoleEntryBytes))
+            _RpcSyncGhostRoleOptionsAll(chunk);
         RpcSyncExclusivitySettingsAll();
         SyncAssignFilters();
     }
