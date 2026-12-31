@@ -681,6 +681,12 @@ public sealed class OrpheusMainAbility : AbilityBase
         FinalStatusManager.SetFinalStatus(ex, FinalStatus.Alive);
         MurderDataManager.RevivedMurderData(ex);
         ex.SetRole((RoleId)roleId);
+        // 同じ役職への SetRole は能力を再生成しないため、本人の各ボタンに蘇生を通知する。
+        if (ex.AmOwner)
+        {
+            foreach (var ability in ex.GetAbilities<AreaKillButtonAbility>())
+                ability.OnRevived();
+        }
         NameText.UpdateAllNameInfo();
     }
 

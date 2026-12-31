@@ -25,6 +25,7 @@ public class AreaKillButtonAbility : CustomButtonBase
     public Color? CustomColor { get; }
     public CustomDeathType CustomDeathType { get; }
     public bool IsUsed { get; private set; }
+    private readonly bool _resetUsageOnRevive;
     public override Sprite Sprite => CustomSprite ?? HudManager.Instance?.KillButton?.graphic?.sprite;
     public override string buttonText => CustomButtonText ?? FastDestroyableSingleton<TranslationController>.Instance.GetString(StringNames.KillLabel);
     protected override KeyType keytype => KeyType.Ability1;
@@ -45,7 +46,8 @@ public class AreaKillButtonAbility : CustomButtonBase
         Color? customColor = null,
         CustomDeathType customDeathType = CustomDeathType.Kill,
         Action<List<ExPlayerControl>> beforeKillCallback = null,
-        Action callback = null
+        Action callback = null,
+        bool resetUsageOnRevive = false
     )
     {
         CanKill = canKill;
@@ -64,11 +66,19 @@ public class AreaKillButtonAbility : CustomButtonBase
         IsUsed = false;
         BeforeKillCallback = beforeKillCallback;
         Callback = callback;
+        _resetUsageOnRevive = resetUsageOnRevive;
+    }
+
+    internal void OnRevived()
+    {
+        if (!_resetUsageOnRevive || !IsUsed) return;
+        IsUsed = false;
+        ResetTimer();
     }
 
     public override void OnClick()
     {
-        if (!CanKill()) return;
+        if (!CheckIsAvailable()) return;
 
         var killedPlayers = new List<ExPlayerControl>();
         var localPlayer = ExPlayerControl.LocalPlayer;
@@ -132,15 +142,7 @@ public class AreaKillButtonAbility : CustomButtonBase
             EndGamer.RpcEndGameImpostorWin();
     }
 
-    public override bool CheckIsAvailable()
-    {
-        if (!CanKill()) return false;
-        if (!PlayerControl.LocalPlayer.CanMove || ExPlayerControl.LocalPlayer.IsDead()) return false;
-        return true;
-    }
+    public override bool CheckIsAvailable() => CheckHasButton() && Player.Player.CanMove;
 
-    public override bool CheckHasButton()
-    {
-        return ExPlayerControl.LocalPlayer.IsAlive() && CanKill() && !IsUsed;
-    }
+    public override bool CheckHasButton() => !IsUsed && Player.AmOwner && Player.IsAlive() && CanKill();
 }
