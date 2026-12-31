@@ -24,18 +24,11 @@ public class HawkAbility : CustomButtonBase, IButtonEffect
     // IButtonEffect
     public float EffectDuration => _duration;
     public Action OnEffectEnds => RestoreLocalState;
-    private bool _effectActive;
-    public bool isEffectActive
+    public bool isEffectActive { get; set; }
+    internal void OnMovementCheck(MovementCheckEventData data)
     {
-        get => _effectActive;
-        set
-        {
-            if (_effectActive == value) return;
-            _effectActive = value;
-            if (!_cannotWalkInEffect) return;
-            if (value) Player.BlockMovement(this);
-            else Player.UnblockMovement(this);
-        }
+        if (isEffectActive && _cannotWalkInEffect)
+            data.Block();
     }
     public float EffectTimer { get; set; }
 
@@ -50,6 +43,7 @@ public class HawkAbility : CustomButtonBase, IButtonEffect
     public override void AttachToLocalPlayer()
     {
         base.AttachToLocalPlayer();
+        SubscribeWithAbility(MovementCheckEvent.Instance, OnMovementCheck);
         SubscribeWithAbility(HawkEvent.Instance, OnHawk);
         SubscribeWithAbility(MeetingStartEvent.Instance, _ => ResetTimer());
         SubscribeWithAbility(DieEvent.Instance, data =>

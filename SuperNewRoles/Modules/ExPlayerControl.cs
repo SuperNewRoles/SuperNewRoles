@@ -978,14 +978,10 @@ public class ExPlayerControl
         (int complete, int all) result = ModHelpers.TaskCompletedData(Data);
         return (result.complete, ResolveRequiredTaskCount(result.all));
     }
-    // 他の能力の制限やバニラの moveable を上書きせず、発動元ごとに解除する。
-    private readonly HashSet<AbilityBase> movementBlockers = new();
-    internal bool HasMovementBlocker => movementBlockers.Count != 0;
-    internal bool IsMovementBlocked => HasMovementBlocker && Player != null && Player.AmOwner &&
+    internal bool IsMovementBlocked => this == LocalPlayer && MovementCheckEvent.Instance.HasListeners &&
         IsAlive() && AmongUsClient.Instance != null &&
-        AmongUsClient.Instance.GameState == InnerNet.InnerNetClient.GameStates.Started;
-    internal void BlockMovement(AbilityBase source) => movementBlockers.Add(source);
-    internal void UnblockMovement(AbilityBase source) => movementBlockers.Remove(source);
+        AmongUsClient.Instance.GameState == InnerNet.InnerNetClient.GameStates.Started &&
+        MovementCheckEvent.Instance.IsBlocked();
 
     // 複数の能力が同時に制限している場合は、最後の能力が解除されるまで進入を禁止する。
     private readonly HashSet<AbilityBase> ventEntryBlockers = new();
@@ -1303,7 +1299,6 @@ public class ExPlayerControl
 
     private void UnregisterAbilityState(ulong abilityId, AbilityBase ability)
     {
-        UnblockMovement(ability);
         RemovePrioritizedAbility(ability);
         _playerAbilities.Remove(ability);
         _abilitiesById.Remove(abilityId);
@@ -1312,7 +1307,6 @@ public class ExPlayerControl
 
     private void ClearAbilityState()
     {
-        movementBlockers.Clear();
         _playerAbilities.Clear();
         _abilitiesById.Clear();
         _issuedAbilityIds.Clear();

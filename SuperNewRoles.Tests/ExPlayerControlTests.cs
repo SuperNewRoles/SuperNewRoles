@@ -80,7 +80,6 @@ public class ExPlayerControlTests
         SetField(ex, "_abilitiesById", new Dictionary<ulong, AbilityBase>());
         SetField(ex, "_issuedAbilityIds", new HashSet<ulong>());
         SetField(ex, "ventEntryBlockers", new HashSet<AbilityBase>());
-        SetField(ex, "movementBlockers", new HashSet<AbilityBase>());
 
         // Initialize optimized caches
         SetField(ex, "_typeIdAbilityCache", new Dictionary<int, AbilityBase>());
@@ -98,30 +97,34 @@ public class ExPlayerControlTests
     [Fact]
     public void MovementRemainsBlockedUntilLastRestrictingEffectEnds()
     {
-        var player = CreateBareEx();
-        var mobile = new TestHawk(false);
+        var check = SuperNewRoles.Events.MovementCheckEvent.Instance;
+        var mobile = new TestHawk(false) { isEffectActive = true };
         var stationary = new TestHawk(true);
-        var other = new AlphaAbility();
-        Attach(player, mobile);
-        Attach(player, stationary);
-
-        player.HasMovementBlocker.Should().BeFalse();
-        mobile.isEffectActive = true;
-        player.HasMovementBlocker.Should().BeFalse();
-        stationary.isEffectActive = true;
-        player.HasMovementBlocker.Should().BeTrue();
-        player.BlockMovement(other);
-        player.BlockMovement(other);
-        stationary.isEffectActive = false;
-        player.HasMovementBlocker.Should().BeTrue();
-        player.UnblockMovement(other);
-        player.HasMovementBlocker.Should().BeFalse();
-        mobile.isEffectActive.Should().BeTrue();
-
-        stationary.isEffectActive = true;
-        player.HasMovementBlocker.Should().BeTrue();
-        Detach(player, stationary);
-        player.HasMovementBlocker.Should().BeFalse();
+        var first = check.AddListener(mobile.OnMovementCheck);
+        var second = check.AddListener(stationary.OnMovementCheck);
+        bool otherActive = false;
+        var other = check.AddListener(data => { if (otherActive) data.Block(); });
+        try
+        {
+            check.IsBlocked().Should().BeFalse();
+            stationary.isEffectActive = true;
+            check.IsBlocked().Should().BeTrue();
+            otherActive = true;
+            stationary.isEffectActive = false;
+            check.IsBlocked().Should().BeTrue();
+            otherActive = false;
+            check.IsBlocked().Should().BeFalse();
+            stationary.isEffectActive = true;
+            check.IsBlocked().Should().BeTrue();
+            second.RemoveListener();
+            check.IsBlocked().Should().BeFalse();
+        }
+        finally
+        {
+            first.RemoveListener();
+            second.RemoveListener();
+            other.RemoveListener();
+        }
     }
 
     // 自動実装プロパティのバックフィールドへ直接代入する
