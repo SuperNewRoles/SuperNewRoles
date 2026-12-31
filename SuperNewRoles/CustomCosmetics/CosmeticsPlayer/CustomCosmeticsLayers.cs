@@ -30,9 +30,16 @@ public static class CustomCosmeticsLayers
     }
     public static CustomCosmeticsLayer ExistsOrInitialize(CosmeticsLayer cosmeticsLayer)
     {
-        if (!Exists(cosmeticsLayer, out var layer))
-            layer = Initialize(cosmeticsLayer);
-        return layer;
+        if (Exists(cosmeticsLayer, out var layer))
+            return layer;
+
+        // 緊急会議・死体通報の演出には装備の表示先を持たないモデルもあり、
+        // 本体はそのモデルにも通常と同じ衣装設定を呼ぶ。投票欄や通常のキル演出は対象外。
+        if (cosmeticsLayer != null && cosmeticsLayer.hat == null && cosmeticsLayer.visor == null
+            && cosmeticsLayer.GetComponentInParent(Il2CppType.Of<MeetingCalledAnimation>(), true) != null)
+            return null;
+
+        return Initialize(cosmeticsLayer);
     }
     public static CustomCosmeticsLayer Initialize(CosmeticsLayer cosmeticsLayer)
     {
@@ -76,13 +83,19 @@ public static class CustomCosmeticsLayers
         return (visorLayer1s.TryGetValue(visorLayer.GetInstanceID(), out var layer1) ? layer1 : null, visorLayer2s.TryGetValue(visorLayer.GetInstanceID(), out var layer2) ? layer2 : null);
     }
 
+    private static void RemoveLayer(int id)
+    {
+        if (layers.Remove(id, out var layer))
+            layer?.VoteClip?.Dispose();
+    }
+
     public static void Unregister(CosmeticsLayer cosmeticsLayer)
     {
         // Unity の破棄済みオブジェクトは == null だが参照は残る。OnDestroy から外せるように is null だけ見る。
         if (cosmeticsLayer is null)
             return;
 
-        layers.Remove(cosmeticsLayer.GetInstanceID());
+        RemoveLayer(cosmeticsLayer.GetInstanceID());
         TryRemoveVisorEntries(cosmeticsLayer);
     }
 
@@ -92,7 +105,7 @@ public static class CustomCosmeticsLayers
         if (cosmeticsLayer is null)
             return;
 
-        layers.Remove(cosmeticsLayer.GetInstanceID());
+        RemoveLayer(cosmeticsLayer.GetInstanceID());
         if (visorInstanceId != 0)
         {
             visorLayer1s.Remove(visorInstanceId);
@@ -177,7 +190,7 @@ public static class CustomCosmeticsLayers
         if (removeIds == null)
             return;
         foreach (var id in removeIds)
-            layers.Remove(id);
+            RemoveLayer(id);
     }
 
     private static void RemoveDestroyedVisorEntries(Dictionary<int, CustomVisorLayer> visorLayers)
@@ -231,6 +244,7 @@ public class CustomCosmeticsLayer
 {
     public CosmeticsLayer cosmeticsLayer;
     public GameObject ModdedCosmetics;
+    internal VoteAreaCosmeticsClip VoteClip;
     public CustomHatLayer hat1;
     public CustomHatLayer hat2;
     public CustomVisorLayer visor1;
