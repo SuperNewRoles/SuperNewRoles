@@ -739,12 +739,15 @@ public static partial class AssignRoles
     [CustomRPC]
     public static void RpcCustomSetLovers(ExPlayerControl playerA, ExPlayerControl playerB, byte loversIndex, bool setNameText)
     {
-        CustomSetLovers(playerA, playerB, loversIndex, setNameText);
+        CustomSetLovers(playerA, playerB, loversIndex, setNameText, initialAssignment: true);
     }
     public static LoversCouple CustomSetLovers(ExPlayerControl playerA, ExPlayerControl playerB, byte loversIndex, bool setNameText)
+        => CustomSetLovers(playerA, playerB, loversIndex, setNameText, initialAssignment: false);
+
+    private static LoversCouple CustomSetLovers(ExPlayerControl playerA, ExPlayerControl playerB, byte loversIndex, bool setNameText, bool initialAssignment)
     {
-        playerA.SetModifierRole(ModifierRoleId.Lovers);
-        playerB.SetModifierRole(ModifierRoleId.Lovers);
+        playerA.SetModifierRole(ModifierRoleId.Lovers, initialAssignment);
+        playerB.SetModifierRole(ModifierRoleId.Lovers, initialAssignment);
         LoversAbility loversAbilityA = playerA.GetAbility<LoversAbility>();
         LoversAbility loversAbilityB = playerB.GetAbility<LoversAbility>();
         LoversCouple loversCouple = new([loversAbilityA, loversAbilityB], loversIndex);
