@@ -37,7 +37,7 @@ class Necromancer : RoleBase<Necromancer>
     [CustomOptionInt("NecromancerMaxRevenants", 1, 15, 1, 1)]
     public static int NecromancerMaxRevenants;
 
-    [CustomOptionInt("RevenantRequiredTasks", 0, 15, 1, 3)]
+    [CustomOptionInt("RevenantRequiredTasks", 1, 15, 1, 3)]
     public static int RevenantRequiredTasks;
 
     [CustomOptionInt("RevenantHauntDuration", 1, 15, 1, 5)]

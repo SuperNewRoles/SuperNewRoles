@@ -2477,7 +2477,42 @@ public partial class FileOptionStorage : IOptionStorage
         }
     }
 
-    private static readonly string PartTimerDeathTurnId = ComputeMD5Hash.Compute("PartTimerDeathTurn");
+    private static readonly HashSet<string> OneBasedOptionIds = new()
+    {
+        ComputeMD5Hash.Compute("PartTimerDeathTurn"),
+        ComputeMD5Hash.Compute(nameof(Roles.Impostor.Necromancer.RevenantRequiredTasks))
+    };
+
+    private static readonly HashSet<string> SafecrackerTaskRateIds = new()
+    {
+        ComputeMD5Hash.Compute(nameof(Roles.Neutral.Safecracker.SafecrackerKillGuardTask)),
+        ComputeMD5Hash.Compute(nameof(Roles.Neutral.Safecracker.SafecrackerExiledGuardTask)),
+        ComputeMD5Hash.Compute(nameof(Roles.Neutral.Safecracker.SafecrackerUseVentTask)),
+        ComputeMD5Hash.Compute(nameof(Roles.Neutral.Safecracker.SafecrackerUseSaboTask)),
+        ComputeMD5Hash.Compute(nameof(Roles.Neutral.Safecracker.SafecrackerIsImpostorLightTask)),
+        ComputeMD5Hash.Compute(nameof(Roles.Neutral.Safecracker.SafecrackerCheckImpostorTask))
+    };
+
+    // 保存上の0は従来どおりOFF、1～20は5～100%。新しい0%だけを末尾に追加する。
+    private const byte ImmediateTaskRateIndex = 21;
+
+    internal static byte DecodePresetSelection(string id, byte stored)
+    {
+        if (OneBasedOptionIds.Contains(id))
+            return stored == 0 ? (byte)0 : (byte)(stored - 1);
+        if (!SafecrackerTaskRateIds.Contains(id) || stored == 0 || stored > ImmediateTaskRateIndex)
+            return stored;
+        return stored == ImmediateTaskRateIndex ? (byte)1 : (byte)(stored + 1);
+    }
+
+    internal static byte EncodePresetSelection(string id, byte selection)
+    {
+        if (OneBasedOptionIds.Contains(id))
+            return (byte)(selection + 1);
+        if (!SafecrackerTaskRateIds.Contains(id) || selection == 0 || selection > ImmediateTaskRateIndex)
+            return selection;
+        return selection == 1 ? ImmediateTaskRateIndex : (byte)(selection - 1);
+    }
 
     private static Dictionary<string, byte> ReadOptions(BinaryReader reader)
     {
@@ -2487,9 +2522,7 @@ public partial class FileOptionStorage : IOptionStorage
         for (int i = 0; i < optionCount; i++)
         {
             string id = PresetRawDataLimits.ReadOptionId(reader);
-            byte selection = reader.ReadByte();
-            // 無職期限は旧プリセットとの互換性のため、ファイル上ではターン数を保持する。
-            options[id] = id == PartTimerDeathTurnId && selection > 0 ? (byte)(selection - 1) : selection;
+            options[id] = DecodePresetSelection(id, reader.ReadByte());
         }
 
         return options;
@@ -2507,7 +2540,7 @@ public partial class FileOptionStorage : IOptionStorage
     private static void WriteOption(BinaryWriter writer, string id, byte selection)
     {
         writer.Write(id);
-        writer.Write(id == PartTimerDeathTurnId ? (byte)(selection + 1) : selection);
+        writer.Write(EncodePresetSelection(id, selection));
     }
 
     private static void WriteChecksum(BinaryWriter writer)
@@ -2676,6 +2709,20 @@ public class CustomOptionFloatAttribute : CustomOptionNumericAttribute<float>
 
     protected override float Add(float a, float b) => a + b;
     public override byte GenerateDefaultSelection() => (byte)((DefaultValue - Min) / Step);
+}
+
+[AttributeUsage(AttributeTargets.Field)]
+public sealed class CustomOptionTaskRateAttribute : CustomOptionFloatAttribute
+{
+    // 先頭の1段階をOFFに予約し、0%は親設定としても有効にする。
+    public const float Off = -5f;
+    public const string OffLabel = "OFF";
+
+    internal static bool IsOff(CustomOptionBaseAttribute attribute, object value)
+        => attribute is CustomOptionTaskRateAttribute && value is Off;
+
+    public CustomOptionTaskRateAttribute(string id, string translationName)
+        : base(id, Off, 100f, 5f, 50f, translationName, suffix: "%") { }
 }
 
 [AttributeUsage(AttributeTargets.Field)]

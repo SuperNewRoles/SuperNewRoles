@@ -203,7 +203,11 @@ public static class BugReportSettingsCollector
                 sb.Append($"\"id\":{EscapeJson(opt.Id)},");
                 sb.Append($"\"name\":{EscapeJson(opt.Name)},");
                 sb.Append($"\"selection\":{opt.Selection},");
-                sb.Append($"\"value\":{EscapeJson(ToInvariantString(opt.Value))},");
+                var value = opt.Value;
+                string reportedValue = CustomOptionTaskRateAttribute.IsOff(opt.Attribute, value)
+                    ? CustomOptionTaskRateAttribute.OffLabel
+                    : ToInvariantString(value);
+                sb.Append($"\"value\":{EscapeJson(reportedValue)},");
                 sb.Append($"\"default_selection\":{opt.DefaultSelection},");
                 sb.Append($"\"is_default\":{opt.IsDefaultValue.ToString().ToLower()}");
                 sb.Append('}');
