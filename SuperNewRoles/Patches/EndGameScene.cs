@@ -123,8 +123,6 @@ static class AdditionalTempData
     {
         public string PlayerName { get; set; }
         public string NameSuffix { get; set; }
-        public IRoleBase roleBase { get; set; }
-        public IGhostRoleBase ghostRoleBase { get; set; }
         public List<IModifierBase> modifierRoleBases { get; set; }
         public List<string> modifierMarks { get; set; }
         public string RoleString { get; set; }
@@ -447,6 +445,7 @@ public class EndGameManagerSetUpPatch
     private static void CreatePlayerObjects(EndGameManager instance)
     {
         textMeshPros.Clear();
+        bool hasGhostWinner = false;
         // 既存のプレイヤーオブジェクトを削除
         foreach (PoolablePlayer pb in instance.transform.GetComponentsInChildren<PoolablePlayer>())
         {
@@ -454,9 +453,14 @@ public class EndGameManagerSetUpPatch
         }
 
         int totalCount = Mathf.CeilToInt(7.5f);
-        IEnumerable<CachedPlayerData> winners = EndGameResult.CachedWinners.ToArray().OrderBy(b => !b.IsYou ? 0 : -1);
+        // OnGameEndPatch が勝者ID順に作ったキャッシュを、本人を先頭に並べ替える前に照合する。
+        var cached = EndGameResult.CachedWinners.ToArray();
+        var ids = endGameCondition?.winners;
+        var winners = cached.Select((data, index) => (data, role: ResultRoles.FindWinnerRole(
+            AdditionalTempData.playerRoles, ids?.Count == cached.Length ? ids[index] : null, data.PlayerName)))
+            .OrderByDescending(winner => winner.data.IsYou);
         int i = -1;
-        foreach (CachedPlayerData data in winners)
+        foreach (var (data, roleInfo) in winners)
         {
             i++;
             int direction = (i % 2 == 0) ? -1 : 1;
@@ -494,22 +498,14 @@ public class EndGameManagerSetUpPatch
 
             CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(playerObj.cosmetics);
 
-            foreach (var roleInfo in AdditionalTempData.playerRoles)
+            if (roleInfo != null)
             {
-                if (roleInfo.PlayerName != data.PlayerName) continue;
-                string roleText = ModHelpers.CsWithTranslation(roleInfo.roleBase.RoleColor, roleInfo.roleBase.Role.ToString());
-                if (roleInfo.GhostRoleId != GhostRoleId.None)
-                    roleText = $"{ModHelpers.CsWithTranslation(roleInfo.ghostRoleBase.RoleColor, roleInfo.GhostRoleId.ToString())} ({roleText}) ";
-                if (roleInfo.modifierMarks.Count > 0)
-                    roleText += " ";
-                foreach (var modifier in roleInfo.modifierMarks)
-                {
-                    roleText = modifier.Replace("{0}", roleText);
-                }
+                string roleText = ResultRoles.BuildFinalRoleText(roleInfo);
+                hasGhostWinner |= roleInfo.GhostRoleId != GhostRoleId.None;
                 string playerName = ModHelpers.Cs(Palette.PlayerColors[roleInfo.ColorId], roleInfo.PlayerName);
                 if (roleInfo.LoversHeartColor != null)
                     playerName += ModHelpers.Cs(roleInfo.LoversHeartColor.Value, " ♥");
-                nameText.text = $"{playerName}{roleInfo.NameSuffix}\n{string.Join("\n", roleText)}";
+                nameText.text = $"{playerName}{roleInfo.NameSuffix}\n{roleText}";
                 customCosmeticsLayer.hat2?.SetHat(roleInfo.Hat2Id, roleInfo.ColorId);
                 customCosmeticsLayer.visor2?.SetVisor(roleInfo.Visor2Id, roleInfo.ColorId);
                 playerObj.transform.localScale *= roleInfo.additionalSize;
@@ -552,47 +548,34 @@ public class EndGameManagerSetUpPatch
                 }
             }
         }
+        if (hasGhostWinner && textMeshPros.Count > 1)
+            LayoutWinnerLabels(Camera.main);
     }
 
-    private static string BuildRoleHistoryText(AdditionalTempData.PlayerRoleInfo roleInfo)
+    private static void LayoutWinnerLabels(Camera camera)
     {
-        string arrow = "→";
-
-        var history = roleInfo.RoleHistory;
-        if (history == null || history.Count == 0)
-            history = new List<RoleId> { roleInfo.RoleId };
-
-        var parts = new List<string>();
-        foreach (var r in history)
+        // 左右の操作ボタンを避け、中央から左右交互に並ぶ勝者のラベルを千鳥配置にする。
+        int count = textMeshPros.Count;
+        int rows = Mathf.CeilToInt(Mathf.Sqrt(count / 2f));
+        float step = 0.68f / (2 * (count / 2) + rows);
+        float rowHeight = 0.24f / rows;
+        float height = camera.orthographicSize * 2f;
+        for (int i = 0; i < count; i++)
         {
-            if (CustomRoleManager.TryGetRoleById(r, out var role))
-                parts.Add(ModHelpers.CsWithTranslation(role.RoleColor, r.ToString()));
-            else
-                parts.Add(r.ToString());
+            var label = textMeshPros[i];
+            int column = i % 2 == 0 ? -i / 2 : (i + 1) / 2;
+            int row = (column % rows + rows) % rows;
+            var center = camera.ViewportToWorldPoint(new Vector3(
+                0.5f + column * step, 0.03f + (row + 0.5f) * rowHeight, camera.nearClipPlane));
+            label.ForceMeshUpdate();
+            var bounds = label.bounds;
+            float scale = Mathf.Min(label.transform.localScale.x,
+                height * camera.aspect * step * rows * 0.94f / Mathf.Max(bounds.size.x, 0.01f),
+                height * rowHeight * 0.9f / Mathf.Max(bounds.size.y, 0.01f));
+            label.transform.localScale = Vector3.one * scale;
+            center.z = label.transform.position.z;
+            label.transform.position = center - bounds.center * scale;
         }
-        string roleChain = string.Join($" {arrow} ", parts);
-
-        if (roleInfo.GhostRoleHistory != null && roleInfo.GhostRoleHistory.Count > 1)
-        {
-            var ghostParts = new List<string>();
-            foreach (var g in roleInfo.GhostRoleHistory)
-            {
-                if (CustomRoleManager.TryGetGhostRoleById(g, out var ghostRole))
-                    ghostParts.Add(ModHelpers.CsWithTranslation(ghostRole.RoleColor, g.ToString()));
-                else
-                    ghostParts.Add(g.ToString());
-            }
-            roleChain += $"\n[Ghost] {string.Join($" {arrow} ", ghostParts)}";
-        }
-
-        if (roleInfo.modifierMarks.Count > 0)
-        {
-            roleChain += " ";
-            foreach (var modifier in roleInfo.modifierMarks)
-                roleChain = modifier.Replace("{0}", roleChain);
-        }
-
-        return roleChain;
     }
 
     private static void CreateRoleSummary(EndGameManager instance)
@@ -610,7 +593,7 @@ public class EndGameManagerSetUpPatch
             foreach (var roleInfo in AdditionalTempData.playerRoles)
             {
                 var taskInfo = roleInfo.TasksTotal > 0 ? $"<color=#FAD934FF>({roleInfo.TasksCompleted}/{roleInfo.TasksTotal})</color>" : "";
-                string roleText = BuildRoleHistoryText(roleInfo);
+                string roleText = ResultRoles.BuildRoleHistoryText(roleInfo);
                 string playerName = ModHelpers.Cs(Palette.PlayerColors[roleInfo.ColorId], roleInfo.PlayerName);
                 if (roleInfo.LoversHeartColor != null)
                     playerName += ModHelpers.Cs(roleInfo.LoversHeartColor.Value, " ♥");
@@ -806,8 +789,6 @@ public static class OnGameEndPatch
             ModifierRoleId = modifierRoleId,
             isImpostor = isImpostor,
             Status = status,
-            roleBase = CustomRoleManager.TryGetRoleById(roleId, out var role) ? role : null,
-            ghostRoleBase = CustomRoleManager.TryGetGhostRoleById(ghostRoleId, out var ghostRole) ? ghostRole : null,
             modifierRoleBases = modifierRoleId != ModifierRoleId.None ? CustomRoleManager.TryGetModifierById(modifierRoleId, out var modifierRole) ? new List<IModifierBase> { modifierRole } : new List<IModifierBase>() : new List<IModifierBase>(),
             modifierMarks = modifierMarks,
             Hat2Id = hat2Id,
