@@ -79,13 +79,25 @@ public class CustomHatLayer : MonoBehaviour
         return false;
     }
 
+    private bool attachedToExileHat;
+
+    internal void AttachToExileHat()
+    {
+        attachedToExileHat = true;
+        RefreshUpdateState();
+        transform.localPosition = Vector3.zero;
+        transform.localRotation = Quaternion.identity;
+        FrontLayer.transform.localRotation = Quaternion.identity;
+        BackLayer.transform.localRotation = Quaternion.identity;
+    }
+
     internal void RefreshUpdateState()
     {
         // GameObject の表示状態はキル演出などでも制御されるため変更しない。
         // 空装備では MonoBehaviour と同期ノードの更新だけを停止する。
         bool hasHat = HasHat();
         enabled = hasHat;
-        if (!hasHat && spriteSyncNode != null)
+        if ((!hasHat || attachedToExileHat) && spriteSyncNode != null)
             spriteSyncNode.enabled = false;
         count = 0;
     }
@@ -422,8 +434,7 @@ public class CustomHatLayer : MonoBehaviour
             return;
         }
 
-        count--;
-        if (count <= 0 && spriteSyncNode != null)
+        if (!attachedToExileHat && spriteSyncNode != null && --count <= 0)
         {
             count = 30;
             var parentsync = vanillaNodeSyncs.FirstOrDefault(x => x.enabled);

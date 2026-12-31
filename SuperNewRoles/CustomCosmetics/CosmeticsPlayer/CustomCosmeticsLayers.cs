@@ -183,8 +183,7 @@ public static class CustomCosmeticsLayers
             removeIds ??= new List<int>();
             removeIds.Add(entry.Key);
             var layer = entry.Value;
-            if (layer != null && layer.ModdedCosmetics != null)
-                UnityEngine.Object.Destroy(layer.ModdedCosmetics);
+            layer?.DestroyDisplayRoots();
             TryRemoveVisorEntries(layer != null ? layer.cosmeticsLayer : null);
         }
         if (removeIds == null)
@@ -244,12 +243,66 @@ public class CustomCosmeticsLayer
 {
     public CosmeticsLayer cosmeticsLayer;
     public GameObject ModdedCosmetics;
+    private GameObject visorRoot;
+    internal bool HasExileHats { get; private set; }
+    internal bool HasAttachedVisors => visorRoot != null;
     internal VoteAreaCosmeticsClip VoteClip;
     public CustomHatLayer hat1;
     public CustomHatLayer hat2;
     public CustomVisorLayer visor1;
     public CustomVisorLayer visor2;
     public (bool hat1, bool hat2) HideBody = (false, false);
+
+    internal void SetDisplayActive(bool visible)
+    {
+        ModdedCosmetics.SetActive(visible);
+        if (visorRoot != null)
+            visorRoot.SetActive(visible);
+    }
+
+    internal void DestroyDisplayRoots()
+    {
+        if (ModdedCosmetics != null)
+            UnityEngine.Object.Destroy(ModdedCosmetics);
+        if (visorRoot != null)
+            UnityEngine.Object.Destroy(visorRoot);
+    }
+
+    internal void AttachExileCosmetics()
+    {
+        if (HasExileHats) return;
+
+        // 追放演出ではマップごとに標準の帽子とバイザーが別々に動く。
+        // バイザーを分離し、帽子だけが残ったルートを標準の帽子に追従させる。
+        AttachVisors();
+        ModdedCosmetics.transform.SetParent(cosmeticsLayer.hat.transform, false);
+        ModdedCosmetics.transform.localPosition = Vector3.zero;
+        ModdedCosmetics.transform.localRotation = Quaternion.identity;
+        hat1.AttachToExileHat();
+        hat2.AttachToExileHat();
+        HasExileHats = true;
+    }
+
+    internal void AttachKillOverlayVisors(bool faceLeft)
+    {
+        AttachVisors();
+        // キル演出では読み込み完了時に指定の向きでスプライトを選ぶ。
+        visor1.Image.flipX = faceLeft;
+        visor2.Image.flipX = faceLeft;
+    }
+
+    private void AttachVisors()
+    {
+        if (HasAttachedVisors) return;
+        var visor = cosmeticsLayer.visor.transform;
+        visorRoot = new GameObject("AttachedVisors") { layer = ModdedCosmetics.layer };
+        visorRoot.transform.SetParent(visor, false);
+        // 初期フレームの拡縮に依存せず、元の描画順を保つ。
+        visorRoot.transform.localPosition = new Vector3(0f, 0f, ModdedCosmetics.transform.localPosition.z - visor.localPosition.z);
+        visorRoot.SetActive(ModdedCosmetics.activeSelf);
+        visor1.AttachToVisor(visorRoot.transform);
+        visor2.AttachToVisor(visorRoot.transform);
+    }
 
     internal void SetMaterialColor(int color)
     {
