@@ -335,6 +335,13 @@ public static class EndGamer
         }
     }
 
+    internal static bool CompletesCupidPair(byte? first, byte? second, byte winnerId, HashSet<byte> livingWinners)
+    {
+        if (!first.HasValue || !second.HasValue || first == second) return false;
+        return (winnerId == first || winnerId == second) &&
+               livingWinners.Contains(first.Value) && livingWinners.Contains(second.Value);
+    }
+
     private static void UpdateAdditionalWinners(ref HashSet<ExPlayerControl> winners, out HashSet<string> addWinners, ref string winText, bool allowSurvivalAdditions, bool loversSoloWin)
     {
         addWinners = new();
@@ -360,9 +367,13 @@ public static class EndGamer
 
         // 追加勝者も恋人・就職先になり得るため、新しく加わった勝者も処理する。
         var pending = new Queue<ExPlayerControl>(winners);
+        var livingWinners = new HashSet<byte>();
         while (pending.TryDequeue(out var winner))
         {
-            if (shareLoversWin && IsConnectedAlive(winner) &&
+            // 共勝利で後から加わる相方も、キューから取り出した時点で生存を確認する。
+            bool winnerAlive = IsConnectedAlive(winner);
+            if (winnerAlive) livingWinners.Add(winner.PlayerId);
+            if (shareLoversWin && winnerAlive &&
                 winner.GetAbility<LoversAbility>()?.couple is { } couple)
             {
                 foreach (var lover in couple.lovers)
@@ -377,8 +388,8 @@ public static class EndGamer
                 if (player.Data == null || player.Data.Disconnected || (loversMustWinAsPair && player.IsLovers())) continue;
                 bool qualifies = player.Role switch
                 {
-                    RoleId.Cupid => player.GetAbility<CupidAbility>() is { } cupid &&
-                        (cupid.Lovers1 == winner.PlayerId || cupid.Lovers2 == winner.PlayerId),
+                    RoleId.Cupid => winnerAlive && player.GetAbility<CupidAbility>() is { } cupid &&
+                        CompletesCupidPair(cupid.Lovers1, cupid.Lovers2, winner.PlayerId, livingWinners),
                     RoleId.PartTimer => player.GetAbility<PartTimerAbility>() is { } partTimer &&
                         partTimer.Employer == winner &&
                         (!partTimer._data.needAliveToWin || IsConnectedAlive(player)),
