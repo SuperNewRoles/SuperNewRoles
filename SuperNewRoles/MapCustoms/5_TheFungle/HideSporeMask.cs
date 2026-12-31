@@ -1,42 +1,55 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using HarmonyLib;
 using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Roles;
 using SuperNewRoles.Roles.Impostor;
+using UnityEngine;
 
 namespace SuperNewRoles.MapCustoms;
+
 public static class HideSporeMask
 {
+    internal static bool IsSporeEffectDisabled(bool hasGasMask, bool isFungle, bool fungleEnabled,
+        bool disableSpores, bool impostorsOnly, bool isImpostor)
+        => hasGasMask || (isFungle && fungleEnabled && disableSpores && (!impostorsOnly || isImpostor));
+
+    private static bool CanSeeThroughSpores()
+    {
+        var player = ExPlayerControl.LocalPlayer;
+        if (player?.Data == null || player.Data.Role == null) return false;
+        bool impostorsOnly = MapEditSettingsOptions.TheFungleHideSporeMaskOnlyImpostor;
+        return IsSporeEffectDisabled(
+            player.Role == RoleId.Mushroomer && Mushroomer.MushroomerHasGasMask,
+            MapCustomHandler.IsMapCustom(MapCustomHandler.MapCustomId.TheFungle, checkOption: false),
+            MapEditSettingsOptions.TheFungleSetting,
+            MapEditSettingsOptions.TheFungleHideSporeMask,
+            impostorsOnly, impostorsOnly && player.IsImpostor());
+    }
+
+    internal static void Apply(Mushroom mushroom)
+    {
+        if (mushroom.sporeMask == null) return;
+        var mask = mushroom.sporeMask.transform;
+        bool hideMask = CanSeeThroughSpores();
+        bool alreadyHidden = mask.localScale.x == 0f;
+        if (hideMask != alreadyHidden)
+            mask.localScale = hideMask ? Vector3.zero : new Vector3(2.4f, 2.4f, 1.2f);
+    }
+
     [HarmonyPatch(typeof(Mushroom), nameof(Mushroom.FixedUpdate))]
     public static class MushroomFixedUpdatePatch
     {
-        public static bool CanUseGasMask()
-        {
-            // マッシュルーマーのガスマスク設定をチェック
-            if (ExPlayerControl.LocalPlayer.Role is RoleId.Mushroomer &&
-                Mushroomer.MushroomerHasGasMask)
-                return true;
-
-            if (MapCustomHandler.IsMapCustom(MapCustomHandler.MapCustomId.TheFungle)
-                && MapEditSettingsOptions.TheFungleHideSporeMask)
-            {
-                if (!MapEditSettingsOptions.TheFungleHideSporeMaskOnlyImpostor ||
-                ExPlayerControl.LocalPlayer.IsImpostor())
-                    return true;
-            }
-            return false;
-        }
         public static void Postfix(Mushroom __instance)
         {
-            if (CanUseGasMask())
-                __instance.sporeMask.transform.localScale = new(0, 0, 0);
-            else if (__instance.sporeMask.transform.localScale.x == 0)
-                __instance.sporeMask.transform.localScale = new(2.4f, 2.4f, 1.2f);
+            // 発動中の役職変更にも追従する。待機中は設定・陣営の判定を省く。
+            if (__instance.sporeMask != null && __instance.sporeMask.activeSelf)
+                Apply(__instance);
         }
+    }
+
+    [HarmonyPatch(typeof(Mushroom), nameof(Mushroom.TriggerSpores))]
+    public static class MushroomTriggerSporesPatch
+    {
+        public static void Postfix(Mushroom __instance) => Apply(__instance);
     }
 }
