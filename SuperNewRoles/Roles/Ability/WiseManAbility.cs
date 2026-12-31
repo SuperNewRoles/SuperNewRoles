@@ -33,7 +33,6 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
     public bool Active { get; private set; }
     private Vector3 position;
     public bool Guarded { get; set; }
-    private readonly GuardActivation _shield = new();
 
     public WiseManAbility(float coolDown, float duration, bool enableWalk)
     {
@@ -46,6 +45,7 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
     {
         base.AttachToAlls();
         SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
+        SubscribeWithAbility(KillResultEvent.Instance, OnKillResult);
         SubscribeWithAbility(PlayerPhysicsFixedUpdateEvent.Instance, PhysicsUpdate);
         SubscribeWithAbility(DieEvent.Instance, OnDie);
         SubscribeWithAbility(MeetingStartEvent.Instance, _ => ClearShield(restoreMovement: false));
@@ -90,10 +90,13 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
     private void OnTryKill(TryKillEventData data)
     {
         if (!data.RefSuccess || data.RefTarget != Player || data.Killer == Player) return;
-        if (!data.TryResolve(AbilityId, () => Active && !Guarded ? (true, _shield.Current) : null, out int guardId)) return;
-        if (!_shield.TryConsume(guardId)) return;
-        if (guardId == _shield.Current && Active)
-            Guarded = true;
+        if (Active && !Guarded) data.Guard(AbilityId);
+    }
+
+    private void OnKillResult(KillResultEventData data)
+    {
+        if (data.Target != Player || !data.AppliesTo(AbilityId) || Guarded) return;
+        Guarded = true;
 
         // 波動砲自体は専用の反射処理に任せる。波動砲持ちの通常キルには反撃する。
         if (data.DeathType is CustomDeathType.WaveCannon or CustomDeathType.WaveCannonSanta) return;
@@ -109,15 +112,10 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
     [CustomRPC]
     public void RpcSetWiseManStatus(bool isActive, Vector3 position)
     {
-        // 同じ発信元の Reliable RPC は順番に届く。無視する発動も番号だけは進める。
-        if (isActive)
-        {
-            _shield.Begin();
-            if (Player.IsDead() || MeetingHud.Instance != null) return;
-        }
+        if (isActive && (Player.IsDead() || MeetingHud.Instance != null)) return;
         Active = isActive;
         this.position = position;
-        Guarded = isActive && _shield.Consumed;
+        Guarded = false;
     }
 
     private void PhysicsUpdate(PlayerPhysicsFixedUpdateEventData data)

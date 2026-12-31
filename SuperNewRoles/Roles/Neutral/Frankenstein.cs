@@ -119,6 +119,7 @@ public sealed class FrankensteinAbility : AbilityBase
         Player.AddAbility(_impostorVisionAbility, new AbilityParentAbility(this));
 
         SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
+        SubscribeWithAbility(KillResultEvent.Instance, OnKillResult);
         SubscribeWithAbility(HudUpdateEvent.Instance, FinishKillReturn);
         SubscribeWithAbility(PreCalledMeetingEvent.Instance, OnPreCalledMeeting);
         SubscribeWithAbility(MeetingStartEvent.Instance, OnMeetingStart);
@@ -138,8 +139,13 @@ public sealed class FrankensteinAbility : AbilityBase
 
     private void OnTryKill(TryKillEventData data)
     {
-        if (data.RefTarget != Player) return;
-        if (!data.TryGuard(this, () => ShouldBlockIncomingKill(IsMonster, _isMonsterKillInProgress))) return;
+        if (data.RefSuccess && data.RefTarget == Player && ShouldBlockIncomingKill(IsMonster, _isMonsterKillInProgress))
+            data.Guard(AbilityId);
+    }
+
+    private void OnKillResult(KillResultEventData data)
+    {
+        if (data.Target != Player || !data.AppliesTo(AbilityId)) return;
 
         if (data.Killer.AmOwner)
         {

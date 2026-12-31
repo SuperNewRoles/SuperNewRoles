@@ -15,14 +15,20 @@ public class StuntmanAbility : AbilityBase, IAbilityCount
     {
         base.AttachToAlls();
         SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
+        SubscribeWithAbility(KillResultEvent.Instance, OnKillResult);
     }
     private void OnTryKill(TryKillEventData data)
     {
-        if (data.RefTarget != Player) return;
-        if (!data.TryGuard(this, () => HasCount)) return;
+        if (data.RefSuccess && data.RefTarget == Player && HasCount)
+            data.Guard(AbilityId);
+    }
+
+    private void OnKillResult(KillResultEventData data)
+    {
+        if (data.Target != Player || !data.AppliesTo(AbilityId)) return;
         if (HasCount) Count--;
         if (data.Killer.AmOwner || ExPlayerControl.LocalPlayer.IsDead())
-            data.RefTarget.Player.ShowFailedMurder();
+            data.Target.Player.ShowFailedMurder();
         if (data.Killer.AmOwner)
             data.Killer.ResetKillCooldown();
     }

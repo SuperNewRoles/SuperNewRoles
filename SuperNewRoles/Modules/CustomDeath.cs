@@ -23,10 +23,10 @@ public static class CustomDeathExtensions
         {
             // 通常ボタンはホスト、役職キルは操作端末で一度だけ判定する。
             if (source?.Player == null || target?.Player == null) return;
-            var attempt = new TryKillEventData(source, target, true, deathType) { IsEvaluating = true };
-            TryKillEvent.Dispatch(attempt);
+            var attempt = TryKillEvent.Evaluate(source, target, deathType);
             var decision = attempt.Decision;
-            RpcNormalKill(source, attempt.RefTarget, !attempt.RefSuccess, decision.AbilityId, decision.Detail,
+            RpcNormalKill(source, attempt.RefTarget, !attempt.RefSuccess, decision.AbilityId,
+                decision.NoKillActive ? NoKillActiveCode : (int)decision.CatTeam,
                 GetNormalKillResultFlags(source, attempt.RefTarget));
             return;
         }
@@ -39,23 +39,30 @@ public static class CustomDeathExtensions
         CustomDeath(target, deathType, source);
     }
 
+    // 既存RPCの整数枠を維持し、猫の陣営値とイカのキル禁止中を区別する。
+    private const int NoKillActiveCode = -1;
+
     [CustomRPC]
     private static void RpcNormalKill(ExPlayerControl source, ExPlayerControl target, bool blocked,
-        ulong abilityId, int detail, MurderResultFlags flags)
+        ulong abilityId, int catTeam, MurderResultFlags flags)
     {
         if (source?.Player == null || target?.Player == null) return;
         LogDeath(target, CustomDeathType.Kill, source);
-        ResolveNormalKill(source, target, new KillDecision(blocked, abilityId, detail), flags);
+        ResolveNormalKill(source, target, new KillDecision(blocked, abilityId,
+            catTeam == NoKillActiveCode ? default : (SchrodingersCatTeam)catTeam, catTeam == NoKillActiveCode), flags);
     }
 
     private static void ResolveNormalKill(ExPlayerControl source, ExPlayerControl target,
         KillDecision? decision = null, MurderResultFlags? syncedFlags = null)
     {
         if (source == null) throw new ArgumentNullException(nameof(source));
-        var attempt = new TryKillEventData(source, target, true, CustomDeathType.Kill) { SyncedDecision = decision };
-        TryKillEvent.Dispatch(attempt);
-        if (!attempt.RefSuccess || attempt.RefTarget?.Player == null) return;
-        target = attempt.RefTarget;
+        if (decision is { } result)
+        {
+            KillResultEvent.Invoke(source, target, CustomDeathType.Kill, result);
+            if (result.Blocked) return;
+        }
+        else if (!TryKillEvent.Invoke(source, ref target, CustomDeathType.Kill).RefSuccess) return;
+        if (target?.Player == null) return;
         var flags = syncedFlags ?? GetNormalKillResultFlags(source, target);
         source.Player.MurderPlayer(target.Player, flags);
         if (!flags.HasFlag(MurderResultFlags.Succeeded)) return;

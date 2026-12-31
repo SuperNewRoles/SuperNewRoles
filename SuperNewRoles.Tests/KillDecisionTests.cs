@@ -1,4 +1,3 @@
-using System;
 using SuperNewRoles.Events.PCEvents;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Roles.Ability;
@@ -8,63 +7,62 @@ namespace SuperNewRoles.Tests;
 
 public class KillDecisionTests
 {
-    private static TryKillEventData Replay(KillDecision decision)
-        => new(null, null, true, CustomDeathType.Kill) { SyncedDecision = decision };
+    private static KillResultEventData Replay(KillDecision decision)
+        => new(null, null, CustomDeathType.Kill, decision);
 
     [Fact]
-    public void OnlySelectedGuardAppliesAndNeverRechecksLocalState()
+    public void FirstGuardWinsAndOnlySelectedGuardApplies()
     {
-        var sender = new TryKillEventData(null, null, true, CustomDeathType.Kill) { IsEvaluating = true };
-        Assert.False(sender.TryResolve(11, () => (true, 3), out _));
-        Assert.False(sender.TryResolve(12, () => throw new InvalidOperationException(), out _));
-        Assert.False(sender.RefSuccess);
+        var attempt = new TryKillEventData(null, null, CustomDeathType.Kill);
+        attempt.Guard(11);
+        attempt.Guard(12);
+        attempt.ObserveCat(13, SchrodingersCatTeam.Crewmate);
+        Assert.False(attempt.RefSuccess);
 
-        var receiver = Replay(sender.Decision);
-        Assert.False(receiver.TryResolve(12, () => throw new InvalidOperationException(), out _));
-        Assert.True(receiver.TryResolve(11, () => throw new InvalidOperationException(), out int activation));
-        Assert.Equal(3, activation);
-        Assert.False(receiver.TryResolve(11, () => (true, 4), out _));
-        Assert.False(receiver.RefSuccess);
+        var result = Replay(attempt.Decision);
+        Assert.True(result.AppliesTo(11));
+        Assert.False(result.AppliesTo(12));
+        Assert.False(result.AppliesTo(13));
     }
 
     [Fact]
     public void LateGuardCannotCancelSuccessfulKill()
     {
-        var receiver = Replay(default);
-        Assert.False(receiver.TryResolve(11, () => (true, 1), out _));
-        Assert.True(receiver.RefSuccess);
+        var result = Replay(default);
+        Assert.False(result.AppliesTo(0));
+        Assert.False(result.AppliesTo(11));
+        Assert.False(result.Decision.Blocked);
     }
 
     [Fact]
     public void MissingGuardDoesNotUndoBlock()
     {
-        var receiver = Replay(new KillDecision(true, 11, 1));
-        TryKillEvent.Dispatch(receiver);
-        Assert.False(receiver.RefSuccess);
+        var result = Replay(new KillDecision(true, 11));
+        Assert.False(result.AppliesTo(12));
+        Assert.True(result.Decision.Blocked);
+    }
+
+    [Theory]
+    [InlineData(SchrodingersCatTeam.SchrodingersCat, false)]
+    [InlineData(SchrodingersCatTeam.Crewmate, true)]
+    public void CatObservationPreservesFactionAndKillOutcome(SchrodingersCatTeam team, bool blocked)
+    {
+        var attempt = new TryKillEventData(null, null, CustomDeathType.Kill);
+        attempt.ObserveCat(11, team);
+        var result = Replay(attempt.Decision);
+        Assert.True(result.AppliesTo(11));
+        Assert.Equal(blocked, result.Decision.Blocked);
+        Assert.Equal(team, result.Decision.CatTeam);
     }
 
     [Fact]
-    public void NonBlockingEffectPreservesKill()
+    public void SquidNoKillDoesNotConsumeAnotherVigilance()
     {
-        var receiver = Replay(new KillDecision(false, 11, 0));
-        Assert.True(receiver.TryResolve(11, () => throw new InvalidOperationException(), out _));
-        Assert.True(receiver.RefSuccess);
-    }
-
-    [Fact]
-    public void GuardResultCanArriveBeforeActivationOrAfterNextActivation()
-    {
-        var guard = new GuardActivation();
-        Assert.True(guard.TryConsume(1));
-        guard.Begin();
-        Assert.True(guard.Consumed);
-        guard.Begin();
-        Assert.False(guard.TryConsume(1));
-        Assert.False(guard.Consumed);
-        guard.Begin();
-        Assert.True(guard.TryConsume(2));
-        Assert.False(guard.Consumed);
-        Assert.True(guard.TryConsume(3));
-        Assert.True(guard.Consumed);
+        var attempt = new TryKillEventData(null, null, CustomDeathType.Kill);
+        attempt.Guard(11, noKillActive: true);
+        attempt.Guard(12);
+        Assert.True(attempt.Decision.NoKillActive);
+        Assert.False(attempt.RefSuccess);
+        Assert.False(Replay(attempt.Decision).AppliesTo(12));
     }
 }

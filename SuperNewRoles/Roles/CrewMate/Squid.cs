@@ -87,7 +87,6 @@ public sealed class SquidVigilanceAbility : CustomButtonBase, IButtonEffect
 
     private bool _boostActive;
     private float _boostRemaining;
-    private readonly GuardActivation _vigilance = new();
 
     public SquidVigilanceAbility(SquidVigilanceData data)
     {
@@ -98,6 +97,7 @@ public sealed class SquidVigilanceAbility : CustomButtonBase, IButtonEffect
     {
         base.AttachToAlls();
         SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
+        SubscribeWithAbility(KillResultEvent.Instance, OnKillResult);
     }
 
     public override void AttachToLocalPlayer()
@@ -156,27 +156,26 @@ public sealed class SquidVigilanceAbility : CustomButtonBase, IButtonEffect
     {
         if (!data.RefSuccess) return;
 
-        (bool, int)? Decide()
-        {
-            // 既にキル禁止中の攻撃は、新たな警戒を消費しない。
-            if (SquidSharedState.IsNoKillActive(data.Killer)) return (true, 0);
-            if (data.RefTarget != Player || !isEffectActive || data.Killer.Role == RoleId.OverKiller) return null;
-            return (true, _vigilance.Current);
-        }
-        if (!data.TryResolve(AbilityId, Decide, out int activationId)) return;
+        // 既にキル禁止中の攻撃は、新たな警戒を消費しない。
+        if (SquidSharedState.IsNoKillActive(data.Killer))
+            data.Guard(AbilityId, noKillActive: true);
+        else if (data.RefTarget == Player && isEffectActive && data.Killer.Role != RoleId.OverKiller)
+            data.Guard(AbilityId);
+    }
+
+    private void OnKillResult(KillResultEventData data)
+    {
+        if (!data.AppliesTo(AbilityId)) return;
 
         // 通常のキル失敗演出（キラー視点 + 霊視点）
         if (data.Killer.AmOwner || ExPlayerControl.LocalPlayer.IsDead())
-            data.RefTarget.Player.ShowFailedMurder();
+            data.Target.Player.ShowFailedMurder();
 
-        if (activationId == 0 || !_vigilance.TryConsume(activationId)) return;
-        if (activationId == _vigilance.Current)
-        {
-            isEffectActive = false;
-            EffectTimer = EffectDuration;
-            if (actionButton != null)
-                actionButton.cooldownTimerText.color = Palette.EnabledColor;
-        }
+        if (data.Decision.NoKillActive || data.Target != Player) return;
+        isEffectActive = false;
+        EffectTimer = EffectDuration;
+        if (actionButton != null)
+            actionButton.cooldownTimerText.color = Palette.EnabledColor;
 
         // 自分にフラッシュ + 加速
         if (Player.AmOwner)
@@ -206,8 +205,7 @@ public sealed class SquidVigilanceAbility : CustomButtonBase, IButtonEffect
     [CustomRPC]
     private static void RpcSetVigilance(SquidVigilanceAbility ability, bool active)
     {
-        if (active) ability._vigilance.Begin();
-        ability.isEffectActive = active && !ability._vigilance.Consumed;
+        ability.isEffectActive = active;
         if (!active)
         {
             ability._boostActive = false;

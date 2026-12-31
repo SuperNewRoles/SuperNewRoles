@@ -252,15 +252,21 @@ internal sealed class SecondLittlePigGuardAbility : AbilityBase, IAbilityCount
         _allTasks = TheThreeLittlePigs.GetAllTaskCount();
         _needTasks = Mathf.CeilToInt(_allTasks * (TheThreeLittlePigs.TheSecondLittlePigClearTaskPercent / 100f));
         SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
+        SubscribeWithAbility(KillResultEvent.Instance, OnKillResult);
     }
 
     private void OnTryKill(TryKillEventData data)
     {
-        if (data.RefTarget != Player) return;
-        if (!data.TryGuard(this, () => HasCount && IsTaskConditionMet())) return;
+        if (data.RefSuccess && data.RefTarget == Player && HasCount && IsTaskConditionMet())
+            data.Guard(AbilityId);
+    }
+
+    private void OnKillResult(KillResultEventData data)
+    {
+        if (data.Target != Player || !data.AppliesTo(AbilityId)) return;
         if (HasCount) Count--;
         if (data.Killer.AmOwner || ExPlayerControl.LocalPlayer.IsDead())
-            data.RefTarget.Player.ShowFailedMurder();
+            data.Target.Player.ShowFailedMurder();
         if (data.Killer.AmOwner)
             data.Killer.ResetKillCooldown();
     }
@@ -291,12 +297,18 @@ internal sealed class ThirdLittlePigCounterAbility : AbilityBase, IAbilityCount
         _allTasks = TheThreeLittlePigs.GetAllTaskCount();
         _needTasks = Mathf.CeilToInt(_allTasks * (TheThreeLittlePigs.TheThirdLittlePigClearTaskPercent / 100f));
         SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
+        SubscribeWithAbility(KillResultEvent.Instance, OnKillResult);
     }
 
     private void OnTryKill(TryKillEventData data)
     {
-        if (data.RefTarget != Player) return;
-        if (!data.TryGuard(this, () => HasCount && IsTaskConditionMet())) return;
+        if (data.RefSuccess && data.RefTarget == Player && HasCount && IsTaskConditionMet())
+            data.Guard(AbilityId);
+    }
+
+    private void OnKillResult(KillResultEventData data)
+    {
+        if (data.Target != Player || !data.AppliesTo(AbilityId)) return;
         if (HasCount) Count--;
 
         // Counter-kill the attacker (host only to avoid duplicate RPC spam)
@@ -307,7 +319,7 @@ internal sealed class ThirdLittlePigCounterAbility : AbilityBase, IAbilityCount
         }
 
         if (data.Killer.AmOwner || ExPlayerControl.LocalPlayer.IsDead())
-            data.RefTarget.Player.ShowFailedMurder();
+            data.Target.Player.ShowFailedMurder();
         if (data.Killer.AmOwner)
             data.Killer.ResetKillCooldown();
     }

@@ -21,50 +21,42 @@ public class MurderEventData : IEventData
     }
 }
 
-// Detail は選ばれた能力だけが解釈する発動番号や陣営などの値。
-internal readonly record struct KillDecision(bool Blocked, ulong AbilityId, int Detail);
+internal readonly record struct KillDecision(bool Blocked, ulong AbilityId,
+    SchrodingersCatTeam CatTeam = default, bool NoKillActive = false);
 
-public class TryKillEventData : IEventData
+public class TryKillEventData(ExPlayerControl killer, ExPlayerControl target, CustomDeathType deathType) : IEventData
 {
-    public ExPlayerControl Killer { get; }
-    public CustomDeathType DeathType { get; }
-    public ExPlayerControl RefTarget { get; set; }
-    public bool RefSuccess { get; set; }
-    internal bool IsEvaluating { get; init; }
-    internal KillDecision? SyncedDecision { get; init; }
+    public ExPlayerControl Killer { get; } = killer;
+    public CustomDeathType DeathType { get; } = deathType;
+    public ExPlayerControl RefTarget { get; set; } = target;
     internal KillDecision Decision { get; private set; }
+    public bool RefSuccess => !Decision.Blocked;
 
-    internal bool TryGuard(AbilityBase ability, Func<bool> canGuard)
-        => TryResolve(ability.AbilityId, () => canGuard() ? (true, 0) : null, out _);
-
-    // 通常キルの送信前は判定のみ。送信元を含む全端末で選ばれた能力だけが効果を適用する。
-    // 特殊死など同期結果のない呼び出しでは従来どおりその場で判定・適用する。
-    internal bool TryResolve(ulong abilityId, Func<(bool Blocked, int Detail)?> evaluate, out int detail)
+    internal void Guard(ulong abilityId, bool noKillActive = false)
     {
-        detail = 0;
-        if (!RefSuccess) return false;
-        if (SyncedDecision is { } synced)
-        {
-            if (synced == default || synced.AbilityId != abilityId) return false;
-            Decision = synced;
-        }
-        else
-        {
-            if (evaluate() is not { } result) return false;
-            Decision = new(result.Blocked, abilityId, result.Detail);
-        }
-        RefSuccess = !Decision.Blocked;
-        detail = Decision.Detail;
-        return !IsEvaluating;
+        if (RefSuccess) Decision = new(true, abilityId, NoKillActive: noKillActive);
     }
 
-    public TryKillEventData(ExPlayerControl killer, ExPlayerControl target, bool success, CustomDeathType deathType)
+    internal void ObserveCat(ulong abilityId, SchrodingersCatTeam team)
     {
-        this.Killer = killer;
-        DeathType = deathType;
-        this.RefTarget = target;
-        this.RefSuccess = success;
+        if (RefSuccess) Decision = new(team != SchrodingersCatTeam.SchrodingersCat, abilityId, team);
     }
+}
+
+internal sealed class KillResultEventData(ExPlayerControl killer, ExPlayerControl target,
+    CustomDeathType deathType, KillDecision decision) : IEventData
+{
+    public ExPlayerControl Killer { get; } = killer;
+    public ExPlayerControl Target { get; } = target;
+    public CustomDeathType DeathType { get; } = deathType;
+    public KillDecision Decision { get; } = decision;
+    public bool AppliesTo(ulong abilityId) => Decision != default && Decision.AbilityId == abilityId;
+}
+
+internal sealed class KillResultEvent : EventTargetBase<KillResultEvent, KillResultEventData>
+{
+    internal static void Invoke(ExPlayerControl killer, ExPlayerControl target, CustomDeathType deathType, KillDecision decision)
+        => Instance.Awake(new KillResultEventData(killer, target, deathType, decision));
 }
 
 public class MurderEvent : EventTargetBase<MurderEvent, MurderEventData>
@@ -80,20 +72,19 @@ public class TryKillEvent : EventTargetBase<TryKillEvent, TryKillEventData>
 {
     public static TryKillEventData Invoke(ExPlayerControl killer, ref ExPlayerControl target, CustomDeathType deathType)
     {
-        var data = new TryKillEventData(killer, target, true, deathType);
-        Dispatch(data);
+        var data = Evaluate(killer, target, deathType);
         target = data.RefTarget;
+        KillResultEvent.Invoke(killer, target, deathType, data.Decision);
         return data;
     }
 
-    internal static void Dispatch(TryKillEventData data)
+    internal static TryKillEventData Evaluate(ExPlayerControl killer, ExPlayerControl target, CustomDeathType deathType)
     {
+        var data = new TryKillEventData(killer, target, deathType);
         Instance.Awake(data);
         if (data.RefSuccess)
             FinalizeTryKillEvent.Instance.Awake(data);
-        // 受信前に能力が外れても送信側の生死判定を維持する。
-        if (data.SyncedDecision is { } decision)
-            data.RefSuccess = !decision.Blocked;
+        return data;
     }
 }
 

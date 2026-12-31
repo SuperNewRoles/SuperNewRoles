@@ -64,21 +64,21 @@ public class SchrodingersCatAbility : AbilityBase
         SubscribeWithAbility(NameTextUpdateEvent.Instance, OnNameTextUpdate);
         SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
         SubscribeWithAbility(FinalizeTryKillEvent.Instance, OnFinalizeTryKill);
+        SubscribeWithAbility(KillResultEvent.Instance, OnKillResult);
     }
 
     private void OnFinalizeTryKill(TryKillEventData data)
     {
         if (data.RefTarget != Player || data.RefTarget?.Player == null) return;
-        (bool, int)? Decide()
-        {
-            if (data.Killer == null || data.Killer == Player || !Player.IsAlive() ||
-                Player.Player.protectedByGuardianThisRound || CurrentTeam != SchrodingersCatTeam.SchrodingersCat)
-                return null;
-            var faction = GetFaction(data.Killer);
-            return (faction != SchrodingersCatTeam.SchrodingersCat, (int)faction);
-        }
-        if (data.TryResolve(AbilityId, Decide, out int team) && CurrentTeam == SchrodingersCatTeam.SchrodingersCat)
-            Observe(data.Killer, (SchrodingersCatTeam)team, false, out _);
+        if (data.Killer == null || data.Killer == Player || !Player.IsAlive() ||
+            Player.Player.protectedByGuardianThisRound || CurrentTeam != SchrodingersCatTeam.SchrodingersCat) return;
+        data.ObserveCat(AbilityId, GetFaction(data.Killer));
+    }
+
+    private void OnKillResult(KillResultEventData data)
+    {
+        if (data.Target == Player && data.AppliesTo(AbilityId) && CurrentTeam == SchrodingersCatTeam.SchrodingersCat)
+            Observe(data.Killer, data.Decision.CatTeam, false, out _);
     }
 
     private void AttachKillButton(AbilityParentAbility parent)
