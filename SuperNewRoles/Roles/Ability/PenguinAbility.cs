@@ -103,7 +103,7 @@ public class PenguinAbility : TargetCustomButtonBase, IButtonEffect
         SubscribeWithAbility(FixedUpdateEvent.Instance, OnFixedUpdate);
         SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
         SubscribeWithAbility(DieEvent.Instance, OnDie);
-        SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
+        SubscribeWithAbility(KillResultEvent.Instance, OnKillResult);
     }
 
     public override void DetachToAlls()
@@ -113,9 +113,9 @@ public class PenguinAbility : TargetCustomButtonBase, IButtonEffect
         base.DetachToAlls();
     }
 
-    private void OnTryKill(TryKillEventData data)
+    private void OnKillResult(KillResultEventData data)
     {
-        if (data.Killer != Player || data.RefTarget != targetPlayer) return;
+        if (data.Killer != Player || data.Target != targetPlayer) return;
         EndPenguin();
     }
 

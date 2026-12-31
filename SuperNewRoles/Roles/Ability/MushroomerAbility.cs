@@ -1,9 +1,8 @@
-using System;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 using SuperNewRoles.Roles.Ability.CustomButton;
 using SuperNewRoles.CustomObject;
+using SuperNewRoles.MapCustoms;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Events;
 using HarmonyLib;
@@ -21,7 +20,6 @@ public class MushroomerAbility : AbilityBase
     private readonly int explosionCount;
     private readonly float explosionRange;
     private readonly float explosionDurationTime;
-    private readonly bool hasGasMask;
 
     // 有効化後、発動するまで見えない
     private readonly bool activeUsedMushroom;
@@ -30,7 +28,7 @@ public class MushroomerAbility : AbilityBase
     private ExplosionButton explosionButton;
 
     public MushroomerAbility(float plantCoolTime, int plantCount, float explosionCoolTime, int explosionCount,
-                             float explosionRange, float explosionDurationTime, bool hasGasMask, bool activeUsedMushroom)
+                             float explosionRange, float explosionDurationTime, bool activeUsedMushroom)
     {
         this.plantCoolTime = plantCoolTime;
         this.plantCount = plantCount;
@@ -38,7 +36,6 @@ public class MushroomerAbility : AbilityBase
         this.explosionCount = explosionCount;
         this.explosionRange = explosionRange;
         this.explosionDurationTime = explosionDurationTime;
-        this.hasGasMask = hasGasMask;
         this.activeUsedMushroom = activeUsedMushroom;
     }
 
@@ -59,7 +56,7 @@ public class MushroomerAbility : AbilityBase
     {
         foreach (Mushroom mushRoom in NextturnActivateMushrooms)
         {
-            SetActiveMushroom(mushRoom, true);
+            if (mushRoom != null) SetActiveMushroom(mushRoom, true);
         }
         NextturnActivateMushrooms.Clear();
     }
@@ -75,58 +72,48 @@ public class MushroomerAbility : AbilityBase
     [CustomRPC]
     public void RpcPlantMushroom(Vector2 position)
     {
+        bool showBeforeTrigger = !activeUsedMushroom || Player.AmOwner;
         CustomSpores.AddMushroom(position, (mushRoom) =>
         {
             mushRoom.gameObject.SetActive(false);
-            mushRoom.mushroom.enabled = !activeUsedMushroom || Player.AmOwner;
+            mushRoom.mushroom.enabled = showBeforeTrigger;
             CreatedMushrooms.Add(mushRoom);
             NextturnActivateMushrooms.Add(mushRoom);
 
             // インポスターには非有効状態でも見えるように設定
-            if (ExPlayerControl.LocalPlayer.IsImpostor())
+            var local = ExPlayerControl.LocalPlayer;
+            if (local?.Data != null && local.Data.Role != null && local.IsImpostor())
                 SetActiveMushroom(mushRoom, false);
-            else
-                mushRoom.gameObject.SetActive(false);
         });
     }
 
     [CustomRPC]
     public void RpcExplodeMushrooms()
     {
-        if (ModHelpers.IsMap(MapNames.Fungle))
+        var ship = ShipStatus.Instance;
+        if (ship == null) return;
+        var fungle = ship.TryCast<FungleShipStatus>();
+        if (fungle != null)
         {
-            var fungleStatus = ShipStatus.Instance.TryCast<FungleShipStatus>();
-            if (fungleStatus != null)
-            {
-                foreach (var mushrooms in fungleStatus.sporeMushrooms)
-                {
-                    if (mushrooms.Value.isActiveAndEnabled)
-                        CustomTriggerSpores(mushrooms.Value);
-                }
-            }
+            // ファングルでは天然・設置キノコの両方が同じ辞書に入る。
+            foreach (var entry in fungle.sporeMushrooms)
+                CustomTriggerSpores(entry.Value);
+            return;
         }
-        else
-        {
-            foreach (var mushrooms in CustomSpores.mushRooms)
-            {
-                if (mushrooms.Value.isActiveAndEnabled)
-                    CustomTriggerSpores(mushrooms.Value);
-            }
-        }
+        foreach (var mushroom in CustomSpores.mushRooms.Values)
+            CustomTriggerSpores(mushroom);
     }
 
     private void CustomTriggerSpores(Mushroom mushroom)
     {
+        if (mushroom == null || !mushroom.isActiveAndEnabled) return;
         mushroom.secondsSporeIsActive = explosionDurationTime;
-        mushroom.transform.localScale = Vector3.one * explosionRange;
+        // Z まで拡大すると子の胞子マスクが遮蔽できる奥行きから外れる。
+        mushroom.transform.localScale = new Vector3(explosionRange, explosionRange, 1f);
         mushroom.TriggerSpores();
         // カスタムキノコはテンプレートから生成されるため、TriggerSpores() 後に sporeMask が非アクティブのまま残ることがある。
-        // バニラと同じ視界になるよう、明示的に有効化してスケールを設定する。
         if (mushroom.sporeMask != null)
-        {
-            mushroom.sporeMask.gameObject.SetActive(true);
-            mushroom.sporeMask.transform.localScale = new Vector3(2.4f, 2.4f, 1.2f);
-        }
+            mushroom.sporeMask.SetActive(true);
     }
 
     [HarmonyPatch(typeof(AmongUsClient), nameof(AmongUsClient.CoStartGame))]
@@ -146,7 +133,7 @@ public class MushroomerAbility : AbilityBase
             //デフォルトに戻す
             __instance.transform.localScale = Vector3.one;
             __instance.secondsSporeIsActive = 5f;
-            __instance.sporeMask.transform.localScale = new(2.4f, 2.4f, 1.2f);
+            HideSporeMask.Apply(__instance);
         }
     }
 

@@ -135,10 +135,16 @@ public static class CosmeticsLayer_SetDeadFlipX
         if (customCosmeticsLayer == null) return;
 
         // ゴーストの向きに応じて本体が変えた座標を、カスタム描画の両レイヤーにも反映する。
-        SyncPosition(__instance.hat.transform, customCosmeticsLayer.hat1?.transform);
-        SyncPosition(__instance.hat.transform, customCosmeticsLayer.hat2?.transform);
-        SyncPosition(__instance.visor.transform, customCosmeticsLayer.visor1?.transform);
-        SyncPosition(__instance.visor.transform, customCosmeticsLayer.visor2?.transform);
+        if (!customCosmeticsLayer.HasExileHats)
+        {
+            SyncPosition(__instance.hat.transform, customCosmeticsLayer.hat1?.transform);
+            SyncPosition(__instance.hat.transform, customCosmeticsLayer.hat2?.transform);
+        }
+        if (!customCosmeticsLayer.HasAttachedVisors)
+        {
+            SyncPosition(__instance.visor.transform, customCosmeticsLayer.visor1?.transform);
+            SyncPosition(__instance.visor.transform, customCosmeticsLayer.visor2?.transform);
+        }
         customCosmeticsLayer.visor1?.SetFlipX(flipped);
         customCosmeticsLayer.visor2?.SetFlipX(flipped);
     }
@@ -272,7 +278,7 @@ public static class VitalsPanel_SetPlayer
     public static void Postfix(VitalsPanel __instance)
     {
         CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(__instance.PlayerIcon.cosmetics);
-        CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer, force: true);
+        CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer);
     }
 }
 [HarmonyPatch(typeof(PoolablePlayer), nameof(PoolablePlayer.UpdateFromEitherPlayerDataOrCache))]
@@ -280,25 +286,7 @@ public static class PoolablePlayer_UpdateFromEitherPlayerDataOrCache
 {
     public static void Postfix(PoolablePlayer __instance, NetworkedPlayerInfo pData, PlayerMaterial.MaskType maskType)
     {
-        if (pData.Object == null) return;
-        CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(__instance.cosmetics);
-        CustomCosmeticsLayer pcLayer = CustomCosmeticsLayers.ExistsOrInitialize(pData.Object.cosmetics);
-        CustomCosmeticsAlpha.Set(customCosmeticsLayer, pData.IsDead ? 0.5f : 1f);
-
-        // Hat2/Visor2の設定時、DefaultHat/DefaultVisorがnullの場合はCustomCosmeticsSaverから取得
-        string hat2Id = pcLayer.hat2.DefaultHat?.ProdId;
-        if (string.IsNullOrEmpty(hat2Id) && pData.Object == PlayerControl.LocalPlayer)
-            hat2Id = CustomCosmeticsSaver.CurrentHat2Id;
-        if (!string.IsNullOrEmpty(hat2Id))
-            customCosmeticsLayer?.hat2?.SetHat(hat2Id, pData.DefaultOutfit.ColorId);
-
-        string visor2Id = pcLayer.visor2.DefaultVisor?.ProdId;
-        if (string.IsNullOrEmpty(visor2Id) && pData.Object == PlayerControl.LocalPlayer)
-            visor2Id = CustomCosmeticsSaver.CurrentVisor2Id;
-        if (!string.IsNullOrEmpty(visor2Id))
-            customCosmeticsLayer?.visor2?.SetVisor(visor2Id, pData.DefaultOutfit.ColorId);
-
-        CustomCosmeticsLayerMask.ApplyMaskType(customCosmeticsLayer, maskType);
+        PoolablePlayerCosmetics.Apply(__instance, pData, maskType);
     }
 }
 [HarmonyPatch(typeof(PoolablePlayer), nameof(PoolablePlayer.UpdateFromPlayerData))]
@@ -306,25 +294,43 @@ public static class PoolablePlayer_UpdateFromPlayerData
 {
     public static void Postfix(PoolablePlayer __instance, NetworkedPlayerInfo pData, PlayerMaterial.MaskType maskType)
     {
-        if (pData.Object == null) return;
-        CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(__instance.cosmetics);
-        CustomCosmeticsLayer pcLayer = CustomCosmeticsLayers.ExistsOrInitialize(pData.Object.cosmetics);
-        CustomCosmeticsAlpha.Set(customCosmeticsLayer, pData.IsDead ? 0.5f : 1f);
+        PoolablePlayerCosmetics.Apply(__instance, pData, maskType);
+    }
+}
 
-        // Hat2/Visor2の設定時、DefaultHat/DefaultVisorがnullの場合はCustomCosmeticsSaverから取得
-        string hat2Id = pcLayer.hat2.DefaultHat?.ProdId;
-        if (string.IsNullOrEmpty(hat2Id) && pData.Object == PlayerControl.LocalPlayer)
-            hat2Id = CustomCosmeticsSaver.CurrentHat2Id;
-        if (!string.IsNullOrEmpty(hat2Id))
-            customCosmeticsLayer?.hat2?.SetHat(hat2Id, pData.DefaultOutfit.ColorId);
+internal static class PoolablePlayerCosmetics
+{
+    internal static void Apply(PoolablePlayer player, NetworkedPlayerInfo data, PlayerMaterial.MaskType maskType)
+    {
+        var source = data == null ? null : data.Object;
+        bool isExile = maskType == PlayerMaterial.MaskType.Exile && CustomCosmeticsLoader.IsRuntimeEnabled;
+        if (source == null && !isExile) return;
+        if (player == null || player.cosmetics == null) return;
 
-        string visor2Id = pcLayer.visor2.DefaultVisor?.ProdId;
-        if (string.IsNullOrEmpty(visor2Id) && pData.Object == PlayerControl.LocalPlayer)
-            visor2Id = CustomCosmeticsSaver.CurrentVisor2Id;
-        if (!string.IsNullOrEmpty(visor2Id))
-            customCosmeticsLayer?.visor2?.SetVisor(visor2Id, pData.DefaultOutfit.ColorId);
+        var layer = CustomCosmeticsLayers.ExistsOrInitialize(player.cosmetics);
+        if (layer == null) return;
 
-        CustomCosmeticsLayerMask.ApplyMaskType(customCosmeticsLayer, maskType);
+        // 切断後のキャッシュ表示でも追放用の位置とマスクは適用する。
+        if (isExile)
+            layer.AttachExileCosmetics();
+        CustomCosmeticsLayerMask.ApplyMaskType(layer, maskType);
+        if (source == null || source.cosmetics == null || data.DefaultOutfit == null) return;
+
+        CustomCosmeticsAlpha.Set(layer, data.IsDead ? 0.5f : 1f);
+        var sourceLayer = CustomCosmeticsLayers.ExistsOrInitialize(source.cosmetics);
+        if (sourceLayer == null) return;
+
+        string hatId = sourceLayer.hat2.DefaultHat?.ProdId;
+        string visorId = sourceLayer.visor2.DefaultVisor?.ProdId;
+        if (source == PlayerControl.LocalPlayer)
+        {
+            if (string.IsNullOrEmpty(hatId)) hatId = CustomCosmeticsSaver.CurrentHat2Id;
+            if (string.IsNullOrEmpty(visorId)) visorId = CustomCosmeticsSaver.CurrentVisor2Id;
+        }
+
+        int color = data.DefaultOutfit.ColorId;
+        if (!string.IsNullOrEmpty(hatId)) layer.hat2.SetHat(hatId, color);
+        if (!string.IsNullOrEmpty(visorId)) layer.visor2.SetVisor(visorId, color);
     }
 }
 [HarmonyPatch(typeof(ChatBubble), nameof(ChatBubble.SetCosmetics))]
@@ -335,7 +341,7 @@ public static class ChatBubble_SetCosmetics
         Logger.Info("ChatBubble_SetCosmetics");
         Logger.Info($"ChatBubble_SetCosmetics: {__instance.Player.name}");
         CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(__instance.Player.cosmetics);
-        CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer, force: true);
+        CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer);
     }
 }
 [HarmonyPatch(typeof(CosmeticsLayer), nameof(CosmeticsLayer.SetMaskType))]
@@ -362,6 +368,10 @@ public static class CustomCosmeticsLayerMask
     public static void ApplyMaskType(CustomCosmeticsLayer customCosmeticsLayer, PlayerMaterial.MaskType type)
     {
         if (customCosmeticsLayer == null) return;
+
+        // 見た目の再読み込みで投票欄のマスクが ComplexUI に戻るのを防ぐ。
+        if (customCosmeticsLayer.VoteClip != null)
+            type = PlayerMaterial.MaskType.None;
 
         customCosmeticsLayer.hat1?.SetMaskType(type);
         customCosmeticsLayer.hat2?.SetMaskType(type);
@@ -516,7 +526,6 @@ public static class MeetingHud_PopulateButtons
     public static void Postfix(MeetingHud __instance)
     {
         Logger.Info("MeetingHud_PopulateButtons.Postfix");
-        CustomCosmeticsMeetingMask.ClearAppliedLayers();
 
         foreach (var playerState in __instance.playerStates)
         {
@@ -556,7 +565,7 @@ public static class MeetingHud_PopulateButtons
                 iconLayer.visor2.gameObject.SetActive(true);
             }
 
-            CustomCosmeticsMeetingMask.SetSimpleUiMask(iconLayer);
+            VoteAreaCosmeticsClip.Apply(playerState, iconLayer);
         }
     }
 }
@@ -570,29 +579,15 @@ public static class MeetingHud_Update
             if (playerState?.PlayerIcon?.cosmetics == null) continue;
 
             CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(playerState.PlayerIcon.cosmetics);
-            CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer);
+            VoteAreaCosmeticsClip.Apply(playerState, customCosmeticsLayer);
         }
     }
 }
 public static class CustomCosmeticsMeetingMask
 {
-    private static readonly System.Collections.Generic.HashSet<int> AppliedLayers = new();
-
-    public static void ClearAppliedLayers()
-    {
-        AppliedLayers.Clear();
-    }
-
-    public static void SetSimpleUiMask(CustomCosmeticsLayer customCosmeticsLayer, bool force = false)
+    public static void SetSimpleUiMask(CustomCosmeticsLayer customCosmeticsLayer)
     {
         if (customCosmeticsLayer == null) return;
-
-        int layerId = customCosmeticsLayer.cosmeticsLayer != null
-            ? customCosmeticsLayer.cosmeticsLayer.GetInstanceID()
-            : customCosmeticsLayer.GetHashCode();
-        if (!force && !AppliedLayers.Add(layerId)) return;
-        if (force)
-            AppliedLayers.Add(layerId);
 
         SetSimpleUiMaskInteraction(customCosmeticsLayer.hat1);
         SetSimpleUiMaskInteraction(customCosmeticsLayer.hat2);
@@ -643,44 +638,30 @@ public static class ExileController_Begin
 {
     public static void Postfix(ExileController __instance)
     {
-        if (__instance.initData.networkedPlayer == null) return;
-        if (__instance.initData.networkedPlayer.Object == null) return;
-        __instance.Player.UpdateFromEitherPlayerDataOrCache(__instance.initData.networkedPlayer, PlayerOutfitType.Default, PlayerMaterial.MaskType.Exile, false, (Il2CppSystem.Action)(() =>
+        var data = __instance.initData.networkedPlayer;
+        var player = __instance.Player;
+        if (data == null || data.Object == null || player == null) return;
+
+        player.UpdateFromEitherPlayerDataOrCache(data, PlayerOutfitType.Default, PlayerMaterial.MaskType.Exile, false, (Il2CppSystem.Action)(() =>
         {
-            SkinViewData skinViewData = null;
-            skinViewData = (!(GameManager.Instance != null)) ? __instance.Player.GetSkinView() : ShipStatus.Instance.CosmeticsCache.GetSkin(__instance.initData.outfit.SkinId);
-            if (GameManager.Instance != null && !DestroyableSingleton<HatManager>.Instance.CheckLongModeValidCosmetic(__instance.initData.outfit.SkinId, __instance.Player.GetIgnoreLongMode()))
-            {
-                skinViewData = ShipStatus.Instance.CosmeticsCache.GetSkin("skin_None");
-            }
-            if (__instance.useIdleAnim)
-            {
-                __instance.Player.FixSkinSprite(skinViewData.IdleFrame);
-            }
+            // 読み込み完了前に追放演出が終了する場合がある。
+            if (__instance == null || player == null || __instance.Player != player ||
+                __instance.initData.networkedPlayer != data) return;
+            SkinViewData skin;
+            if (GameManager.Instance == null)
+                skin = player.GetSkinView();
             else
             {
-                __instance.Player.FixSkinSprite(skinViewData.EjectFrame);
+                if (ShipStatus.Instance == null || ShipStatus.Instance.CosmeticsCache == null ||
+                    __instance.initData.outfit == null || !DestroyableSingleton<HatManager>.InstanceExists) return;
+                var skinId = __instance.initData.outfit.SkinId;
+                if (!DestroyableSingleton<HatManager>.Instance.CheckLongModeValidCosmetic(skinId, player.GetIgnoreLongMode()))
+                    skinId = "skin_None";
+                skin = ShipStatus.Instance.CosmeticsCache.GetSkin(skinId);
             }
+            if (skin != null)
+                player.FixSkinSprite(__instance.useIdleAnim ? skin.IdleFrame : skin.EjectFrame);
         }));
-        if (!__instance.useIdleAnim)
-        {
-            CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(__instance.Player.cosmetics);
-            customCosmeticsLayer.hat1.transform.localPosition = __instance.exileHatPosition;
-            customCosmeticsLayer.hat2.transform.localPosition = __instance.exileHatPosition;
-            customCosmeticsLayer.visor1.transform.localPosition = __instance.exileVisorPosition;
-            customCosmeticsLayer.visor2.transform.localPosition = __instance.exileVisorPosition;
-            switch ((MapNames)GameOptionsManager.Instance.CurrentGameOptions.MapId)
-            {
-                case MapNames.Airship:
-                    customCosmeticsLayer.ModdedCosmetics.transform.localPosition = new(0.6f, 0.4f, -0.0001f);
-                    customCosmeticsLayer.ModdedCosmetics.transform.Rotate(new(0, 0, 50));
-                    break;
-                case MapNames.Polus:
-                    customCosmeticsLayer.ModdedCosmetics.transform.localPosition = new(0.4f, 0.2f, -0.0001f);
-                    customCosmeticsLayer.ModdedCosmetics.transform.Rotate(new(0, 0, 10));
-                    break;
-            }
-        }
     }
 }
 [HarmonyPatch(typeof(MeetingIntroAnimation), nameof(MeetingIntroAnimation.Init))]
@@ -692,7 +673,7 @@ public static class MeetingIntroAnimation_Init
         if (area?.PlayerIcon?.cosmetics == null) return;
 
         CustomCosmeticsLayer customCosmeticsLayer = CustomCosmeticsLayers.ExistsOrInitialize(area.PlayerIcon.cosmetics);
-        CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer, force: true);
+        CustomCosmeticsMeetingMask.SetSimpleUiMask(customCosmeticsLayer);
     }
 }
 [HarmonyCoroutinePatch(typeof(MushroomMixupPlayerAnimation), nameof(MushroomMixupPlayerAnimation.CoPlay))]

@@ -111,6 +111,7 @@ public static class OverlayKillAnimationInitializePatch
         if (layer == null) return;
         layer.hat2.SetShouldFaceLeft(faceLeft);
         layer.hat2.SetHat(accessories.Hat2, outfit.ColorId);
+        layer.AttachKillOverlayVisors(faceLeft);
         layer.visor1.SetVisor(accessories.HideVisors ? VisorData.EmptyId : outfit.VisorId ?? string.Empty, outfit.ColorId);
         layer.visor2.SetVisor(accessories.HideVisors ? VisorData.EmptyId : accessories.Visor2 ?? string.Empty, outfit.ColorId);
         layer.hat2.Visible = true;

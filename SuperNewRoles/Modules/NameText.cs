@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
 using AmongUs.GameOptions;
-using HarmonyLib;
 using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Events;
 using SuperNewRoles.Events.PCEvents;
@@ -18,7 +17,6 @@ public static class NameText
 {
     public static void Initialize(ExPlayerControl player)
     {
-        bool commsActive = ModHelpers.IsComms();
         var playerInfoText = player.PlayerInfoText;
         if (playerInfoText == null)
         {
@@ -52,10 +50,6 @@ public static class NameText
                 playerName.transform.localPosition = new Vector3(0.3384f, 0.0311f + 0.0683f, -0.1f);
             }
         }
-    }
-    private static bool GetRoleInfoVisibility(ExPlayerControl player, HideRoleOnGhostAbility localPlayerHrg)
-    {
-        return ExPlayerControl.LocalPlayer.CanSeeRoleOf(player);
     }
     private static bool ShouldShowVanillaRole(ExPlayerControl player)
     {
@@ -123,12 +117,20 @@ public static class NameText
             }
         }
     }
-    public static void UpdateNameInfo(ExPlayerControl player)
+    private static bool? GetCommsState() => ShipStatus.Instance != null ? ModHelpers.IsComms() : null;
+
+    private static string FormatTaskCount(int completed, int total, bool hideCompleted, string middle = null)
     {
-        if (player == null || player.Player == null)
-            return;
-        Initialize(player);
-        string TaskText = "";
+        string progress = hideCompleted ? "?" : completed.ToString();
+        return ModHelpers.Cs(Color.yellow, middle == null ? $"({progress}/{total})" : $"({progress}/{middle}/{total})");
+    }
+
+    public static void UpdateNameInfo(ExPlayerControl player)
+        => RefreshNameInfo(player, GetCommsState() ?? false);
+
+    private static string GetTaskText(ExPlayerControl player, bool commsActive)
+    {
+        string taskText = "";
         try
         {
             if (player.Role == RoleId.MadJester)
@@ -139,44 +141,56 @@ public static class NameText
                     string requiredForFanaticism = SuperNewRoles.Roles.Madmates.MadJester.MadJesterCanKnowImpostors
                         ? System.Math.Min(SuperNewRoles.Roles.Madmates.MadJester.MadJesterKnowImpostorTaskCount, total).ToString()
                         : "—";
-                    TaskText += ModHelpers.Cs(Color.yellow, $"({(ModHelpers.IsComms() ? "?" : complete.ToString())}/{requiredForFanaticism}/{total})");
+                    taskText = FormatTaskCount(complete, total, commsActive, requiredForFanaticism);
                 }
             }
             else if (player.IsTaskTriggerRole())
             {
                 var (complete, all) = player.GetAllTaskForShowProgress();
-                TaskText += ModHelpers.Cs(Color.yellow, "(" + (ModHelpers.IsComms() ? "?" : complete.ToString()) + "/" + all.ToString() + ")");
+                taskText = FormatTaskCount(complete, all, commsActive);
             }
         }
         catch { }
-        string playerInfoText = "";
-        string meetingInfoText = "";
-        string roleName = GetRoleInfoText(player);
+        return taskText;
+    }
 
-        // 生存中は秘匿される役職/モディファイアを、相方などの他人向け表示でも漏らさない
-        var hideMyRoleAbilities = player.GetAbilities<HideMyRoleWhenAliveAbility>();
-        foreach (var hideMyRoleAbility in hideMyRoleAbilities)
-            hideMyRoleAbility.DisplayFalseRoleNameWhileAlive(player, ref roleName);
+    internal static string GetVisibleRoleName(ExPlayerControl player)
+    {
+        string roleName = GetRoleInfoText(player);
+        foreach (var hide in player.GetAbilities<HideMyRoleWhenAliveAbility>())
+            hide.DisplayFalseRoleNameWhileAlive(player, ref roleName);
+        return roleName;
+    }
+
+    private static void RefreshNameInfo(ExPlayerControl player, bool commsActive, bool? playerVisible = null)
+    {
+        if (player == null || player.Player == null)
+            return;
+        Initialize(player);
+        var viewer = ExPlayerControl.LocalPlayer;
+        string taskText = GetTaskText(player, commsActive);
+        string roleName = GetVisibleRoleName(player);
 
         // 幽霊役職の表示は役職可視性チェックに従う
-        var hrg = ExPlayerControl.LocalPlayer.GetAbility<HideRoleOnGhostAbility>();
-        bool isRoleVisible = GetRoleInfoVisibility(player, hrg);
-
-        if (player.GhostRole != GhostRoleId.None && player.GhostRoleBase != null && isRoleVisible)
+        var hrg = viewer.GetAbility<HideRoleOnGhostAbility>();
+        bool isRoleVisible = viewer.CanSeeRoleOf(player);
+        if (isRoleVisible && player.GhostRole != GhostRoleId.None && player.GhostRoleBase != null)
             roleName = $"{ModHelpers.CsWithTranslation(player.GhostRoleBase.RoleColor, player.GhostRole.ToString())} ({roleName}) ";
         if (player.ModifierRoleBases.Count > 0)
-            roleName += " ";
-        foreach (var modifier in player.ModifierRoleBases)
         {
-            if (hideMyRoleAbilities.Any(hideMyRoleAbility => hideMyRoleAbility.IsModifierHiddenWhileAlive(player, modifier.ModifierRole))) continue;
-            roleName = modifier.ModifierMark(player).Replace("{0}", roleName);
+            var hideMyRoleAbilities = player.GetAbilities<HideMyRoleWhenAliveAbility>();
+            roleName += " ";
+            foreach (var modifier in player.ModifierRoleBases)
+            {
+                if (hideMyRoleAbilities.Any(hide => hide.IsModifierHiddenWhileAlive(player, modifier.ModifierRole))) continue;
+                roleName = modifier.ModifierMark(player).Replace("{0}", roleName);
+            }
         }
-        playerInfoText = roleName;
-        playerInfoText += TaskText;
-        meetingInfoText = playerInfoText.Trim();
+        string playerInfoText = roleName + taskText;
         player.PlayerInfoText.text = playerInfoText;
+        player.TaskCountCommsActive = taskText.Length > 0 ? commsActive : null;
         if (player.MeetingInfoText != null)
-            player.MeetingInfoText.text = meetingInfoText;
+            player.MeetingInfoText.text = playerInfoText.Trim();
         player.cosmetics.nameText.text = player.Player.CurrentOutfit.PlayerName;
         if (player.VoteArea != null)
             player.VoteArea.NameText.text = player.Player.Data.DefaultOutfit.PlayerName;
@@ -185,7 +199,7 @@ public static class NameText
 
         UpdateVisible(player, hrg);
         NameTextUpdateEvent.Invoke(player, isRoleVisible);
-        NameTextUpdateVisiableEvent.Invoke(player, isRoleVisible);
+        NameTextUpdateVisiableEvent.Invoke(player, playerVisible ?? isRoleVisible);
 
         // モイラの公開色は役職の可視性にかかわらず、名前欄にだけ適用する。
         if (player.GetAbility<MoiraMeetingAbility>() is { IsPubliclyRevealed: true })
@@ -198,7 +212,10 @@ public static class NameText
     }
     public static void SetCustomTaskCount(ExPlayerControl player, int completed, int total, bool showOnMeeting = false, bool showCompletedOnComms = false)
     {
-        string text = ModHelpers.Cs(Color.yellow, "(" + (showOnMeeting ? (ModHelpers.IsComms() ? "?" : completed.ToString()) : (showCompletedOnComms ? completed.ToString() : "?")) + "/" + total.ToString() + ")");
+        if (showOnMeeting)
+            player.TaskCountCommsActive ??= GetCommsState() ?? false;
+        bool hideCompleted = showOnMeeting ? player.TaskCountCommsActive == true : !showCompletedOnComms;
+        string text = FormatTaskCount(completed, total, hideCompleted);
         if (player.PlayerInfoText != null)
             player.PlayerInfoText.text += text;
         if (player.MeetingInfoText != null && showOnMeeting)
@@ -243,26 +260,21 @@ public static class NameText
         MeetingStartEvent.Instance.AddListener(x => UpdateAllNameInfo());
         FixedUpdateEvent.Instance.AddListener(UpdateAllVisible);
     }
-    [HarmonyPatch(typeof(HudOverrideSystemType), nameof(HudOverrideSystemType.UpdateSystem))]
-    public static class HudOverrideSystemTypePatch
-    {
-        private static bool _lastActive = false;
-        public static void Prefix(HudOverrideSystemType __instance)
-        {
-            _lastActive = __instance.IsActive;
-        }
-        public static void Postfix(HudOverrideSystemType __instance)
-        {
-            if (__instance.IsActive && !_lastActive)
-                UpdateAllNameInfo();
-        }
-    }
     private static void UpdateAllVisible()
     {
+        // 通信妨害の種類や同期経路を問わず、個別更新後に即修理された場合も検出する。
+        bool? commsState = GetCommsState();
         HideRoleOnGhostAbility hideRoleOnGhostAbility = ExPlayerControl.LocalPlayer.GetAbility<HideRoleOnGhostAbility>();
         foreach (var player in ExPlayerControl.ExPlayerControls)
         {
             bool playerVisible = player?.Player != null && player.Player.Visible;
+            if (player?.Player != null && commsState.HasValue && player.TaskCountCommsActive.HasValue &&
+                player.TaskCountCommsActive != commsState)
+            {
+                // RefreshNameInfo 内で可視性の更新と通知も行う。
+                RefreshNameInfo(player, commsState ?? false, playerVisible);
+                continue;
+            }
             UpdateVisible(player, hideRoleOnGhostAbility);
             // CanSeeRoleOf のあと毎フレーム再適用する。KnowOther / PartTimer 等が
             // 役職名表示を上書きするため、Visible 変化時だけだと翌フレームで消える。
@@ -302,7 +314,8 @@ public static class NameText
     }
     public static void UpdateAllNameInfo()
     {
+        bool commsActive = GetCommsState() ?? false;
         foreach (var player in ExPlayerControl.ExPlayerControls)
-            UpdateNameInfo(player);
+            RefreshNameInfo(player, commsActive);
     }
 }

@@ -13,7 +13,7 @@ public static class GameStateLogger
     {
         SetRoleEvent.Instance.AddListener(OnSetRole);
         MurderEvent.Instance.AddListener(OnMurder);
-        TryKillEvent.Instance.AddListener(OnTryKill);
+        KillResultEvent.Instance.AddListener(OnKillResult);
         DieEvent.Instance.AddListener(OnDie);
         ExileEvent.Instance.AddListener(OnExile);
         WrapUpEvent.Instance.AddListener(OnWrapUp);
@@ -70,9 +70,9 @@ public static class GameStateLogger
         Logger.Info($"[Murder] {FormatPlayer(data.killer)} -> {FormatPlayer(data.target)}, Result: {(succeeded ? "Succeeded" : "Failed")}", Source);
     }
 
-    private static void OnTryKill(TryKillEventData data)
+    private static void OnKillResult(KillResultEventData data)
     {
-        Logger.Info($"[TryKill] {FormatPlayer(data.Killer)} -> {FormatPlayer(data.RefTarget)}, Success: {data.RefSuccess}", Source);
+        Logger.Info($"[TryKill] {FormatPlayer(data.Killer)} -> {FormatPlayer(data.Target)}, Success: {!data.Decision.Blocked}", Source);
     }
 
     private static void OnDie(DieEventData data)

@@ -87,15 +87,70 @@ public class NecromancerCurseButtonAbility : TargetCustomButtonBase, IAbilityCou
     {
         RevenantAbility.ClearHauntedStatus(player);
 
-        // SetGhostRole handles the haunt menu before the ability button is hidden.
-        var minigame = Minigame.Instance;
-        if (player.AmOwner && minigame != null && minigame.TryCast<HauntMenuMinigame>() == null)
-            minigame.Close();
+        if (player.AmOwner) CloseMinigameForRevenant();
         bool isImpostorTeam = player.IsImpostor();
         player.SetRole(isImpostorTeam ? RoleId.Impostor : RoleId.Crewmate);
         player.SetGhostRole(GhostRoleId.Revenant);
         RoleManager.Instance.SetRole(player, isImpostorTeam ? RoleTypes.ImpostorGhost : RoleTypes.CrewmateGhost);
         NameText.UpdateNameInfo(player);
+    }
+
+    private static void CloseMinigameForRevenant()
+    {
+        var game = Minigame.Instance;
+        // 憑依画面は役職変更時の専用処理で閉じる。
+        if (game == null || game.TryCast<HauntMenuMinigame>() != null) return;
+
+        try
+        {
+            StopOxygenTaskLoops(game);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning($"Failed to stop oxygen task sound: {ex}", "Necromancer");
+        }
+
+        try
+        {
+            // Closing 中は本体の Close が終了演出を再開せず、そのまま破棄する。
+            game.Close();
+        }
+        catch (Exception ex)
+        {
+            // 本人の画面終了に失敗しても、他端末と同じくレヴェナントの付与を続ける。
+            Logger.Warning($"Failed to close minigame on Revenant assignment: {ex}", "Necromancer");
+            if (game != null) UnityEngine.Object.Destroy(game.gameObject);
+        }
+    }
+
+    private static void StopOxygenTaskLoops(Minigame game)
+    {
+        var monitor = game.TryCast<MonitorOxyMinigame>();
+        var canisters = game.TryCast<FillCanistersGame>();
+        if (monitor == null && canisters == null) return;
+
+        // Close の終了演出中に Update や Run がループ音を再開しないようにする。
+        // タスク完了直後に予約された CoStartClose もここで取り消す。
+        game.enabled = false;
+        game.StopAllCoroutines();
+
+        var sounds = SoundManager.Instance;
+        if (sounds == null) return;
+
+        if (canisters != null)
+        {
+            var fillLoop = canisters.FillLoop;
+            if (fillLoop != null) sounds.StopSound(fillLoop);
+            return;
+        }
+
+        // 本体の Close は最後の ActiveSound しか停止しない。
+        var clips = monitor.DragSounds;
+        if (clips == null) return;
+        foreach (var clip in clips)
+        {
+            if (clip != null) sounds.StopSound(clip);
+        }
     }
 }
 

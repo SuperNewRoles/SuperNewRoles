@@ -110,9 +110,10 @@ public class RoleOptionMenuObjectData : OptionMenuBase
     public Dictionary<RoleId, GameObject> RoleDetailButtonDictionary { get; } = new();
 
     /// <summary>
-    /// 現在表示中の設定とそのテキストコンポーネントのリスト
+    /// 役職設定の各行と、値の表示に使うコンポーネント
     /// </summary>
-    public List<(TextMeshPro Text, CustomOption Option)> CurrentOptionDisplays { get; } = new();
+    internal List<(CustomOption Option, GameObject Row, TextMeshPro Text, GameObject CheckMark)> CurrentOptionDisplays { get; } = new();
+    internal GameObject RoleDetailButton { get; set; }
 
     /// <summary>
     /// コンストラクター：メニューオブジェクトからデータを初期化
@@ -163,7 +164,6 @@ public class RoleOptionMenuObjectData : OptionMenuBase
             var currentRoleOption = RoleOptionManager.RoleOptions.FirstOrDefault(x => x.RoleId == CurrentRoleId);
             if (currentRoleOption != null)
             {
-                RoleOptionMenu.UpdateNumOfCrewsSelect(currentRoleOption);
                 RoleOptionSettings.UpdateSettingsDisplay(currentRoleOption);
             }
         }
@@ -245,9 +245,6 @@ public static class RoleOptionMenu
         if (RoleOptionMenuObjectData.CurrentRoleId != RoleId.None)
         {
             RoleOptionSettings.HideRoleSettings();
-            RoleOptionMenuObjectData.CurrentRoleId = RoleId.None;
-            RoleOptionMenuObjectData.CurrentRoleNumbersOfCrewsText = null;
-            RoleOptionMenuObjectData.CurrentRolePercentageText = null;
         }
 
         // スクロール位置とUI状態のリセット
@@ -283,6 +280,7 @@ public static class RoleOptionMenu
         {
             if (entry != null)
             {
+                entry.SetActive(false);
                 GameObject.Destroy(entry);
             }
         }
@@ -301,7 +299,7 @@ public static class RoleOptionMenu
     private static void UpdateScrollVisibility(GameObject targetScroll)
     {
         foreach (var entry in RoleOptionMenuObjectData.RoleScrollDictionary)
-            entry.Value.SetActive(false);
+            if (entry.Value != null) entry.Value.SetActive(false);
 
         targetScroll.SetActive(true);
     }
@@ -416,6 +414,7 @@ public static class RoleOptionMenu
     private static GameObject GenerateInitialContent(RoleOptionMenuObjectData data, RoleOptionMenuType type)
     {
         var parent = new GameObject($"{type}_parent");
+        parent.SetActive(false);
         parent.transform.SetParent(data.InnerScroll.transform);
         parent.transform.localScale = Vector3.one;
         parent.transform.localPosition = Vector3.zero;
@@ -528,6 +527,7 @@ public static class RoleOptionMenu
         for (int i = scrollInner.childCount - 1; i >= 0; i--)
         {
             var child = scrollInner.GetChild(i);
+            child.gameObject.SetActive(false);
             child.SetParent(null);
             GameObject.Destroy(child.gameObject);
         }
@@ -558,8 +558,7 @@ public static class RoleOptionMenu
     /// </summary>
     private static GameObject GenerateRoleDetailButton(string roleName, Transform innerscroll, int index, RoleOptionManager.RoleOption roleOption)
     {
-        var obj = GameObject.Instantiate(AssetManager.GetAsset<GameObject>(ROLE_DETAIL_BUTTON_ASSET_NAME));
-        obj.transform.SetParent(innerscroll);
+        var obj = GameObject.Instantiate(AssetManager.GetAsset<GameObject>(ROLE_DETAIL_BUTTON_ASSET_NAME), innerscroll);
         obj.transform.localScale = Vector3.one * 0.31f;
 
         // indexに基づいてボタンの位置を計算する
@@ -572,36 +571,27 @@ public static class RoleOptionMenu
         obj.transform.localPosition = new Vector3(posX, posY, -0.21f);
         obj.transform.Find("Text").GetComponent<TextMeshPro>().text = $"<b><color=#{ColorUtility.ToHtmlStringRGB(roleOption.RoleColor)}>{roleName}</color></b>";
         var passiveButton = obj.AddComponent<PassiveButton>();
-        passiveButton.Colliders = new Collider2D[1];
-        passiveButton.Colliders[0] = obj.GetComponent<BoxCollider2D>();
-        passiveButton.OnClick = new();
-        GameObject SelectedObject = null;
+        passiveButton.Colliders = new[] { obj.GetComponent<BoxCollider2D>() };
+        var selected = obj.transform.Find("Selected")?.gameObject;
         var spriteRenderer = obj.GetComponent<SpriteRenderer>();
         UpdateRoleDetailButtonColor(spriteRenderer, roleOption);
-        passiveButton.OnClick.AddListener((UnityAction)(() =>
+        bool IsCurrentButton() =>
+            passiveButton != null && passiveButton.isActiveAndEnabled &&
+            RoleOptionMenuObjectData != null &&
+            RoleOptionMenuObjectData.RoleDetailButtonDictionary.TryGetValue(roleOption.RoleId, out var current) &&
+            current == obj;
+
+        UIHelper.ConfigurePassiveButton(passiveButton, (UnityAction)(() =>
         {
-            // TODO: ロールの設定画面を表示する処理を追加
-            RoleOptionSettings.ClickedRole(roleOption);
-        }));
-        passiveButton.OnMouseOut = new();
-        passiveButton.OnMouseOut.AddListener((UnityAction)(() =>
-        {
-            if (SelectedObject == null)
-                SelectedObject = obj.transform.FindChild("Selected").gameObject;
-            SelectedObject.SetActive(false);
-        }));
-        passiveButton.OnMouseOver = new();
-        passiveButton.OnMouseOver.AddListener((UnityAction)(() =>
-        {
-            if (SelectedObject == null)
-                SelectedObject = obj.transform.FindChild("Selected").gameObject;
-            SelectedObject.SetActive(true);
-        }));
+            if (IsCurrentButton())
+                RoleOptionSettings.ClickedRole(roleOption);
+        }), selectedObject: selected);
 
         // 右クリック検知用のコンポーネントを追加し、イベントを登録
         var rightClickDetector = obj.AddComponent<RightClickDetector>();
         rightClickDetector.OnRightClick.AddListener((UnityAction)(() =>
         {
+            if (!IsCurrentButton() || spriteRenderer == null) return;
             // 対象が有効のとき
             if (roleOption.NumberOfCrews >= 1)
             {
@@ -619,9 +609,7 @@ public static class RoleOptionMenu
             RoleOptionManager.RpcSyncRoleOptionDelay(roleOption.RoleId, roleOption.NumberOfCrews, roleOption.Percentage);
         }));
 
-        // RoleDetailButtonDictionaryに追加
-        if (roleOption != null)
-            RoleOptionMenuObjectData.RoleDetailButtonDictionary[roleOption.RoleId] = obj;
+        RoleOptionMenuObjectData.RoleDetailButtonDictionary[roleOption.RoleId] = obj;
 
         return obj;
     }

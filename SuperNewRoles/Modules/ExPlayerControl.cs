@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AmongUs.GameOptions;
+using HarmonyLib;
 using SuperNewRoles.Ability;
 using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Events;
@@ -49,7 +50,7 @@ public class ExPlayerControl
     public PlayerPhysics MyPhysics => Player?.MyPhysics;
     public CustomNetworkTransform NetTransform => Player?.NetTransform;
     public CosmeticsLayer cosmetics => Player?.cosmetics;
-    public bool moveable => Player?.moveable ?? false;
+    public bool moveable => Player != null && Player.moveable && !IsMovementBlocked;
     public Vector2 GetTruePosition() => Player?.GetTruePosition() ?? Vector2.zero;
     public float MaxReportDistance => Player?.MaxReportDistance ?? 1f;
     public Transform transform => Player?.transform;
@@ -70,6 +71,8 @@ public class ExPlayerControl
     private readonly HashSet<ulong> _issuedAbilityIds = new();
     internal int AbilityCount => _playerAbilities.Count;
     public TextMeshPro PlayerInfoText { get; set; }
+    // 通信妨害で変化するカウントを表示していない場合は null。
+    internal bool? TaskCountCommsActive { get; set; }
     public TextMeshPro MeetingInfoText { get; set; }
     public PlayerVoteArea VoteArea { get; set; }
     private FinalStatus? _finalStatus;
@@ -186,15 +189,16 @@ public class ExPlayerControl
         FastDestroyableSingleton<HudManager>.Instance.KillButton.SetCoolDown(Player.killTimer, maxTime);
     }
     public void SetModifierRole(ModifierRoleId modifierRoleId)
+        => SetModifierRole(modifierRoleId, initialAssignment: false);
+
+    internal void SetModifierRole(ModifierRoleId modifierRoleId, bool initialAssignment)
     {
         if (ModifierRole.HasFlag(modifierRoleId)) return;
         ModifierRoleId oldModifier = ModifierRole;
         if (AmOwner)
             SuperTrophyManager.DetachTrophy(Role);
         ModifierRole |= modifierRoleId;
-        if (ModifierRoleHistory.Count == 0 && oldModifier != ModifierRoleId.None)
-            ModifierRoleHistory.Add(oldModifier);
-        ModifierRoleHistory.Add(ModifierRole);
+        RecordModifierChange(ModifierRoleHistory, oldModifier, ModifierRole, initialAssignment);
         Logger.Info($"[Modifier] {PlayerId}:{Player?.name ?? "??"}({Role}) += {modifierRoleId}", "SNR.GameState");
         if (CustomRoleManager.TryGetModifierById(modifierRoleId, out var modifier))
         {
@@ -434,12 +438,25 @@ public class ExPlayerControl
         ModifierRoleId oldModifier = ModifierRole;
         ModifierRole &= ~modifierRoleId;
         ModifierRoleBases.RemoveAll(x => modifierRoleId.HasFlag(x.ModifierRole));
-        if (ModifierRole != oldModifier)
+        RecordModifierChange(ModifierRoleHistory, oldModifier, ModifierRole, initialAssignment: false);
+    }
+
+    internal static void RecordModifierChange(List<ModifierRoleId> history, ModifierRoleId previous,
+        ModifierRoleId current, bool initialAssignment)
+    {
+        if (previous == current) return;
+
+        // 初期配役は複数のRPCで届くため、最後に受け取った合成状態だけを残す。
+        if (initialAssignment && history.Count == 1)
         {
-            if (ModifierRoleHistory.Count == 0 && oldModifier != ModifierRoleId.None)
-                ModifierRoleHistory.Add(oldModifier);
-            ModifierRoleHistory.Add(ModifierRole);
+            history[0] = current;
+            return;
         }
+
+        // 初期配役なしから試合中に初めて付与された場合も「− → ♥」のように区別する。
+        if (!initialAssignment && history.Count == 0)
+            history.Add(previous);
+        history.Add(current);
     }
     public void ReverseTask(ExPlayerControl target)
     {
@@ -975,6 +992,11 @@ public class ExPlayerControl
         (int complete, int all) result = ModHelpers.TaskCompletedData(Data);
         return (result.complete, ResolveRequiredTaskCount(result.all));
     }
+    internal bool IsMovementBlocked => this == LocalPlayer && MovementCheckEvent.Instance.HasListeners &&
+        IsAlive() && AmongUsClient.Instance != null &&
+        AmongUsClient.Instance.GameState == InnerNet.InnerNetClient.GameStates.Started &&
+        MovementCheckEvent.Instance.IsBlocked();
+
     // 複数の能力が同時に制限している場合は、最後の能力が解除されるまで進入を禁止する。
     private readonly HashSet<AbilityBase> ventEntryBlockers = new();
     private bool requestedVentExit;
@@ -1336,6 +1358,18 @@ public class ExPlayerControl
         return $"{Data?.PlayerName}({PlayerId}): {Role} {AbilityCount}";
     }
 }
+
+[HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.CanMove), MethodType.Getter)]
+internal static class AbilityMovementPatch
+{
+    private static void Postfix(PlayerControl __instance, ref bool __result)
+    {
+        var local = ExPlayerControl.LocalPlayer;
+        if (__result && local != null && local.Player == __instance && local.IsMovementBlocked)
+            __result = false;
+    }
+}
+
 public static class ExPlayerControlExtensions
 {
     public static void AddAbility(this ExPlayerControl player, AbilityBase ability, AbilityParentBase parent)

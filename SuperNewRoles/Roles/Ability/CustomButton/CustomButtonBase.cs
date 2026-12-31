@@ -96,7 +96,9 @@ public abstract class CustomButtonBase : AbilityBase
         // ジップラインも移動開始・終了時に inMovingPlat を更新する。
         // playerIdHands には降りた後もエントリが残るため、移動中の判定には使わない。
         bool isTraversing = player.onLadder || player.inMovingPlat;
-        return isTraversing ? GameSettingOptions.DecreaseAbilityCooldownDuringTraversal : player.moveable;
+        if (isTraversing) return GameSettingOptions.DecreaseAbilityCooldownDuringTraversal;
+        ExPlayerControl owner = player;
+        return owner != null && owner.Player == player ? owner.moveable : player.moveable;
     }
 
     private static KeyCode GetKeyCode(KeyType keyType)
@@ -193,16 +195,24 @@ public abstract class CustomButtonBase : AbilityBase
         buttonEffect = this as IButtonEffect;
     }
 
+    protected virtual void UpdateTargetBeforeInput(bool active) { }
+
     public virtual void OnUpdate()
     {
         // --- 事前チェック: ボタンを表示すべきでない状況なら即座に処理を中断 ---
-        if (PlayerControl.LocalPlayer?.Data == null || MeetingHud.Instance || ExileController.Instance || !CheckHasButton())
+        var local = PlayerControl.LocalPlayer;
+        var hud = HudManager.Instance;
+        if (actionButton == null || local == null || local.Data == null || local.Data.Disconnected ||
+            hud == null || MeetingHud.Instance || ExileController.Instance || !CheckHasButton())
         {
-            SetActive(false);
+            UpdateTargetBeforeInput(false);
+            if (actionButton != null) SetActive(false);
             return;
         }
         // 他のUIが表示されているかどうかに基づいてボタンの表示/非表示を切り替え
-        bool active = HudManager.Instance.UseButton.isActiveAndEnabled || HudManager.Instance.PetButton.isActiveAndEnabled;
+        bool active = (hud.UseButton != null && hud.UseButton.isActiveAndEnabled) ||
+            (hud.PetButton != null && hud.PetButton.isActiveAndEnabled);
+        UpdateTargetBeforeInput(active);
         SetActive(active);
 
         // --- タイマー更新 ---

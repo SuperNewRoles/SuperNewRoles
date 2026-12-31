@@ -6,6 +6,7 @@ using SuperNewRoles.CustomOptions;
 using SuperNewRoles.Roles.Ability;
 using SuperNewRoles.Roles.Ability.CustomButton;
 using SuperNewRoles.Modules;
+using SuperNewRoles.Patches;
 using SuperNewRoles.Events.PCEvents;
 using SuperNewRoles.Modules.Events.Bases;
 
@@ -246,13 +247,16 @@ public class MeetingSheriffAbility : CustomMeetingButtonBase, IAbilityCount
             return;
 
         ExPlayerControl expKiller = killer;
-        var abilityData = expKiller.GetAbility<MeetingSheriffAbility>().MeetingSheriffAbilityData;
+        if (expKiller == null || !expKiller.TryGetAbility<MeetingSheriffAbility>(out var ability)) return;
+        var abilityData = ability.MeetingSheriffAbilityData;
 
-        if (isMurdering && SchrodingersCatAbility.TryObserve(expKiller, target, inMeeting: true, out _))
-            isMurdering = false;
-        if (!isMurdering && !isSuicide) return;
+        // 重複・競合した射撃で、死亡済みのプレイヤーを理由に再投票させない。
+        bool killTarget = isMurdering && target.IsAlive() &&
+            !SchrodingersCatAbility.TryObserve(expKiller, target, inMeeting: true, out _);
+        bool killShooter = isSuicide && expKiller.IsAlive();
+        if (!killTarget && !killShooter) return;
 
-        if (isMurdering) // 殺害処理
+        if (killTarget) // 殺害処理
         {
             target.Player.Exiled();
             target.FinalStatus = abilityData.IsWrongMurder(isSuicide) ? FinalStatus.SheriffWrongfulMurder : FinalStatus.SheriffKill;
@@ -261,11 +265,11 @@ public class MeetingSheriffAbility : CustomMeetingButtonBase, IAbilityCount
             if (Constants.ShouldPlaySfx())
                 SoundManager.Instance.PlaySound(target.Player.KillSfx, false, 0.8f);
 
-            if (expKiller != null && PlayerControl.LocalPlayer == target && FastDestroyableSingleton<HudManager>.Instance != null)
+            if (PlayerControl.LocalPlayer == target && FastDestroyableSingleton<HudManager>.Instance != null)
                 FastDestroyableSingleton<HudManager>.Instance.KillOverlay.ShowKillAnimation(expKiller.Data, target.Data);
         }
 
-        if (isSuicide) // 自害処理
+        if (killShooter) // 自害処理
         {
             expKiller.Player.Exiled();
             expKiller.FinalStatus = abilityData.IsAlwaysSuicide ? FinalStatus.SheriffSuicide : FinalStatus.SheriffMisFire;
@@ -273,27 +277,11 @@ public class MeetingSheriffAbility : CustomMeetingButtonBase, IAbilityCount
             if (Constants.ShouldPlaySfx())
                 SoundManager.Instance.PlaySound(expKiller.Player.KillSfx, false, 0.8f);
 
-            if (expKiller != null && PlayerControl.LocalPlayer == killer && FastDestroyableSingleton<HudManager>.Instance != null)
+            if (PlayerControl.LocalPlayer == killer && FastDestroyableSingleton<HudManager>.Instance != null)
                 FastDestroyableSingleton<HudManager>.Instance.KillOverlay.ShowKillAnimation(expKiller.Data, expKiller.Data);
         }
 
-        if (MeetingHud.Instance)
-        {
-            foreach (PlayerVoteArea pva in MeetingHud.Instance.playerStates)
-            {
-                var isTargetPlayer = isMurdering && pva.PlayerId == target.PlayerId;
-                var isSuicidePlayer = isSuicide && pva.PlayerId == expKiller.PlayerId;
-
-                if (isTargetPlayer || isSuicidePlayer)
-                {
-                    pva.SetDead(true);
-                    pva.Overlay.gameObject.SetActive(true);
-                }
-                pva.UnsetVote();
-            }
-            MeetingHud.Instance.ClearVote(PlayerControl.LocalPlayer.PlayerId, true);
-            if (AmongUsClient.Instance.AmHost)
-                MeetingHud.Instance.CheckForEndVoting();
-        }
+        MeetingTimerSyncPatch.ResetVotesAfterShot(
+            killTarget ? target.PlayerId : null, killShooter ? expKiller.PlayerId : null);
     }
 }

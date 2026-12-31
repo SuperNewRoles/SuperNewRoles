@@ -97,6 +97,7 @@ public sealed class SquidVigilanceAbility : CustomButtonBase, IButtonEffect
     {
         base.AttachToAlls();
         SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
+        SubscribeWithAbility(KillResultEvent.Instance, OnKillResult);
     }
 
     public override void AttachToLocalPlayer()
@@ -155,27 +156,22 @@ public sealed class SquidVigilanceAbility : CustomButtonBase, IButtonEffect
     {
         if (!data.RefSuccess) return;
 
+        // 既にキル禁止中の攻撃は、新たな警戒を消費しない。
         if (SquidSharedState.IsNoKillActive(data.Killer))
-        {
-            data.RefSuccess = false;
-            if (data.Killer.AmOwner || ExPlayerControl.LocalPlayer.IsDead())
-                data.RefTarget.Player.ShowFailedMurder();
-            return;
-        }
+            data.Guard(AbilityId, noKillActive: true);
+        else if (data.RefTarget == Player && isEffectActive && data.Killer.Role != RoleId.OverKiller)
+            data.Guard(AbilityId);
+    }
 
-        if (data.RefTarget != Player) return;
-        if (!isEffectActive) return;
-
-        // OverKillerは貫通（旧実装互換）
-        if (data.Killer.Role == RoleId.OverKiller) return;
-
-        data.RefSuccess = false;
+    private void OnKillResult(KillResultEventData data)
+    {
+        if (!data.AppliesTo(AbilityId)) return;
 
         // 通常のキル失敗演出（キラー視点 + 霊視点）
         if (data.Killer.AmOwner || ExPlayerControl.LocalPlayer.IsDead())
-            data.RefTarget.Player.ShowFailedMurder();
+            data.Target.Player.ShowFailedMurder();
 
-        // 警戒解除（ローカル状態更新 + 同期）
+        if (data.Decision.NoKillActive || data.Target != Player) return;
         isEffectActive = false;
         EffectTimer = EffectDuration;
         if (actionButton != null)
