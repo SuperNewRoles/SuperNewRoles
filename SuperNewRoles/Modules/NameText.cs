@@ -9,7 +9,6 @@ using SuperNewRoles.Roles.Ability;
 using SuperNewRoles.Roles.CrewMate;
 using SuperNewRoles.Roles.Impostor;
 using SuperNewRoles.Roles.Neutral;
-using SuperNewRoles.Roles.Modifiers;
 using UnityEngine;
 
 namespace SuperNewRoles.Modules;
@@ -155,36 +154,36 @@ public static class NameText
         return taskText;
     }
 
+    internal static string GetVisibleRoleName(ExPlayerControl player)
+    {
+        string roleName = GetRoleInfoText(player);
+        foreach (var hide in player.GetAbilities<HideMyRoleWhenAliveAbility>())
+            hide.DisplayFalseRoleNameWhileAlive(player, ref roleName);
+        return roleName;
+    }
+
     private static void RefreshNameInfo(ExPlayerControl player, bool commsActive, bool? playerVisible = null)
     {
         if (player == null || player.Player == null)
             return;
         Initialize(player);
         var viewer = ExPlayerControl.LocalPlayer;
-        player.TelepathInfo = viewer.GetAbility<TelepathAbility>()?.GetRoleInfo(player);
-        bool viaTelepath = player.TelepathInfo.HasValue;
-        string taskText = viaTelepath ? "" : GetTaskText(player, commsActive);
-        string roleName = GetRoleInfoText(player);
-
-        // 生存中は秘匿される役職/モディファイアを、相方などの他人向け表示でも漏らさない
-        var hideMyRoleAbilities = player.GetAbilities<HideMyRoleWhenAliveAbility>();
-        foreach (var hideMyRoleAbility in hideMyRoleAbilities)
-            hideMyRoleAbility.DisplayFalseRoleNameWhileAlive(player, ref roleName);
+        string taskText = GetTaskText(player, commsActive);
+        string roleName = GetVisibleRoleName(player);
 
         // 幽霊役職の表示は役職可視性チェックに従う
         var hrg = viewer.GetAbility<HideRoleOnGhostAbility>();
         bool isRoleVisible = viewer.CanSeeRoleOf(player);
-        if (!viaTelepath && isRoleVisible && player.GhostRole != GhostRoleId.None && player.GhostRoleBase != null)
+        if (isRoleVisible && player.GhostRole != GhostRoleId.None && player.GhostRoleBase != null)
             roleName = $"{ModHelpers.CsWithTranslation(player.GhostRoleBase.RoleColor, player.GhostRole.ToString())} ({roleName}) ";
-        if (player.ModifierRoleBases.Count > 0 && player.TelepathInfo is not { Modifiers: ModifierRoleId.None })
+        if (player.ModifierRoleBases.Count > 0)
         {
+            var hideMyRoleAbilities = player.GetAbilities<HideMyRoleWhenAliveAbility>();
             roleName += " ";
             foreach (var modifier in player.ModifierRoleBases)
             {
                 if (hideMyRoleAbilities.Any(hide => hide.IsModifierHiddenWhileAlive(player, modifier.ModifierRole))) continue;
-                roleName = viaTelepath
-                    ? roleName + ModHelpers.Cs(modifier.RoleColor, modifier.ModifierSymbol)
-                    : modifier.ModifierMark(player).Replace("{0}", roleName);
+                roleName = modifier.ModifierMark(player).Replace("{0}", roleName);
             }
         }
         string playerInfoText = roleName + taskText;
@@ -266,12 +265,11 @@ public static class NameText
         // 通信妨害の種類や同期経路を問わず、個別更新後に即修理された場合も検出する。
         bool? commsState = GetCommsState();
         HideRoleOnGhostAbility hideRoleOnGhostAbility = ExPlayerControl.LocalPlayer.GetAbility<HideRoleOnGhostAbility>();
-        var telepath = ExPlayerControl.LocalPlayer.GetAbility<TelepathAbility>();
         foreach (var player in ExPlayerControl.ExPlayerControls)
         {
             bool playerVisible = player?.Player != null && player.Player.Visible;
-            if (player?.Player != null && (player.TelepathInfo != telepath?.GetRoleInfo(player) ||
-                (commsState.HasValue && player.TaskCountCommsActive.HasValue && player.TaskCountCommsActive != commsState)))
+            if (player?.Player != null && commsState.HasValue && player.TaskCountCommsActive.HasValue &&
+                player.TaskCountCommsActive != commsState)
             {
                 // RefreshNameInfo 内で可視性の更新と通知も行う。
                 RefreshNameInfo(player, commsState ?? false, playerVisible);
@@ -288,7 +286,7 @@ public static class NameText
         if (player == null || player.Player == null)
             return;
 
-        bool visiable = player.TelepathInfo.HasValue || ExPlayerControl.LocalPlayer.CanSeeRoleOf(player);
+        bool visiable = ExPlayerControl.LocalPlayer.CanSeeRoleOf(player);
         UpdateVisible(player, visiable);
         if (!visiable && (ExPlayerControl.LocalPlayer.ShouldHideOtherRolesForGhostRole
             || (localHideRoleOnGhostAbility != null && localHideRoleOnGhostAbility.IsHideRole(player))))

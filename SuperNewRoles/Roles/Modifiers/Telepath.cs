@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AmongUs.GameOptions;
 using SuperNewRoles.CustomCosmetics;
 using SuperNewRoles.Events;
@@ -56,6 +57,8 @@ internal readonly record struct TelepathRoleInfo(RoleId Role, RoleTypes VanillaR
 internal sealed class TelepathAbility : AbilityBase
 {
     private readonly List<ExPlayerControl> partners = new();
+    private readonly Dictionary<ExPlayerControl, TelepathRoleInfo> displayed = new();
+    private bool detached;
     private int lastFlashFrame = -1;
     private FlashHandler.FlashHandle flash;
 
@@ -87,11 +90,48 @@ internal sealed class TelepathAbility : AbilityBase
 
     public override void AttachToLocalPlayer()
     {
+        detached = false;
+        if (Telepath.TelepathKnowRole)
+        {
+            // WrapUpEvent では NameText が全員分の更新イベントを発行する。
+            SubscribeWithAbility(NameTextUpdateEvent.Instance, data => UpdatePartner(data.Player, true));
+            SubscribeWithAbility(NameTextUpdateVisiableEvent.Instance, data => UpdatePartner(data.Player, false));
+        }
         if (Telepath.TelepathKnowKill)
         {
             SubscribeWithAbility(MurderRecordedEvent.Instance, OnMurder);
             SubscribeWithAbility(FixedUpdateEvent.Instance, CheckFlash);
         }
+    }
+
+    private void UpdatePartner(ExPlayerControl target, bool refreshed)
+    {
+        if (detached || target?.Player == null) return;
+        if (GetRoleInfo(target) is not { } info)
+        {
+            // 表示権限がなくなった場合、通常の表示を復元してから他の能力に任せる。
+            if (displayed.Remove(target) && !refreshed)
+                NameText.UpdateNameInfo(target);
+            return;
+        }
+
+        NameText.UpdateVisible(target, true);
+        if (!refreshed && displayed.TryGetValue(target, out var previous) && previous == info) return;
+
+        string text = NameText.GetVisibleRoleName(target);
+        if (info.Modifiers != ModifierRoleId.None)
+        {
+            var hidden = target.GetAbilities<HideMyRoleWhenAliveAbility>();
+            foreach (var modifier in target.ModifierRoleBases)
+            {
+                if (hidden.Any(h => h.IsModifierHiddenWhileAlive(target, modifier.ModifierRole))) continue;
+                text += ModHelpers.Cs(modifier.RoleColor, modifier.ModifierSymbol);
+            }
+        }
+        target.TaskCountCommsActive = null;
+        if (target.PlayerInfoText != null) target.PlayerInfoText.text = text;
+        if (target.MeetingInfoText != null) target.MeetingInfoText.text = text;
+        displayed[target] = info;
     }
 
     private bool InTaskPhase => Active && !MeetingHud.Instance && !ExileController.Instance
@@ -136,5 +176,10 @@ internal sealed class TelepathAbility : AbilityBase
         StopFlash();
         lastFlashFrame = -1;
         partners.Clear();
+        detached = true;
+        foreach (var target in displayed.Keys)
+            if (target?.Player != null && target.PlayerInfoText != null && target.Data?.Role != null)
+                NameText.UpdateNameInfo(target);
+        displayed.Clear();
     }
 }

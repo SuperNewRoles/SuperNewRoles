@@ -71,7 +71,6 @@ public class ExPlayerControl
     internal int AbilityCount => _playerAbilities.Count;
     public TextMeshPro PlayerInfoText { get; set; }
     // 通信妨害で変化するカウントを表示していない場合は null。
-    internal Roles.Modifiers.TelepathRoleInfo? TelepathInfo { get; set; }
     internal bool? TaskCountCommsActive { get; set; }
     public TextMeshPro MeetingInfoText { get; set; }
     public PlayerVoteArea VoteArea { get; set; }
