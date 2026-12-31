@@ -62,6 +62,7 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     private static int? lockedMeeting;
     private static int? votingResultMeeting;
     private static readonly HashSet<byte> rollbackTargets = new();
+    private static readonly Dictionary<byte, TaskProgress> tasksAtVoting = new();
     private static readonly Dictionary<byte, (RoleTypes Alive, RoleTypes Ghost)> aliveRolesAtVote = new();
     private static readonly Dictionary<byte, RoleTypes> swappedAliveRolesWhileDead = new();
     internal static bool HasPendingRoleTransfer =>
@@ -75,6 +76,7 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
         lockedSwaps.Clear();
         lockedMeeting = null;
         votingResultMeeting = null;
+        tasksAtVoting.Clear();
         rollbackTargets.Clear();
         disconnectedRoles.Clear();
     }
@@ -304,6 +306,21 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
                 history.RemoveAt(i);
             }
         }
+        // 追放演出が先に終わったホストから交換済みの進捗が届く前に、交換元を確定する。
+        tasksAtVoting.Clear();
+        var targets = new HashSet<byte>(rollbackTargets);
+        foreach (var pair in lockedSwaps)
+        {
+            targets.Add(pair.First);
+            targets.Add(pair.Second);
+        }
+        foreach (byte id in targets)
+        {
+            if (disconnectedRoles.ContainsKey(id)) continue;
+            var player = ExPlayerControl.ById(id);
+            if (player?.Player != null && player.Data != null)
+                tasksAtVoting[id] = TaskProgress.Capture(player);
+        }
         if (lockedSwaps.Count == 0) return;
 
         var areas = meeting.playerStates.Where(area => area != null).ToDictionary(area => (byte)area.PlayerId);
@@ -366,6 +383,7 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
         finally
         {
             aliveRolesAtVote.Clear();
+            tasksAtVoting.Clear();
             lockedSwaps.Clear();
             rollbackTargets.Clear();
         }
@@ -451,23 +469,23 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
         var firstState = GetPendingRole(first, pendingRoles);
         pendingRoles[first.PlayerId] = GetPendingRole(second, pendingRoles);
         pendingRoles[second.PlayerId] = firstState;
-        first.ReverseRole(second, preserveRoleState: true);
-        first.ReverseTask(second);
+        first.ReverseRole(second, isMoiraSwap: true);
         return true;
     }
 
     private static SwapRoleState GetPendingRole(ExPlayerControl player, Dictionary<byte, SwapRoleState> pendingRoles)
         => pendingRoles.TryGetValue(player.PlayerId, out var state) ? state : new SwapRoleState(player);
 
-    internal readonly record struct SwapRoleState(RoleTypes Alive, RoleTypes Ghost, GhostRoleId CustomGhost)
+    internal readonly record struct SwapRoleState(RoleTypes Alive, RoleTypes Ghost, GhostRoleId CustomGhost, TaskProgress Tasks)
     {
         internal SwapRoleState(ExPlayerControl player) : this(GetAliveRole(player),
             GetGhostRole(player),
-            player.GhostRole) { }
+            player.GhostRole, tasksAtVoting.TryGetValue(player.PlayerId, out var saved) ? saved : TaskProgress.Capture(player)) { }
 
         internal void Apply(ExPlayerControl player)
         {
             SetVanillaRole(player, Alive, Ghost);
+            Tasks.Restore(player);
             GhostAssignRole.RestoreAfterMoiraSwap(player, CustomGhost);
         }
     }

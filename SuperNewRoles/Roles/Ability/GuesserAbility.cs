@@ -30,7 +30,6 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
     private bool HideButtons = false;
     public override bool HasButtonLocalPlayer => false;
     private int ShotThisMeeting;
-    private int MeetingCount = -1;
     private TMPro.TextMeshPro limitText;
     public override Sprite Sprite => AssetManager.GetAsset<Sprite>("TargetIcon.png");
     private bool anyoneDied = false;
@@ -49,10 +48,12 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
         Count = maxShots;
     }
 
-    public override void AttachToLocalPlayer()
+    public override void AttachToAlls()
     {
-        base.AttachToLocalPlayer();
-        SubscribeWithAbility(DieEvent.Instance, OnPlayerDie);
+        base.AttachToAlls();
+        // 交換先でも蘇生前の死亡を忘れないよう、モディファイアは全端末で記録する。
+        if (Player.AmOwner || Parent is AbilityParentModifier)
+            SubscribeWithAbility(DieEvent.Instance, OnPlayerDie);
     }
     private void OnPlayerDie(DieEventData data)
     {
@@ -92,7 +93,6 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
             GameObject.Destroy(guesserUI);
         guesserUI = null;
         ShotThisMeeting = 0;
-        MeetingCount++;
 
         // 残り使用回数を表示するテキストを作成
         if (Player.IsDead()) return;
@@ -528,7 +528,7 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
             {
                 // スターを撃てない設定がONで、撃てないターンを制限する設定がONの場合、
                 // 指定されたターン数以降はスターを撃てるようにする
-                if (!CelebrityLimitedTurns || MeetingCount < CelebrityLimitedTurnsCount)
+                if (!CelebrityLimitedTurns || MeetingStartEvent.MeetingCount < CelebrityLimitedTurnsCount)
                     return false;
             }
 
@@ -546,7 +546,7 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
     }
     private bool CannotShootThisMeeting(ExPlayerControl player = null)
     {
-        if (cannotShootFirstTurn && MeetingCount <= 0)
+        if (cannotShootFirstTurn && MeetingStartEvent.MeetingCount <= 0)
             return true;
         if (cannotShootNoDead && !anyoneDied)
             return true;
@@ -556,7 +556,7 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
             if (!CelebrityLimitedTurns)
                 return true;
             // スターを撃てない設定がONで、撃てないターンを制限する設定がONの場合、指定されたターン数まではスターを撃てないようにする
-            else if (MeetingCount < CelebrityLimitedTurnsCount)
+            else if (MeetingStartEvent.MeetingCount < CelebrityLimitedTurnsCount)
                 return true;
         }
         return false;

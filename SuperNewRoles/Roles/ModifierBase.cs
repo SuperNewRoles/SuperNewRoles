@@ -15,6 +15,7 @@ internal abstract class ModifierBase<T> : BaseSingleton<T>, IModifierBase where 
 {
     protected int _optionidbase = -1;
 
+    public virtual bool SwapWithMoira => true;
     public abstract ModifierRoleId ModifierRole { get; }
     public string RoleName => ModifierRole.ToString();
     public virtual CustomOption[] Options => RoleOptionManager.TryGetModifierRoleOption(ModifierRole, out var role) ? role.Options : [];
@@ -49,6 +50,7 @@ internal abstract class ModifierBase<T> : BaseSingleton<T>, IModifierBase where 
 
 public interface IModifierBase : IRoleInformation
 {
+    public bool SwapWithMoira { get; }
     public ModifierRoleId ModifierRole { get; }
     /// <summary>
     /// 追加したいAbilityを[ typeof(HogeAbility), typeof(FugaAbility) ]の形でListとして用意する

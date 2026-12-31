@@ -12,6 +12,7 @@ namespace SuperNewRoles.Roles.Modifiers;
 
 class Lovers : ModifierBase<Lovers>
 {
+    public override bool SwapWithMoira => false;
     public override ModifierRoleId ModifierRole => ModifierRoleId.Lovers;
     public override Sprite RoleIcon => AssetManager.GetAsset<Sprite>("LoversRoleIcon.png");
 
