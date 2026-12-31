@@ -8,7 +8,6 @@ using System.Collections.Generic;
 using HarmonyLib;
 using SuperNewRoles.Events;
 using SuperNewRoles.Events.PCEvents;
-using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Patches;
 using SuperNewRoles.Roles;
 
@@ -593,24 +592,7 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
         // GuesserShotEventを発行
         Events.GuesserShotEvent.Invoke(killer, dyingTarget.Player, isMisFire || isSuicide);
 
-        if (MeetingHud.Instance)
-        {
-            foreach (PlayerVoteArea pva in MeetingHud.Instance.playerStates)
-            {
-                if (pva.PlayerId == dyingTarget.PlayerId)
-                {
-                    pva.SetDead(true);
-                    pva.Overlay.gameObject.SetActive(true);
-                }
-                pva.UnsetVote();
-            }
-            MeetingHud.Instance.ClearVote(PlayerControl.LocalPlayer.PlayerId, true);
-            MeetingTimerSyncPatch.OnGuesserVotesCleared(MeetingHud.Instance, GameSettingOptions.GuesserMinimumMeetingTime);
-            if (AmongUsClient.Instance.AmHost)
-            {
-                MeetingHud.Instance.CheckForEndVoting();
-            }
-        }
+        MeetingTimerSyncPatch.ResetVotesAfterShot(dyingTarget.PlayerId);
         if (FastDestroyableSingleton<HudManager>.Instance != null && killer != null)
         {
             if (PlayerControl.LocalPlayer == dyingTarget)

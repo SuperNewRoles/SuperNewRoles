@@ -155,11 +155,6 @@ public static partial class AssignRoles
                 Logger.Warning($"Found {disconnectedPlayers.Length} disconnected players during role assignment");
             }
 
-            // 能力生成時に設定値を取り込むため、開始時の遅延同期に依存せず、
-            // 最初の配役RPCより前に同じReliable経路で全役職の設定を送る。
-            if (AmongUsClient.Instance.AmHost)
-                CustomOptionManager.RpcSyncOptionsAll();
-
             CreateTickets();
             AssignedRoleIds.Clear(); // 役職アサイン前にクリア
 
@@ -739,12 +734,15 @@ public static partial class AssignRoles
     [CustomRPC]
     public static void RpcCustomSetLovers(ExPlayerControl playerA, ExPlayerControl playerB, byte loversIndex, bool setNameText)
     {
-        CustomSetLovers(playerA, playerB, loversIndex, setNameText);
+        CustomSetLovers(playerA, playerB, loversIndex, setNameText, initialAssignment: true);
     }
     public static LoversCouple CustomSetLovers(ExPlayerControl playerA, ExPlayerControl playerB, byte loversIndex, bool setNameText)
+        => CustomSetLovers(playerA, playerB, loversIndex, setNameText, initialAssignment: false);
+
+    private static LoversCouple CustomSetLovers(ExPlayerControl playerA, ExPlayerControl playerB, byte loversIndex, bool setNameText, bool initialAssignment)
     {
-        playerA.SetModifierRole(ModifierRoleId.Lovers);
-        playerB.SetModifierRole(ModifierRoleId.Lovers);
+        playerA.SetModifierRole(ModifierRoleId.Lovers, initialAssignment);
+        playerB.SetModifierRole(ModifierRoleId.Lovers, initialAssignment);
         LoversAbility loversAbilityA = playerA.GetAbility<LoversAbility>();
         LoversAbility loversAbilityB = playerB.GetAbility<LoversAbility>();
         LoversCouple loversCouple = new([loversAbilityA, loversAbilityB], loversIndex);

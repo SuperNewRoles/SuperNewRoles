@@ -70,6 +70,8 @@ public class ExPlayerControl
     private readonly HashSet<ulong> _issuedAbilityIds = new();
     internal int AbilityCount => _playerAbilities.Count;
     public TextMeshPro PlayerInfoText { get; set; }
+    // 通信妨害で変化するカウントを表示していない場合は null。
+    internal bool? TaskCountCommsActive { get; set; }
     public TextMeshPro MeetingInfoText { get; set; }
     public PlayerVoteArea VoteArea { get; set; }
     private FinalStatus? _finalStatus;
@@ -186,15 +188,16 @@ public class ExPlayerControl
         FastDestroyableSingleton<HudManager>.Instance.KillButton.SetCoolDown(Player.killTimer, maxTime);
     }
     public void SetModifierRole(ModifierRoleId modifierRoleId)
+        => SetModifierRole(modifierRoleId, initialAssignment: false);
+
+    internal void SetModifierRole(ModifierRoleId modifierRoleId, bool initialAssignment)
     {
         if (ModifierRole.HasFlag(modifierRoleId)) return;
         ModifierRoleId oldModifier = ModifierRole;
         if (AmOwner)
             SuperTrophyManager.DetachTrophy(Role);
         ModifierRole |= modifierRoleId;
-        if (ModifierRoleHistory.Count == 0 && oldModifier != ModifierRoleId.None)
-            ModifierRoleHistory.Add(oldModifier);
-        ModifierRoleHistory.Add(ModifierRole);
+        RecordModifierChange(ModifierRoleHistory, oldModifier, ModifierRole, initialAssignment);
         Logger.Info($"[Modifier] {PlayerId}:{Player?.name ?? "??"}({Role}) += {modifierRoleId}", "SNR.GameState");
         if (CustomRoleManager.TryGetModifierById(modifierRoleId, out var modifier))
         {
@@ -434,12 +437,25 @@ public class ExPlayerControl
         ModifierRoleId oldModifier = ModifierRole;
         ModifierRole &= ~modifierRoleId;
         ModifierRoleBases.RemoveAll(x => modifierRoleId.HasFlag(x.ModifierRole));
-        if (ModifierRole != oldModifier)
+        RecordModifierChange(ModifierRoleHistory, oldModifier, ModifierRole, initialAssignment: false);
+    }
+
+    internal static void RecordModifierChange(List<ModifierRoleId> history, ModifierRoleId previous,
+        ModifierRoleId current, bool initialAssignment)
+    {
+        if (previous == current) return;
+
+        // 初期配役は複数のRPCで届くため、最後に受け取った合成状態だけを残す。
+        if (initialAssignment && history.Count == 1)
         {
-            if (ModifierRoleHistory.Count == 0 && oldModifier != ModifierRoleId.None)
-                ModifierRoleHistory.Add(oldModifier);
-            ModifierRoleHistory.Add(ModifierRole);
+            history[0] = current;
+            return;
         }
+
+        // 初期配役なしから試合中に初めて付与された場合も「− → ♥」のように区別する。
+        if (!initialAssignment && history.Count == 0)
+            history.Add(previous);
+        history.Add(current);
     }
     public void ReverseTask(ExPlayerControl target)
     {
