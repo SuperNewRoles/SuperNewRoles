@@ -120,6 +120,8 @@ public static class CustomRPCManager
     /// </summary>
     [ThreadStatic]
     private static MethodBase? ReceivedRpcMethod;
+    [field: ThreadStatic]
+    internal static int? ReceivedOwnerId { get; private set; }
     private static volatile bool WovenRpcEnabled;
 
     internal static void ActivateWovenRpc() => WovenRpcEnabled = true;
@@ -453,6 +455,12 @@ public static class CustomRPCManager
         {
             switch (callId)
             {
+                // バニラは未知のIDを HandleRoleRpc に転送する。配役前のロビーでも
+                // 受信するSNR専用RPCは、readerを消費せず下のPostfixだけで処理する。
+                case SNRRpcId:
+                case SNRSyncVersionRpc:
+                case SNRNetworkTransformRpc:
+                    return false;
                 case (byte)RpcCalls.CheckSpore:
                     if (LevelImposterSupport.IsCustomMap)
                         return true;
@@ -540,6 +548,8 @@ public static class CustomRPCManager
                         if (SenderCheckedMethods.Contains(method) &&
                             (argsRecv.Length == 0 || argsRecv[0] is not ExPlayerControl sender || sender.Player != __instance))
                             return;
+                        var previousOwnerId = ReceivedOwnerId;
+                        ReceivedOwnerId = __instance.OwnerId;
                         ReceivedRpcMethod = method;
                         try
                         {
@@ -551,6 +561,7 @@ public static class CustomRPCManager
                             // Harmony prefix が実行されない経路や、元メソッドが例外を投げる経路でも
                             // 次のローカル RPC に受信状態を持ち越さない。
                             ReceivedRpcMethod = null;
+                            ReceivedOwnerId = previousOwnerId;
                         }
                     }
                     catch (Exception ex)

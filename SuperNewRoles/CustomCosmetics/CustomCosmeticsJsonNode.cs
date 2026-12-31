@@ -41,6 +41,15 @@ public sealed class CustomCosmeticsJsonNode
         }
     }
 
+    internal CustomCosmeticsJsonNode GetArray(string key)
+    {
+        var node = this[key];
+        return node?.value is List<object> ? node : null;
+    }
+
+    internal string GetNonBlankString(string key)
+        => this[key]?.value is string text && !string.IsNullOrWhiteSpace(text) ? text : null;
+
     public CustomCosmeticsJsonNode First
     {
         get

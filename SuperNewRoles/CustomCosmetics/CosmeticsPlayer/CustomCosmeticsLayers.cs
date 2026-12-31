@@ -30,9 +30,16 @@ public static class CustomCosmeticsLayers
     }
     public static CustomCosmeticsLayer ExistsOrInitialize(CosmeticsLayer cosmeticsLayer)
     {
-        if (!Exists(cosmeticsLayer, out var layer))
-            layer = Initialize(cosmeticsLayer);
-        return layer;
+        if (Exists(cosmeticsLayer, out var layer))
+            return layer;
+
+        // 緊急会議・死体通報の演出には装備の表示先を持たないモデルもあり、
+        // 本体はそのモデルにも通常と同じ衣装設定を呼ぶ。投票欄や通常のキル演出は対象外。
+        if (cosmeticsLayer != null && cosmeticsLayer.hat == null && cosmeticsLayer.visor == null
+            && cosmeticsLayer.GetComponentInParent(Il2CppType.Of<MeetingCalledAnimation>(), true) != null)
+            return null;
+
+        return Initialize(cosmeticsLayer);
     }
     public static CustomCosmeticsLayer Initialize(CosmeticsLayer cosmeticsLayer)
     {
@@ -76,13 +83,19 @@ public static class CustomCosmeticsLayers
         return (visorLayer1s.TryGetValue(visorLayer.GetInstanceID(), out var layer1) ? layer1 : null, visorLayer2s.TryGetValue(visorLayer.GetInstanceID(), out var layer2) ? layer2 : null);
     }
 
+    private static void RemoveLayer(int id)
+    {
+        if (layers.Remove(id, out var layer))
+            layer?.VoteClip?.Dispose();
+    }
+
     public static void Unregister(CosmeticsLayer cosmeticsLayer)
     {
         // Unity の破棄済みオブジェクトは == null だが参照は残る。OnDestroy から外せるように is null だけ見る。
         if (cosmeticsLayer is null)
             return;
 
-        layers.Remove(cosmeticsLayer.GetInstanceID());
+        RemoveLayer(cosmeticsLayer.GetInstanceID());
         TryRemoveVisorEntries(cosmeticsLayer);
     }
 
@@ -92,7 +105,7 @@ public static class CustomCosmeticsLayers
         if (cosmeticsLayer is null)
             return;
 
-        layers.Remove(cosmeticsLayer.GetInstanceID());
+        RemoveLayer(cosmeticsLayer.GetInstanceID());
         if (visorInstanceId != 0)
         {
             visorLayer1s.Remove(visorInstanceId);
@@ -176,7 +189,7 @@ public static class CustomCosmeticsLayers
         if (removeIds == null)
             return;
         foreach (var id in removeIds)
-            layers.Remove(id);
+            RemoveLayer(id);
     }
 
     private static void RemoveDestroyedVisorEntries(Dictionary<int, CustomVisorLayer> visorLayers)
@@ -233,6 +246,7 @@ public class CustomCosmeticsLayer
     private GameObject visorRoot;
     internal bool HasExileHats { get; private set; }
     internal bool HasAttachedVisors => visorRoot != null;
+    internal VoteAreaCosmeticsClip VoteClip;
     public CustomHatLayer hat1;
     public CustomHatLayer hat2;
     public CustomVisorLayer visor1;
@@ -339,11 +353,14 @@ public class CustomCosmeticsLayer
         cosmeticsLayer.transform.localPosition = new(0, 0, -0.0001f);
 
         var hat = cosmeticsLayer.hat;
-        visor1 = CreateVisorLayer(cosmeticsLayer, "visor1", -0.8f, 40);
-        hat1 = CreateHatLayer(cosmeticsLayer, hat, "hat1", new Vector3(0f, 0f, 0), new Vector3(0f, 0f, 0.7f), 30, 4);
+        // プレイヤーのハットはアニメーションで親のZが本体に同期する。
+        // Backをさらに奥に置くとデッキに隠れるため、前後関係はsortingOrderだけで決める。
+        bool isPlayer = cosmeticsLayer.transform.parent.GetComponent<PlayerControl>() != null;
+        visor1 = CreateVisorLayer(cosmeticsLayer, "visor1", -0.8f, 11);
+        hat1 = CreateHatLayer(cosmeticsLayer, hat, "hat1", isPlayer ? 0f : 0.7f, 10, 4);
         hat1.LayerNumber = 1;
-        visor2 = CreateVisorLayer(cosmeticsLayer, "visor2", -0.51f, 20);
-        hat2 = CreateHatLayer(cosmeticsLayer, hat, "hat2", new Vector3(0f, 0f, 0), new Vector3(0f, 0f, 0.6f), 10, 5);
+        visor2 = CreateVisorLayer(cosmeticsLayer, "visor2", -0.51f, 9);
+        hat2 = CreateHatLayer(cosmeticsLayer, hat, "hat2", isPlayer ? 0f : 0.6f, 8, 5);
         hat2.LayerNumber = 2;
 
         CustomCosmeticsLayers.visorLayer1s[cosmeticsLayer.visor.GetInstanceID()] = visor1;
@@ -386,7 +403,7 @@ public class CustomCosmeticsLayer
         // if (cosmeticsLayer.visor)
         return visorLayer;
     }
-    private CustomHatLayer CreateHatLayer(CosmeticsLayer baseLayer, HatParent hatParent, string hatName, Vector3 frontOffset, Vector3 backOffset, int sortingOrder, int sortingOrderBack)
+    private CustomHatLayer CreateHatLayer(CosmeticsLayer baseLayer, HatParent hatParent, string hatName, float backOffsetZ, int sortingOrder, int sortingOrderBack)
     {
         // 新しいCustomHatLayerの生成と共通設定の適用
         CustomHatLayer hatLayer = new GameObject(hatName).AddComponent<CustomHatLayer>();
@@ -415,7 +432,7 @@ public class CustomCosmeticsLayer
         // バックレイヤーの作成と設定
         hatLayer.BackLayer = new GameObject("back").AddComponent<SpriteRenderer>();
         hatLayer.BackLayer.transform.parent = hatLayer.transform;
-        hatLayer.BackLayer.transform.localPosition = backOffset;
+        hatLayer.BackLayer.transform.localPosition = new Vector3(0f, 0f, backOffsetZ);
         hatLayer.BackLayer.transform.localScale = Vector3.one;
         hatLayer.BackLayer.gameObject.layer = baseLayer.gameObject.layer;
         hatLayer.BackLayer.material = hatParent.BackLayer.material;
@@ -423,7 +440,7 @@ public class CustomCosmeticsLayer
         // フロントレイヤーの作成と設定
         hatLayer.FrontLayer = new GameObject("front").AddComponent<SpriteRenderer>();
         hatLayer.FrontLayer.transform.parent = hatLayer.transform;
-        hatLayer.FrontLayer.transform.localPosition = frontOffset;
+        hatLayer.FrontLayer.transform.localPosition = Vector3.zero;
         hatLayer.FrontLayer.transform.localScale = Vector3.one;
         hatLayer.FrontLayer.gameObject.layer = baseLayer.gameObject.layer;
         hatLayer.FrontLayer.material = hatParent.FrontLayer.material;

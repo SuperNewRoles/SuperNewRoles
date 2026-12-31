@@ -5,6 +5,7 @@ using SuperNewRoles.Events.PCEvents;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Roles.Ability;
 using SuperNewRoles.Roles.Ability.CustomButton;
+using SuperNewRoles.Roles.Impostor;
 using UnityEngine;
 
 namespace SuperNewRoles.Roles.Ghost;
@@ -60,9 +61,23 @@ public class MirageAbility : CustomButtonBase, IAbilityCount
         SubscribeWithAbility(DieEvent.Instance, OnPlayerDead);
     }
 
+    private static bool CanSpawnBody(PlayerControl player)
+        => player != null && player.Data != null && player.Data.Role != null;
+
+    private static PlayerControl GetCopySource(DeadBody body)
+    {
+        if (body == null || OrpheusMainAbility.IsManagedCorpseBody(body))
+            return null;
+        var player = ExPlayerControl.ById(body.ParentId)?.Player;
+        return CanSpawnBody(player) ? player : null;
+    }
+
     public override bool CheckIsAvailable()
     {
-        return GameObject.FindObjectsOfType<DeadBody>().Length > 0;
+        foreach (var body in GameObject.FindObjectsOfType<DeadBody>())
+            if (GetCopySource(body) != null)
+                return true;
+        return false;
     }
 
     public override bool CheckHasButton()
@@ -72,22 +87,19 @@ public class MirageAbility : CustomButtonBase, IAbilityCount
 
     public override void OnClick()
     {
-        HashSet<byte> deadPlayers = new();
-        foreach (var deadBody in GameObject.FindObjectsOfType<DeadBody>())
-            deadPlayers.Add(deadBody.ParentId);
-        List<ExPlayerControl> players = new();
-        foreach (var player in deadPlayers)
-        {
-            ExPlayerControl pl = ExPlayerControl.ById(player);
-            if (pl != null)
-                players.Add(pl);
-        }
-        if (players.Count == 0)
+        // 儀式死体を除外してから、通常死体が複数あるプレイヤーも1人分として抽選する。
+        var source = GameObject.FindObjectsOfType<DeadBody>()
+            .Select(GetCopySource)
+            .Where(player => player != null)
+            .DistinctBy(player => player.PlayerId)
+            .ToList()
+            .GetRandom();
+        if (source == null)
             return;
 
         if (LimitUse)
             this.UseAbilityCount();
-        RpcSpawnDeadbody(players.GetRandom(), ExPlayerControl.LocalPlayer.transform.position);
+        RpcSpawnDeadbody(source, ExPlayerControl.LocalPlayer.transform.position);
     }
 
     private void OnPlayerDead(DieEventData data)
@@ -100,6 +112,9 @@ public class MirageAbility : CustomButtonBase, IAbilityCount
     [CustomRPC]
     public void RpcSpawnDeadbody(PlayerControl player, Vector3 position)
     {
+        if (!CanSpawnBody(player))
+            return;
+
         DeadBody deadBody = GameObject.Instantiate<DeadBody>(GameManager.Instance.GetDeadBody(Player.Data.Role));
         deadBody.ParentId = player.PlayerId;
         foreach (var bodyRenderer in deadBody.bodyRenderers)

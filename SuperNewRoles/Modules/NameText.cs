@@ -51,10 +51,6 @@ public static class NameText
             }
         }
     }
-    private static bool GetRoleInfoVisibility(ExPlayerControl player, HideRoleOnGhostAbility localPlayerHrg)
-    {
-        return ExPlayerControl.LocalPlayer.CanSeeRoleOf(player);
-    }
     private static bool ShouldShowVanillaRole(ExPlayerControl player)
     {
         return player?.Data?.Role != null
@@ -132,11 +128,8 @@ public static class NameText
     public static void UpdateNameInfo(ExPlayerControl player)
         => RefreshNameInfo(player, GetCommsState() ?? false);
 
-    private static void RefreshNameInfo(ExPlayerControl player, bool commsActive, bool? playerVisible = null)
+    private static string GetTaskText(ExPlayerControl player, bool commsActive)
     {
-        if (player == null || player.Player == null)
-            return;
-        Initialize(player);
         string taskText = "";
         try
         {
@@ -158,25 +151,40 @@ public static class NameText
             }
         }
         catch { }
-        string roleName = GetRoleInfoText(player);
+        return taskText;
+    }
 
-        // 生存中は秘匿される役職/モディファイアを、相方などの他人向け表示でも漏らさない
-        var hideMyRoleAbilities = player.GetAbilities<HideMyRoleWhenAliveAbility>();
-        foreach (var hideMyRoleAbility in hideMyRoleAbilities)
-            hideMyRoleAbility.DisplayFalseRoleNameWhileAlive(player, ref roleName);
+    internal static string GetVisibleRoleName(ExPlayerControl player)
+    {
+        string roleName = GetRoleInfoText(player);
+        foreach (var hide in player.GetAbilities<HideMyRoleWhenAliveAbility>())
+            hide.DisplayFalseRoleNameWhileAlive(player, ref roleName);
+        return roleName;
+    }
+
+    private static void RefreshNameInfo(ExPlayerControl player, bool commsActive, bool? playerVisible = null)
+    {
+        if (player == null || player.Player == null)
+            return;
+        Initialize(player);
+        var viewer = ExPlayerControl.LocalPlayer;
+        string taskText = GetTaskText(player, commsActive);
+        string roleName = GetVisibleRoleName(player);
 
         // 幽霊役職の表示は役職可視性チェックに従う
-        var hrg = ExPlayerControl.LocalPlayer.GetAbility<HideRoleOnGhostAbility>();
-        bool isRoleVisible = GetRoleInfoVisibility(player, hrg);
-
-        if (player.GhostRole != GhostRoleId.None && player.GhostRoleBase != null && isRoleVisible)
+        var hrg = viewer.GetAbility<HideRoleOnGhostAbility>();
+        bool isRoleVisible = viewer.CanSeeRoleOf(player);
+        if (isRoleVisible && player.GhostRole != GhostRoleId.None && player.GhostRoleBase != null)
             roleName = $"{ModHelpers.CsWithTranslation(player.GhostRoleBase.RoleColor, player.GhostRole.ToString())} ({roleName}) ";
         if (player.ModifierRoleBases.Count > 0)
-            roleName += " ";
-        foreach (var modifier in player.ModifierRoleBases)
         {
-            if (hideMyRoleAbilities.Any(hideMyRoleAbility => hideMyRoleAbility.IsModifierHiddenWhileAlive(player, modifier.ModifierRole))) continue;
-            roleName = modifier.ModifierMark(player).Replace("{0}", roleName);
+            var hideMyRoleAbilities = player.GetAbilities<HideMyRoleWhenAliveAbility>();
+            roleName += " ";
+            foreach (var modifier in player.ModifierRoleBases)
+            {
+                if (hideMyRoleAbilities.Any(hide => hide.IsModifierHiddenWhileAlive(player, modifier.ModifierRole))) continue;
+                roleName = modifier.ModifierMark(player).Replace("{0}", roleName);
+            }
         }
         string playerInfoText = roleName + taskText;
         player.PlayerInfoText.text = playerInfoText;
@@ -260,11 +268,11 @@ public static class NameText
         foreach (var player in ExPlayerControl.ExPlayerControls)
         {
             bool playerVisible = player?.Player != null && player.Player.Visible;
-            if (commsState is bool commsActive && player?.TaskCountCommsActive is bool previous &&
-                previous != commsActive && player.Player != null)
+            if (player?.Player != null && commsState.HasValue && player.TaskCountCommsActive.HasValue &&
+                player.TaskCountCommsActive != commsState)
             {
                 // RefreshNameInfo 内で可視性の更新と通知も行う。
-                RefreshNameInfo(player, commsActive, playerVisible);
+                RefreshNameInfo(player, commsState ?? false, playerVisible);
                 continue;
             }
             UpdateVisible(player, hideRoleOnGhostAbility);

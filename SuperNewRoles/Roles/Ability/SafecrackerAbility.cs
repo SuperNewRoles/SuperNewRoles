@@ -85,6 +85,7 @@ public class SafecrackerAbility : AbilityBase
         _exiledGuardCount = 0;
 
         SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
+        SubscribeWithAbility(KillResultEvent.Instance, OnKillResult);
         SubscribeWithAbility(TaskCompleteEvent.Instance, OnTaskComplete);
         Player.AttachAbility(new CustomTaskAbility(
             isTaskTrigger: () => true,
@@ -155,12 +156,15 @@ public class SafecrackerAbility : AbilityBase
     // todo
     private void OnTryKill(TryKillEventData data)
     {
-        if (data.RefTarget != Player) return;
+        if (data.RefSuccess && data.RefTarget == Player && CanKillGuard())
+            data.Guard(AbilityId);
+    }
 
-        if (CanKillGuard())
+    private void OnKillResult(KillResultEventData data)
+    {
+        if (data.Target == Player && data.AppliesTo(AbilityId))
         {
-            data.RefSuccess = false;
-            _killGuardCount++;
+            if (_killGuardCount < MaxKillGuardCount) _killGuardCount++;
             if (data.Killer.AmOwner)
                 ExPlayerControl.LocalPlayer.ResetKillCooldown();
 

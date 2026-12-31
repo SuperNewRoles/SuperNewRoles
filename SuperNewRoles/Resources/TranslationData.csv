@@ -1,4 +1,6 @@
 # Key,日本語,English,SChinese,TChinese
+LobbyOptionSyncWaiting,設定が一致しないため開始を保留しています（{0}）,Start paused because settings differ ({0}),设置不一致，暂缓开始（{0}）,設定不一致，暫緩開始（{0}）
+LobbyOptionSyncWarning,設定の一致を確認できませんでした（{0}）,Could not verify settings ({0}),无法确认设置是否一致（{0}）,無法確認設定是否一致（{0}）
 creditsMain,Created by ykundesu,Created by ykundesu,由 ykundesu 制作,由 ykundesu 製作
 WelcomeNextSuperNewRoles,新しいSuperNewRolesへ、ようこそ！,Welcome to the new SuperNewRoles!,欢迎来到全新的 SuperNewRoles!,歡迎來到全新的 SuperNewRoles!
 Close,閉じる,Close,关闭,關閉
@@ -155,6 +157,7 @@ ReduceRoleAssignmentBias,役職選出の偏りを軽減する,Reduce Perceived R
 DisableTaskWin,タスク勝利を無効にする,Disable task victory,禁用任务胜利,禁用任務勝利
 DisableHijackTaskWin,第三陣営のタスク勝利横取りを無効にする,Disable hijack task victory by third party,禁用中立阵营抢夺任务胜利,禁用中立陣營搶奪任務勝利
 HideGhostRoles,死亡時に他クルーの役職を表示しない,Hide Crew Roles on Death,死亡时隐藏船员职业,死亡時隱藏船員職業
+HideGhostChatWhileRevivable,復活可能な間は霊界チャットを非表示にする,Hide ghost chat while revival is possible,可复活时隐藏幽灵聊天,可復活時隱藏幽靈聊天
 ShowGhostRolesToImpostor,インポスターにのみ表示する,Only visible to impostors,仅显示给伪装者,僅顯示給偽裝者
 HideRolesFromGhostRolePlayers,幽霊役職のプレイヤーに他プレイヤーの役職を表示しない,Hide other players' roles from players with ghost roles,对拥有幽灵职业的玩家隐藏其他玩家的职业,對擁有幽靈職業的玩家隱藏其他玩家的職業
 GhostVoteDisplay,死亡時の投票表示,Ghost vote display,鬼魂无视匿名投票,鬼魂無視匿名投票
@@ -165,7 +168,7 @@ ChangeReportDistance,レポート距離を変更する,Change report distance,�
 ReportDistanceOption,レポート距離,Report distance,报告距离,報告距離
 IsLimitEmergencyMeeting,緊急会議を使用できる回数を制限する,Limit emergency meeting uses,限制紧急会议召开次数,限制緊急會議召集次數
 EmergencyMeetingLimitCount,緊急会議 全体使用可能回数,Emergency meeting total uses,全体紧急会议最大召开次数,緊急會議總使用次數
-GuesserMinimumMeetingTime,推殺時の最低保障会議時間,Minimum meeting time after a Guesser shot,猜杀后的最低会议剩余时间,猜殺後的最低會議剩餘時間
+GuesserMinimumMeetingTime,ゲッサーの推殺・ミーティングシェリフの射撃後の最低保証会議時間,Minimum meeting time after a Guesser or Meeting Sheriff shot,赌怪猜杀或会议警长开枪后的最低会议剩余时间,賭怪猜殺或會議警長開槍後的最低會議剩餘時間
 UnlimitedEmergencyMeetings,緊急会議ボタンを無制限にする,Allow unlimited emergency meeting button uses,允许无限使用紧急会议按钮,允許無限使用緊急會議按鈕
 MeetingStatusPersonalEmergencyCount,クルー {0} が持つ 緊急会議残り {1} 回,Crewmember {0} has {1} emergency meetings left,玩家 {0} 剩余 {1} 次紧急会议,船員 {0} 剩餘 {1} 次緊急會議
 MeetingStatusAllEmergencyCount,クルー全体が持つ 緊急会議残り {0} 回,All crewmembers have {0} emergency meetings left,全体玩家剩余 {0} 次紧急会议,全體船員剩餘 {0} 次緊急會議
@@ -639,6 +642,25 @@ NiceNekomata,ナイス猫又,Nice Nekomata,正义的倭猫,正義的倭貓
 EvilNekomata,イビル猫又,Evil Nekomata,邪恶的倭猫,邪惡的倭貓
 Taskmaster,タスクマスター,Taskmaster,任务大师,任務大師
 Tasker,タスカー,Tasker,特务,特務
+Collator,臨床検査技師,Collator,临床检验技师,臨床檢驗技師
+CollatorIntro1,科学は真実を証明する,Science proves the truth,科学证明真相,科學證明真相
+Collator.Description,タスク中に「採取」で他のプレイヤーのサンプルを集めます。\n会議中に投票欄の照合ボタンまたは試験管から異なる2人を選ぶと、照合時点で同陣営かどうかが自分だけのチャットに表示されます。\n照合するたびに2人のサンプルを1本ずつ消費します。死亡者や切断者のサンプルも照合できます。,Use Sample during tasks to collect samples from other players.\nDuring a meeting select two different players using their comparison buttons or test tubes. Only you see whether they are on the same team in chat.\nEach comparison uses one sample from each player. Samples from dead or disconnected players still work.,在任务阶段使用「采样」收集其他玩家的样本。\n会议中通过投票栏的比对按钮或试管选择两名不同的玩家。聊天中仅你可见他们当前是否属于同一阵营。\n每次比对各消耗一份样本。死亡或断线玩家的样本仍可使用。,在任務階段使用「採樣」收集其他玩家的樣本。\n會議中透過投票欄的比對按鈕或試管選擇兩名不同的玩家。聊天中僅你可見他們目前是否屬於同一陣營。\n每次比對各消耗一份樣本。死亡或斷線玩家的樣本仍可使用。
+CollatorSampling,採取,Sample,采样,採樣
+CollatorCooldown,採取クールタイム,Sampling cooldown,采样冷却时间,採樣冷卻時間
+CollatorTotalChecks,照合可能回数,Comparisons per game,每局可比对次数,每局可比對次數
+CollatorCapacity,試験管数,Number of test tubes,试管数量,試管數量
+CollatorKeepSamples,召集時サンプルを保持,Keep samples after meetings,会议后保留样本,會議後保留樣本
+CollatorChecks,1会議あたりの照合数,Comparisons per meeting,每次会议的比对次数,每次會議的比對次數
+CollatorMadTeam,マッドメイトの判定,Classify Madmates as,叛徒的判定,叛徒的判定
+CollatorStrict,第三陣営の厳密な区別,Distinguish neutral teams,严格区分第三方阵营,嚴格區分第三方陣營
+CollatorFriendTeam,ジャッカルフレンズの判定,Classify Jackal Friends as,狈的判定,狽的判定
+CollatorTeam.Crewmate,クルーメイト,Crewmate,船员,船員
+CollatorTeam.Impostor,インポスター,Impostor,伪装者,偽裝者
+CollatorTeam.Jackal,ジャッカル,Jackal,豺狼,豺狼
+CollatorRemaining,照合可能回数：{0}回(残り：{1}回),Checks: {0} (Remaining: {1}),可比对次数：{0}次(剩余：{1}次),可比對次數：{0}次(剩餘：{1}次)
+CollatorResult,照合結果\n{0}と{1}は{2}でした,Comparison result\n{0} and {1} were on {2}.,比对结果\n{0}和{1}属于{2},比對結果\n{0}和{1}屬於{2}
+CollatorSame,<color=#55DD77>同陣営</color>,<color=#55DD77>the same team</color>,<color=#55DD77>同一阵营</color>,<color=#55DD77>同一陣營</color>
+CollatorDifferent,<color=#FF5555>別陣営</color>,<color=#FF5555>different teams</color>,<color=#FF5555>不同阵营</color>,<color=#FF5555>不同陣營</color>
 ToiletFan,トイレファン,ToiletFan,厕所管理员,廁所管理員
 JumboModifier,ジャンボ,Jumbo,巨汉,巨漢
 VentTrapper,ベントトラッパー,Vent Trapper,管道工,管道工
@@ -696,6 +718,15 @@ Shielder,シールダー,Shielder,护盾者,護盾者
 Moving,ムービング,Moving,移动者,移動者
 EvilMoving,イビルムービング,Evil Moving,邪恶的移动者,邪惡移動者
 HauntedWolf,狼憑き,HauntedWolf,隐狼,狼憑
+Telepath,テレパス,Telepath,心灵感应者,心靈感應者
+Telepath.Description,タスクターンに発動する能力を有するインポスター専用モディファイアです。\n相方の情報を知ることが出来ます。\nどの情報を知ることが出来るかは、設定によって異なります。,An Impostor-only modifier active during the task phase.\nLearn about your fellow Impostors.\nThe settings determine what information you receive.,仅限内鬼的附加身份。在任务阶段生效。\n可以得知队友的信息。\n可获得的信息取决于设置。,僅限內鬼的附加身分。在任務階段生效。\n可以得知隊友的資訊。\n可獲得的資訊取決於設定。
+TelepathIntro1,そしてあなた達はつながっている,And you are all connected,你们的心灵彼此相连,你們的心靈彼此相連
+TelepathKnowRole,相方の役職がわかる,See partners' roles,可查看队友的身份,可查看隊友的身分
+TelepathMeetings,わかるまでに必要なターン数,Meetings required to reveal roles,查看身份所需的会议次数,查看身分所需的會議次數
+TelepathKnowModifiers,相方のモディファイアもわかる,Also see partners' modifiers,同时显示队友的附加身份,同時顯示隊友的附加身分
+TelepathKnowPosition,相方の位置がわかる,Track partners' positions,可追踪队友的位置,可追蹤隊友的位置
+TelepathArrowInterval,矢印の更新間隔,Arrow update interval,箭头更新间隔,箭頭更新間隔
+TelepathKnowKill,相方のキルタイミングがわかる,Flash when a partner kills,队友击杀时闪屏,隊友擊殺時閃屏
 ModifierHauntedWolf,モディファイア狼憑き,Modifier Haunted Wolf,附加隐狼,附加狼憑
 Magaziner,マガジナー,Magaziner,弹匣师,彈匣師
 Banshee,バンシー,Banshee,报丧女妖,報喪女妖
@@ -798,7 +829,7 @@ God.Description,キル能力を有さない独自の勝利条件を持つ第三�
 Owl.Description,キル能力を有する第三陣営です。\n自陣営以外のキルができる陣営が全滅した上で、自陣営とクルーが同数以下になれば勝利します。\nベントに「巣作り」をすることで各種能力を使用できるようになります。\n死体をひきずって運ぶことができ、その死体を巣にしたベントに運べば隠すことができます。\nまた、停電中に視界が広くなります。,A third-faction role with a kill ability.\nIt wins if all factions capable of killing outside its own are eliminated and its faction and the Crewmates are equal in number or fewer.\nBy “nesting” in a vent，it gains various abilities.\nIt can drag bodies and hide them by placing them in a vent it has nested in.\nAlso，its vision expands during blackouts.,这是一个拥有击杀能力的第三阵营角色。\n当所有能够击杀的其他阵营被消灭，并且其阵营与船员人数相等或更少时，即可获胜。\n通过在通风口中“筑巢”，它可使用各种能力。\n它可以拖动尸体并将其隐藏在自己筑巢的通风口中。\n此外，它在停电期间视野会扩大。,這是一個具有擊殺能力的第三陣營角色。\n當其他能夠擊殺的陣營被消滅，且其陣營與船員數量相等或更少時，即獲勝。\n通過在通風口中「築巢」，它可使用各種能力。\n它可以拖動屍體並將其隱藏在自己築巢的通風口中。\n此外，它在停電期間視野會擴大。
 SchrodingersCat.Description,最初は陣営未所属です。対応する陣営のプレイヤーにキルされるとその場で生き残り、相手の陣営に所属します。\n所属陣営が勝利すれば生死を問わず勝利し、未所属のまま決着すると敗北します。\n設定により観測後にキル能力を得ます。猫のタスクは勝利に必要なタスク数に含まれません。,You start without a faction. When killed by a player from a supported faction，you survive and join that faction.\nYou win with your faction whether alive or dead. You lose if the game ends while you are unaffiliated.\nSettings can grant a kill ability after observation. Your tasks do not count toward a task victory.,开局时没有阵营。被符合条件的玩家击杀时会留在原地并加入对方阵营。\n无论生死均与所属阵营共同获胜。游戏结束时仍无阵营则判负。\n可按设置在观测后获得击杀能力。猫的任务不计入任务胜利。,開局時沒有陣營。被符合條件的玩家擊殺時會留在原地並加入對方陣營。\n無論生死均與所屬陣營共同獲勝。遊戲結束時仍無陣營則判負。\n可依設定在觀測後獲得擊殺能力。貓的任務不計入任務勝利。
 Truelover.Description,キル能力を有さない独自の勝利条件を持つ第三陣営です。\n「一目惚れ」ボタンを押すと、対象のプレイヤーとラバーズになります。\n勝利条件や能力はラバーズと同じになります。,A third-faction role without a kill ability that has its own win condition.\nBy pressing the “Love at First Sight” button，you become Lovers with a target player.\nYour win conditions and abilities match those of Lovers.,这是一个没有击杀能力、拥有独特胜利条件的第三阵营角色。\n按下“一见钟情”按钮后，会与你选择的玩家成为恋人。\n你的胜利条件和能力与恋人相同。,這是一個沒有擊殺能力且具備獨特勝利條件的第三陣營角色。\n按下「一見鍾情」按鈕後，會與你選擇的玩家成為戀人。\n你的勝利條件和能力與戀人相同。
-Cupid.Description,キル能力を有さない独自の勝利条件を持つ第三陣営です。\n「恋の矢」ボタンを二人のプレイヤーに向かって押すと、その二人をラバーズにします。\n作成したラバーズが勝利すると共に勝利します。\nなお、勝利に自身の生存は必要ありません。,A third-faction role without a kill ability that has a unique win condition.\nBy pressing the “Arrow of Love” button toward two players，you make them Lovers.\nWhen those Lovers win，you also win alongside them.\nNote that your survival is not required for victory.,这是一个没有击杀能力、拥有独特胜利条件的第三阵营角色。\n按下“爱之箭”按钮指向两名玩家，即会使他们成为恋人。\n当那对恋人获胜时，你也会随之获胜。\n注意，你的存活并非胜利的必要条件。,這是一個沒有擊殺能力且具備獨特勝利條件的第三陣營角色。\n按下「愛之箭」按鈕指向兩名玩家，即會使他們成為戀人。\n當那對戀人獲勝時，你也會隨之獲勝。\n注意，你的存活並非勝利的必要條件。
+Cupid.Description,キル能力を有さない独自の勝利条件を持つ第三陣営です。\n「恋の矢」ボタンを二人のプレイヤーに向かって押すと、その二人をラバーズにします。\n自分が結んだラバーズの二人がともに生存し、二人とも勝利した場合のみ追加勝利します。\nなお、勝利に自身の生存は必要ありません。,A third-faction role without a kill ability that has a unique win condition.\nBy pressing the “Arrow of Love” button toward two players，you make them Lovers.\nYou also win only if both Lovers you paired survive and win.\nNote that your survival is not required for victory.,这是一个没有击杀能力、拥有独特胜利条件的第三阵营角色。\n按下“爱之箭”按钮指向两名玩家，即会使他们成为恋人。\n只有当你配对的两名恋人都存活且都获胜时，你才能一同获胜。\n注意，你的存活并非胜利的必要条件。,這是一個沒有擊殺能力且具備獨特勝利條件的第三陣營角色。\n按下「愛之箭」按鈕指向兩名玩家，即會使他們成為戀人。\n只有當你配對的兩名戀人都存活且都獲勝時，你才能一同獲勝。\n注意，你的存活並非勝利的必要條件。
 Safecracker.Description,キル能力を有さない第三陣営です。\nタスクが全てエアシップの金庫解錠タスクになります。\nタスクを全て完了すると、その時点で単独勝利します。,A third faction without any kill ability.\nAll tasks are Airship vault unlocking tasks.\nIf you complete all tasks， you win solo at that point.,一个没有任何击杀能力的第三阵营。\n所有任务都是Airship的金库解锁任务。\n完成所有任务后，你将在那时获得单独胜利。,一個沒有任何擊殺能力的第三陣營。\n所有任務都是Airship的金庫解鎖任務。\n完成所有任務後，你將在那時獲得單獨勝利。
 OrientalShaman.Description,キル能力を有さない独自の勝利条件を持つ第三陣営です。\nキル能力を持つプレイヤーが誰かわかります。\nゲーム終了まで生存していると、一部役職の特殊勝利を除き、その勝利を横取りして勝利することができます。\nベントを使用する際、使用モーション及び開閉モーションがありません。\nその代わり、滞在時間に制限があります。\nまた、設定次第では「式神」という仲間を作ることができます。\n式神と相互に位置がわかります。\nまた、この役職は生存者の人数にカウントされません。,You are a Neutral with no kill ability and a unique win condition.\nYou can see which players have a kill ability.\nSurvive until the end of the game to steal the win，except when certain roles achieve a special victory.\nWhen you enter or exit a vent，neither you nor the vent will play an animation.\nHowever，you can only stay in a vent for a limited time.\nDepending on the settings，you can recruit an ally called a Servant.\nYou and your Servant can track each other.\nYou do not count toward the number of living players.,这是一个没有击杀能力、拥有独特胜利条件的第三阵营职业。\n你可以看出哪些玩家拥有击杀能力。\n存活至游戏结束即可夺取胜利，但部分职业的特殊胜利除外。\n进出通风管道时，不会播放进出动画和管道盖的开合动画。\n但你在管道内的停留时间有限。\n根据设置，你还可以创建一名叫作「式神」的同伴。\n你和式神可以互相看到对方的位置。\n你不计入存活玩家人数。,沒有擊殺能力的第三陣營職業，擁有獨特的勝利條件。\n你可以看出哪些玩家具備擊殺能力。\n存活至遊戲結束即可奪取勝利，但部分職業的特殊勝利除外。\n進出通風管時，不會播放進出動畫及通風口蓋的開合動畫。\n但你在通風管內的停留時間有限。\n依照設定，你還可以建立一名叫做「式神」的夥伴。\n你和式神可以互相看到對方的位置。\n你不計入存活玩家人數。
 ShermansServant.Description,陰陽師陣営に属する第三陣営です。\n陰陽師が勝利すると共に勝利します。\n「変身」ボタンを押すと陰陽師の姿に変身します。\n「自決」ボタンを押すと自決します。\n死体の位置がわかります。\nこの役職は陰陽師に課せられた制限を受けません。\nこの役職はクルーメイトとして判定されます。\n陰陽師が死亡、または役職が代わるとその時点で死亡します。\n陰陽師と相互に位置がわかります。,A third faction aligned with the Onmyoji faction.\nYou win together when the Onmyoji wins.\nPress the "Transform" button to transform into the Onmyoji's form.\nPress the "Self-Destruct" button to commit self-destruction.\nYou can see the location of corpses.\nThis role is not subject to the restrictions imposed on the Onmyoji.\nThis role is considered a Crewmate.\nIf the Onmyoji dies or the role changes，you die at that moment.\nYou and the Onmyoji can see each other's locations.,一个属于阴阳师阵营的第三阵营。\n当阴阳师获胜时，你也一起获胜。\n按下「变身」按钮会变身为阴阳师的外形。\n按下「自决」按钮会自杀。\n你可以看到尸体的位置。\n该角色不受阴阳师所受限制的影响。\n该角色被判定为船员。\n当阴阳师死亡，或角色发生更换时，你会在那一刻死亡。\n你与你的阴阳师可以互相看到位置。,一個屬於陰陽師陣營的第三陣營。\n當陰陽師獲勝時，你也一起獲勝。\n按下「變身」按鈕會變身為陰陽師的外形。\n按下「自決」按鈕會自殺。\n你可以看到屍體的位置。\n該角色不受陰陽師所受限制的影響。\n該角色被判定為船員。\n當陰陽師死亡，或角色發生更換時，你會在那一刻死亡。\n你與你的陰陽師可以互相看到位置。
@@ -1904,7 +1935,6 @@ Corridor,通路,Corridor,通道,通道
 Unknown,不明,Unknown,未知,未知
 
 # NiceRedRidingHood
-NiceRedRidingHoodHideGhostChat,復活可能な間は霊界チャットを非表示にする,Hide ghost chat while revival is possible,可复活时隐藏幽灵聊天,可復活時隱藏幽靈聊天
 NiceRedRidingHoodCount,最大生き返り回数,Maximum number of revives,小红帽最大可复活次数,小紅帽最大可復活次數
 NiceRedRidingHoodIsKillerDeathRevive,キル者がタスクターンに死亡した場合でも復活する,Resurrects even if the killers die in the task turn,若凶手在行动阶段死亡小红帽依然可以复活,若凶手在行動階段死亡小紅帽依然可以復活
 
