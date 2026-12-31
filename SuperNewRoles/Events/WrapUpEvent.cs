@@ -24,11 +24,20 @@ public class WrapUpEvent : EventTargetBase<WrapUpEvent, WrapUpEventData>
 {
     public static void Invoke(NetworkedPlayerInfo exiled)
     {
-        MeetingStartEvent.CompletedCount = MeetingStartEvent.MeetingCount + 1;
-        PostMeetingSpawnTracker.AwaitLocalSpawn();
-        MoiraMeetingAbility.ApplyWrapUp(exiled);
-        var data = new WrapUpEventData(exiled);
-        Instance.Awake(data);
+        // 交換・復活・天秤の追加追放が完了する前の人数で勝敗を判定しない。
+        CheckGameEndPatch.CouldCheckEndGame = false;
+        try
+        {
+            MeetingStartEvent.CompletedCount = MeetingStartEvent.MeetingCount + 1;
+            PostMeetingSpawnTracker.AwaitLocalSpawn();
+            MoiraMeetingAbility.ApplyWrapUp(exiled);
+            Instance.Awake(new WrapUpEventData(exiled));
+        }
+        finally
+        {
+            new LateTask(() => CheckGameEndPatch.CouldCheckEndGame = true,
+                0.5f, "WrapUpEnableCouldCheckEndGame");
+        }
     }
 }
 
@@ -96,11 +105,6 @@ public static class WrapUpPatch
     {
         if (BalancerAbility.IsAdditionalExileController(__instance)) return;
         WrapUpEvent.Invoke(__instance.initData.networkedPlayer);
-        CheckGameEndPatch.CouldCheckEndGame = false;
-        new LateTask(() =>
-        {
-            CheckGameEndPatch.CouldCheckEndGame = true;
-        }, 0.5f, "WrapUpEnableCouldCheckEndGame");
     }
 }
 
@@ -129,10 +133,5 @@ public static class AirshipWrapUpPatch
 
         Logger.Info("AirshipWrapUpPatch 開始");
         WrapUpEvent.Invoke(airshipExileController.initData.networkedPlayer);
-        CheckGameEndPatch.CouldCheckEndGame = false;
-        new LateTask(() =>
-        {
-            CheckGameEndPatch.CouldCheckEndGame = true;
-        }, 0.5f, "AirshipWrapUpEnableCouldCheckEndGame");
     }
 }

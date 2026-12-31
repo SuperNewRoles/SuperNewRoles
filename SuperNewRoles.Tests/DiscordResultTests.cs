@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
@@ -33,6 +34,55 @@ public class DiscordResultTests
     {
         Assert.Equal("★A B", DiscordResultWebhook.PlayerName("☆A\r\nB"));
         Assert.Equal("?", DiscordResultWebhook.PlayerName("<color=red></color>"));
+    }
+
+    [Fact]
+    public void InitialModifiersAreOneStateBeforeInGameChanges()
+    {
+        const ModifierRoleId guesser = ModifierRoleId.ModifierGuesser;
+        const ModifierRoleId pair = guesser | ModifierRoleId.Lovers;
+        static string Symbol(ModifierRoleId id) => id == ModifierRoleId.Lovers ? "♥" : "⊕";
+        List<ModifierRoleId> history = new();
+        ExPlayerControl.RecordModifierChange(history, ModifierRoleId.None, guesser, true);
+        ExPlayerControl.RecordModifierChange(history, guesser, pair, true);
+        Assert.Equal(pair, Assert.Single(history));
+        Assert.Equal("⊕♥", DiscordResultWebhook.ModifierHistory(history, pair, Symbol));
+
+        ExPlayerControl.RecordModifierChange(history, pair, guesser, false);
+        ExPlayerControl.RecordModifierChange(history, guesser, pair, false);
+        Assert.Equal("(⊕♥ → ⊕ → ⊕♥)", DiscordResultWebhook.ModifierHistory(history, pair, Symbol));
+    }
+
+    [Fact]
+    public void InitialNonLoversModifiersStayTogetherWhenCupidAddsLovers()
+    {
+        const ModifierRoleId hawk = ModifierRoleId.ModifierHawk;
+        const ModifierRoleId initial = hawk | ModifierRoleId.ModifierGuesser;
+        const ModifierRoleId current = initial | ModifierRoleId.Lovers;
+        List<ModifierRoleId> history = new();
+        ExPlayerControl.RecordModifierChange(history, ModifierRoleId.None, hawk, true);
+        ExPlayerControl.RecordModifierChange(history, hawk, initial, true);
+        ExPlayerControl.RecordModifierChange(history, initial, current, false);
+        Assert.Equal(new[] { initial, current }, history);
+        Assert.Equal("(⊕Φ → ⊕♥Φ)", DiscordResultWebhook.ModifierHistory(history, current, id => id switch
+        {
+            ModifierRoleId.ModifierGuesser => "⊕",
+            ModifierRoleId.Lovers => "♥",
+            ModifierRoleId.ModifierHawk => "Φ",
+            _ => "?"
+        }));
+    }
+
+    [Fact]
+    public void FirstInGameModifierIsDistinctFromAnInitialModifier()
+    {
+        const ModifierRoleId lovers = ModifierRoleId.Lovers;
+        List<ModifierRoleId> history = new();
+        ExPlayerControl.RecordModifierChange(history, ModifierRoleId.None, lovers, false);
+        ExPlayerControl.RecordModifierChange(history, lovers, lovers, false);
+        Assert.Equal("(− → ♥)", DiscordResultWebhook.ModifierHistory(history, lovers, _ => "♥"));
+        ExPlayerControl.RecordModifierChange(history, lovers, ModifierRoleId.None, false);
+        Assert.Equal("(− → ♥ → −)", DiscordResultWebhook.ModifierHistory(history, ModifierRoleId.None, _ => "♥"));
     }
 
     [Fact]
