@@ -40,6 +40,8 @@ class Revenant : GhostRoleBase<Revenant>
 public record RevenantAbilityData(int RequiredTasks, int HauntDuration, float HauntVision, bool CannotReportWhileHaunted);
 class RevenantAbility : TargetCustomButtonBase
 {
+    internal ExPlayerControl.AmnesiacRoleState OriginalInheritance { get; set; }
+
     public RevenantAbilityData Data { get; }
     private List<(ExPlayerControl player, Arrow arrow)> Arrows { get; } = [];
 

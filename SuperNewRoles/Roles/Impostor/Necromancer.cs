@@ -78,19 +78,51 @@ public class NecromancerCurseButtonAbility : TargetCustomButtonBase, IAbilityCou
 
     public override void OnClick()
     {
+        var target = Target;
+        if (!HasCount || !CanAssign(target)) return;
+        var (tasks, completed) = CaptureTasks(target);
         this.UseAbilityCount();
-        RpcAssignRevenant(Target);
+        RpcAssignRevenantWithTasks(target, tasks, completed);
+    }
+
+    private static bool CanAssign(ExPlayerControl player) =>
+        player?.Player != null && player.Data?.Role != null && player.Data.IsDead &&
+        !player.Data.Disconnected && player.GhostRole != GhostRoleId.Revenant;
+
+    private static (List<byte> Tasks, List<uint> Completed) CaptureTasks(ExPlayerControl player)
+    {
+        var tasks = new List<byte>();
+        var completed = new List<uint>();
+        // ゲストの Data.Tasks は TypeId が全て 0 の場合がある。通常の忘却者と同じ実タスクを参照する。
+        foreach (var task in player.Player.myTasks)
+        {
+            if (task == null || task.TryCast<NormalPlayerTask>() == null) continue;
+            // SetTasks は配列の添字を新しいタスク ID にする。
+            if (task.IsComplete) completed.Add((uint)tasks.Count);
+            tasks.Add((byte)task.Index);
+        }
+        return (tasks, completed);
     }
 
     [CustomRPC]
-    public static void RpcAssignRevenant(ExPlayerControl player)
+    private void RpcAssignRevenantWithTasks(ExPlayerControl player, List<byte> tasks, List<uint> completed)
     {
+        if (!CanAssign(player)) return;
+        AssignRevenant(player, tasks, completed);
+    }
+
+    private static void AssignRevenant(ExPlayerControl player, List<byte> tasks, List<uint> completed)
+    {
+        // 通常役職の解除とレヴェナント用タスクの再配布より前に記録する。
+        var original = new ExPlayerControl.AmnesiacRoleState(player, tasks, completed);
         RevenantAbility.ClearHauntedStatus(player);
 
         if (player.AmOwner) CloseMinigameForRevenant();
         bool isImpostorTeam = player.IsImpostor();
         player.SetRole(isImpostorTeam ? RoleId.Impostor : RoleId.Crewmate);
         player.SetGhostRole(GhostRoleId.Revenant);
+        if (player.TryGetAbility<RevenantAbility>(out var revenant))
+            revenant.OriginalInheritance = original;
         RoleManager.Instance.SetRole(player, isImpostorTeam ? RoleTypes.ImpostorGhost : RoleTypes.CrewmateGhost);
         NameText.UpdateNameInfo(player);
     }

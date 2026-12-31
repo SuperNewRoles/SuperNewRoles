@@ -700,14 +700,77 @@ public class ExPlayerControl
         }
         return false;
     }
-    // 切断後は PlayerControl にアクセスできないため、交換可能な役職状態だけを退避する。
-    internal sealed class MoiraRoleState
+    // SetRole で能力やカスタムタスクを作り直さず、元の親能力とタスク進捗を引き継ぐ。
+    private sealed class RoleTransferState
     {
         private readonly RoleId role;
         private readonly IRoleBase savedRoleBase;
+        private readonly List<AbilityBase> parents;
+        private readonly byte[] tasks;
+        private readonly uint[] completed;
+
+        internal RoleTransferState(ExPlayerControl source, byte[] tasks, uint[] completed, out List<AbilityBase> abilities)
+        {
+            role = source.Role;
+            savedRoleBase = source.roleBase;
+            CollectRoleAbilitiesForSwap(source, out parents, out abilities);
+            this.tasks = tasks;
+            this.completed = completed;
+        }
+
+        internal void RestoreRole(ExPlayerControl player, Action<ExPlayerControl> beforeAttach = null,
+            Action<ExPlayerControl> afterAttach = null)
+        {
+            bool changeTrophies = player.AmOwner && player.Role != role;
+            if (changeTrophies) SuperTrophyManager.DetachTrophy(player.Role);
+            AddRoleHistory(player.RoleHistory, player.Role, role);
+            player.Role = role;
+            player.roleBase = savedRoleBase;
+            beforeAttach?.Invoke(player);
+            ReattachRoleParentsForSwap(parents, player);
+            afterAttach?.Invoke(player);
+            if (changeTrophies) SuperTrophyManager.RegisterTrophy(role);
+        }
+
+        internal void RestoreTasks(ExPlayerControl player)
+        {
+            player.Data.SetTasks(tasks);
+            foreach (uint id in completed) player.Player.CompleteTask(id);
+        }
+    }
+
+    internal sealed class AmnesiacRoleState
+    {
+        private readonly RoleTransferState state;
+        private readonly RoleTypes vanillaRole;
+        private bool inherited;
+
+        internal AmnesiacRoleState(ExPlayerControl source, List<byte> tasks, List<uint> completed)
+        {
+            vanillaRole = MoiraMeetingAbility.GetAliveRole(source);
+            state = new(source, tasks.ToArray(), completed.ToArray(), out _);
+        }
+
+        internal void Apply(ExPlayerControl player)
+        {
+            if (inherited || player.Role != RoleId.Amnesiac || player.IsDead()) return;
+            inherited = true;
+            player.DetachOldRole(player.Role);
+            state.RestoreRole(player);
+            if (player.Data.Role.Role != vanillaRole)
+                RoleManager.Instance.SetRole(player.Player, vanillaRole);
+            player.Data.RoleWhenAlive = new Il2CppSystem.Nullable<RoleTypes>(vanillaRole);
+            state.RestoreTasks(player);
+            NameText.UpdateNameInfo(player);
+        }
+    }
+
+    // 切断後は PlayerControl にアクセスできないため、交換可能な役職状態だけを退避する。
+    internal sealed class MoiraRoleState
+    {
+        private readonly RoleTransferState state;
         internal readonly MoiraMeetingAbility.SwapRoleState SwapState;
         internal readonly int CapturedMeeting = MeetingStartEvent.MeetingCount;
-        private readonly List<AbilityBase> parents;
         private readonly List<AbilityBase> abilities;
         internal IEnumerable<PromoteOnParentDeathAbility> PromotionAbilities => abilities.OfType<PromoteOnParentDeathAbility>();
         private readonly AbilityParentRole[] promotionOwners;
@@ -715,20 +778,15 @@ public class ExPlayerControl
         private readonly ShermansServantAbility servant;
         private readonly VampireAbility vampire;
         private readonly VampireDependentAbility dependent;
-        private readonly byte[] tasks;
-        private readonly uint[] completed;
 
         internal MoiraRoleState(ExPlayerControl player, MoiraMeetingAbility.SwapRoleState? swapState = null)
         {
-            role = player.Role;
-            savedRoleBase = player.roleBase;
             SwapState = swapState ?? new MoiraMeetingAbility.SwapRoleState(player);
             var normalTasks = player.Player.myTasks.Where(task => task.TryCast<NormalPlayerTask>() != null).ToArray();
-            tasks = normalTasks.Select(task => (byte)task.Index).ToArray();
-            completed = normalTasks.Where(task => task.IsComplete).Select(task => (uint)task.Id).ToArray();
-            CollectRoleAbilitiesForSwap(player, out parents, out abilities);
+            state = new(player, normalTasks.Select(task => (byte)task.Index).ToArray(),
+                normalTasks.Where(task => task.IsComplete).Select(task => (uint)task.Id).ToArray(), out abilities);
             promotionOwners = GetMoiraPromotionOwners()
-                .Where(owner => owner.Player == player && owner.ParentRole.Role == role).ToArray();
+                .Where(owner => owner.Player == player && owner.ParentRole.Role == player.Role).ToArray();
             shaman = player.GetAbility<OrientalShamanAbility>();
             servant = shaman?._servant;
             vampire = player.GetAbility<VampireAbility>();
@@ -758,12 +816,12 @@ public class ExPlayerControl
 
         internal void Restore(ExPlayerControl player)
         {
-            bool changeRoleTrophies = player.AmOwner && player.Role != role;
-            if (changeRoleTrophies)
-                SuperTrophyManager.DetachTrophy(player.Role);
-            AddRoleHistoryIfNeeded(player.RoleHistory, player.Role, role, true);
-            player.Role = role;
-            player.roleBase = savedRoleBase;
+            state.RestoreRole(player, RestoreOwners, RestoreChildren);
+            state.RestoreTasks(player);
+        }
+
+        private void RestoreOwners(ExPlayerControl player)
+        {
             foreach (var owner in promotionOwners)
                 owner.Player = player;
             if (servant != null)
@@ -771,14 +829,13 @@ public class ExPlayerControl
                 shaman._servant = servant;
                 servant.SetParent(shaman);
             }
-            ReattachRoleParentsForSwap(parents, player);
+        }
+
+        private void RestoreChildren(ExPlayerControl player)
+        {
             if (dependent != null)
                 vampire.SetDependent(dependent);
             RestoreRoleChildren(abilities, player);
-            if (changeRoleTrophies)
-                SuperTrophyManager.RegisterTrophy(role);
-            player.Data.SetTasks(tasks);
-            foreach (uint task in completed) player.Player.CompleteTask(task);
         }
     }
 
