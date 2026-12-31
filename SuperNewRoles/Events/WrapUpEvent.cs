@@ -28,6 +28,7 @@ public class WrapUpEvent : EventTargetBase<WrapUpEvent, WrapUpEventData>
         CheckGameEndPatch.CouldCheckEndGame = false;
         try
         {
+            MeetingStartEvent.CompletedCount = MeetingStartEvent.MeetingCount + 1;
             PostMeetingSpawnTracker.AwaitLocalSpawn();
             MoiraMeetingAbility.ApplyWrapUp(exiled);
             Instance.Awake(new WrapUpEventData(exiled));

@@ -510,9 +510,11 @@ public static partial class AssignRoles
         Logger.Info($"AssignModifiers: 全プレイヤー数 = {allPlayers.Count}");
         var allModifiers = CustomRoleManager.AllModifiers;
         Logger.Info($"AssignModifiers: 全Modifier数 = {allModifiers.Length}");
+        int impostorCount = allPlayers.Count(p => p.Data?.Role != null && p.IsAlive() && p.IsImpostor());
 
         foreach (var modifierBase in allModifiers)
         {
+            if (!modifierBase.CanAssign(impostorCount)) continue;
             var modifierRoleId = modifierBase.ModifierRole;
             Logger.Info($"AssignModifiers: Modifier処理開始 - ModifierRole = {modifierRoleId}");
 

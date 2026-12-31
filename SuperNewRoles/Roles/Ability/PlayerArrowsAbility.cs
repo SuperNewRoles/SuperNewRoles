@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using SuperNewRoles.Events;
 using SuperNewRoles.Modules;
 using UnityEngine;
@@ -10,29 +9,33 @@ namespace SuperNewRoles.Roles.Ability;
 class PlayerArrowsAbility : AbilityBase
 {
     private readonly bool forceShowWhenNear;
-    private Func<IEnumerable<ExPlayerControl>> getPlayers;
-    private Func<ExPlayerControl, Color32> getColor;
+    private readonly float positionUpdateInterval;
+    private readonly Dictionary<ExPlayerControl, (Vector3 Position, float NextUpdate)> samples;
+    private readonly Func<IEnumerable<ExPlayerControl>> getPlayers;
+    private readonly Func<ExPlayerControl, Color32> getColor;
 
-    // 新しい矢印管理用の変数
-    private Dictionary<ExPlayerControl, Arrow> activeArrows = new();
-    private Stack<Arrow> inactiveArrows = new();
-    private List<Arrow> allCreatedArrows = new(); //生成されたすべての矢印を追跡
+    private readonly Dictionary<ExPlayerControl, Arrow> activeArrows = new();
+    private readonly Stack<Arrow> inactiveArrows = new();
+    private readonly List<Arrow> allCreatedArrows = new(); //生成されたすべての矢印を追跡
     private readonly List<ExPlayerControl> playersToRemoveCache = new();
     private readonly HashSet<ExPlayerControl> targetPlayersSetCache = new();
 
 
     public PlayerArrowsAbility(Func<IEnumerable<ExPlayerControl>> getPlayers, Func<ExPlayerControl, Color32> getColor,
-        bool forceShowWhenNear = false)
+        bool forceShowWhenNear = false, float positionUpdateInterval = 0f)
     {
         this.getPlayers = getPlayers;
         this.getColor = getColor;
         this.forceShowWhenNear = forceShowWhenNear;
+        this.positionUpdateInterval = positionUpdateInterval;
+        if (positionUpdateInterval > 0f) samples = new();
     }
 
     public override void AttachToLocalPlayer()
     {
         base.AttachToLocalPlayer();
         // プールと辞書の初期化
+        samples?.Clear();
         activeArrows.Clear();
         inactiveArrows.Clear();
         allCreatedArrows.Clear();
@@ -51,8 +54,11 @@ class PlayerArrowsAbility : AbilityBase
             }
         }
         allCreatedArrows.Clear();
+        samples?.Clear();
         activeArrows.Clear();
         inactiveArrows.Clear();
+        targetPlayersSetCache.Clear();
+        playersToRemoveCache.Clear();
     }
 
     private Arrow GetArrowFromPool()
@@ -81,14 +87,12 @@ class PlayerArrowsAbility : AbilityBase
     private void OnFixedUpdate()
     {
         IEnumerable<ExPlayerControl> currentTargetPlayers = getPlayers?.Invoke() ?? System.Array.Empty<ExPlayerControl>();
-        // キャッシュしたセットをクリアして再利用
         targetPlayersSetCache.Clear();
         foreach (ExPlayerControl player in currentTargetPlayers)
         {
             if (player != null && player.Player != null)
                 targetPlayersSetCache.Add(player);
         }
-        // キャッシュしたリストをクリリングして再利用
         playersToRemoveCache.Clear();
 
         // 1. 不要になった矢印を activeArrows から inactiveArrows に戻す
@@ -104,24 +108,27 @@ class PlayerArrowsAbility : AbilityBase
         foreach (var playerKey in playersToRemoveCache)
         {
             activeArrows.Remove(playerKey);
+            samples?.Remove(playerKey);
         }
 
         // 2. 各ターゲットプレイヤーに矢印を割り当てる/更新する
         foreach (ExPlayerControl targetPlayer in targetPlayersSetCache)
         {
             if (targetPlayer == null) continue;
-            if (activeArrows.TryGetValue(targetPlayer, out Arrow arrow))
+            if (!activeArrows.TryGetValue(targetPlayer, out Arrow arrow))
             {
-                // 既に矢印が割り当てられている場合は更新
-                arrow.Update(targetPlayer.transform.position, getColor?.Invoke(targetPlayer));
+                arrow = GetArrowFromPool();
+                activeArrows.Add(targetPlayer, arrow);
             }
-            else
-            {
-                // 新しい矢印を割り当て
-                Arrow newArrow = GetArrowFromPool();
-                newArrow.Update(targetPlayer.transform.position, getColor?.Invoke(targetPlayer));
-                activeArrows.Add(targetPlayer, newArrow);
-            }
+            arrow.Update(GetPosition(targetPlayer), getColor?.Invoke(targetPlayer));
         }
+    }
+
+    private Vector3 GetPosition(ExPlayerControl target)
+    {
+        if (samples == null) return target.transform.position;
+        if (!samples.TryGetValue(target, out var sample) || Time.time >= sample.NextUpdate)
+            samples[target] = sample = (target.transform.position, Time.time + positionUpdateInterval);
+        return sample.Position;
     }
 }
