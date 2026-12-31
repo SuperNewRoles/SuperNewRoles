@@ -112,6 +112,26 @@ public partial class CustomCosmeticsLoader
             prefetchedJsonByUrl[url] = json;
     }
 
+    // 配布元によってはバンドルやバイザーだけを公開している。
+    internal static bool HasCosmeticsSection(CustomCosmeticsJsonNode json)
+        => json != null && (json.GetArray("assetbundles") != null || json.GetArray("hats") != null
+            || GetVisors(json, out _) != null || json.GetArray("nameplates") != null);
+
+    private static CustomCosmeticsJsonNode GetVisors(CustomCosmeticsJsonNode json, out string folder)
+    {
+        var visors = json.GetArray("visors");
+        folder = visors != null ? "visors/" : "Visors/";
+        return visors ?? json.GetArray("Visors");
+    }
+
+    // 一覧への登録と画像取得で同じ条件を使う。帽子は背面だけの素材も許可する。
+    private static string GetSpriteItemName(CustomCosmeticsJsonNode item, bool isHat = false)
+    {
+        if (item.GetNonBlankString("resource") == null && (!isHat || item.GetNonBlankString("backresource") == null))
+            return null;
+        return item.GetNonBlankString("name");
+    }
+
     public static List<CosmeticsDownloadJob> CollectDownloadJobs(string sourceUrl, string jsonContent, bool isAndroid)
     {
         if (string.IsNullOrEmpty(jsonContent))
@@ -127,9 +147,15 @@ public partial class CustomCosmeticsLoader
             return jobs;
 
         CollectAssetBundleJobs(sourceUrl, json, isAndroid, jobs);
-        CollectHatSpriteJobs(sourceUrl, json, jobs);
-        CollectVisorSpriteJobs(sourceUrl, json, jobs);
-        CollectNamePlateSpriteJobs(sourceUrl, json, jobs);
+        CollectSpriteJobs(jobs, sourceUrl, json.GetArray("hats"), "hats/", true,
+            ("resource", "_front"), ("resourceleft", "_front_left"),
+            ("backresource", "_back"), ("backresourceleft", "_back_left"),
+            ("backflipresource", "_backflip"), ("flipresource", "_flip"), ("climbresource", "_climb"));
+        var visors = GetVisors(json, out string folder);
+        CollectSpriteJobs(jobs, sourceUrl, visors, folder, false,
+            ("resource", "_idle"), ("flipresource", "_flip"), ("climbresource", "_climb"));
+        CollectSpriteJobs(jobs, sourceUrl, json.GetArray("nameplates"), "nameplates/", false,
+            ("resource", "_nameplate"));
         return jobs;
     }
 
@@ -463,9 +489,14 @@ public partial class CustomCosmeticsLoader
                 CosmeticsHttpRequest request = CosmeticsHttpRequest.Get(job.Url);
                 request.timeout = job.IsAssetBundle ? AssetBundleRequestTimeoutSeconds : SpriteDownloadTimeoutSeconds;
                 await request.SendAsync().ConfigureAwait(false);
+                if (!job.IsAssetBundle && GetSpriteRetry(request) is { } retry)
+                {
+                    request = retry;
+                    await request.SendAsync().ConfigureAwait(false);
+                }
                 if (!string.IsNullOrEmpty(request.error) || request.downloadHandler?.data == null)
                 {
-                    Logger.Warning($"Prefetch download failed: {job.Url} {request.error}");
+                    Logger.Warning($"Prefetch download failed: {request.url} {request.error}");
                     return;
                 }
 
@@ -533,81 +564,54 @@ public partial class CustomCosmeticsLoader
         }
     }
 
-    private static void CollectHatSpriteJobs(string sourceUrl, CustomCosmeticsJsonNode json, List<CosmeticsDownloadJob> jobs)
+    private static void CollectSpriteJobs(List<CosmeticsDownloadJob> jobs, string sourceUrl,
+        CustomCosmeticsJsonNode entries, string folder, bool isHat, params (string Key, string Suffix)[] resources)
     {
-        CustomCosmeticsJsonNode hatsToken = json["hats"];
-        if (hatsToken == null)
-            return;
-
-        for (var hat = hatsToken.First; hat != null; hat = hat.Next)
+        for (var item = entries?.First; item != null; item = item.Next)
         {
-            string packageName = hat["package"]?.ToString() ?? "NONE_PACKAGE";
-            string hatName = hat["name"]?.ToString();
-            if (string.IsNullOrEmpty(hatName))
-                continue;
+            string name = GetSpriteItemName(item, isHat);
+            if (name == null) continue;
+            string packageName = item["package"]?.ToString() ?? "NONE_PACKAGE";
+            foreach (var (key, suffix) in resources)
+            {
+                string resource = item.GetNonBlankString(key);
+                if (resource == null) continue;
+                string url = getpath(sourceUrl, folder + resource);
+                if (string.IsNullOrEmpty(url)) continue;
 
-            AddSpriteJob(jobs, sourceUrl, packageName, hatName + "_front", "hats/" + hat["resource"]?.ToString());
-            if (hat["resourceleft"] != null)
-                AddSpriteJob(jobs, sourceUrl, packageName, hatName + "_front_left", "hats/" + hat["resourceleft"]?.ToString());
-            if (hat["backresource"] != null)
-                AddSpriteJob(jobs, sourceUrl, packageName, hatName + "_back", "hats/" + hat["backresource"]?.ToString());
-            if (hat["backresourceleft"] != null)
-                AddSpriteJob(jobs, sourceUrl, packageName, hatName + "_back_left", "hats/" + hat["backresourceleft"]?.ToString());
-            if (hat["backflipresource"] != null)
-                AddSpriteJob(jobs, sourceUrl, packageName, hatName + "_backflip", "hats/" + hat["backflipresource"]?.ToString());
-            if (hat["flipresource"] != null)
-                AddSpriteJob(jobs, sourceUrl, packageName, hatName + "_flip", "hats/" + hat["flipresource"]?.ToString());
-            if (hat["climbresource"] != null)
-                AddSpriteJob(jobs, sourceUrl, packageName, hatName + "_climb", "hats/" + hat["climbresource"]?.ToString());
+                string filePath = GetSpriteTargetPath(packageName, name + suffix);
+                jobs.Add(new CosmeticsDownloadJob(url, filePath, isAssetBundle: false, expectedHash: ""));
+            }
         }
     }
 
-    private static void CollectVisorSpriteJobs(string sourceUrl, CustomCosmeticsJsonNode json, List<CosmeticsDownloadJob> jobs)
+    // TODO: 配布元のファイル名の誤記3件に対する暫定対応。404 のときだけ別名を一度試す。
+    // 配布元に修正を依頼し、配布一覧のURLで取得できるようになった項目から表を削除する。
+    // 全件解消後は、この表と GetSpriteRetry、通常取得・プリフェッチ双方の再試行処理を削除する。
+    internal static string GetSpriteFallbackUrl(string url, long responseCode)
     {
-        CustomCosmeticsJsonNode visorsToken = json["visors"] ?? json["Visors"];
-        if (visorsToken == null)
-            return;
+        if (responseCode != 404) return null;
 
-        string folder = json["visors"] != null ? "visors/" : "Visors/";
-        for (var visor = visorsToken.First; visor != null; visor = visor.Next)
+        const string hats = "https://raw.githubusercontent.com/hinakkyu/TheOtherHats/refs/heads/master/hats/";
+        const string visors = "https://raw.githubusercontent.com/Ujet222/TOPVisors/refs/heads/main/Visors/";
+        return url switch
         {
-            string packageName = visor["package"]?.ToString() ?? "NONE_PACKAGE";
-            string visorName = visor["name"]?.ToString();
-            if (string.IsNullOrEmpty(visorName))
-                continue;
-
-            AddSpriteJob(jobs, sourceUrl, packageName, visorName + "_idle", folder + visor["resource"]?.ToString());
-            if (visor["flipresource"] != null)
-                AddSpriteJob(jobs, sourceUrl, packageName, visorName + "_flip", folder + visor["flipresource"]?.ToString());
-            if (visor["climbresource"] != null)
-                AddSpriteJob(jobs, sourceUrl, packageName, visorName + "_climb", folder + visor["climbresource"]?.ToString());
-        }
+            hats + "toliki_climb" => hats + "toliki_climb.png",
+            visors + "SmileSmile.png" => visors + "SmlieSmlie.png",
+            visors + "nakit-t.png" => visors + "nankit-t.png",
+            _ => null
+        };
     }
 
-    private static void CollectNamePlateSpriteJobs(string sourceUrl, CustomCosmeticsJsonNode json, List<CosmeticsDownloadJob> jobs)
+    private static CosmeticsHttpRequest GetSpriteRetry(CosmeticsHttpRequest request)
     {
-        CustomCosmeticsJsonNode namePlatesToken = json["nameplates"];
-        if (namePlatesToken == null)
-            return;
+        string url = GetSpriteFallbackUrl(request.url, request.responseCode);
+        if (url == null) return null;
 
-        for (var namePlate = namePlatesToken.First; namePlate != null; namePlate = namePlate.Next)
-        {
-            string packageName = namePlate["package"]?.ToString() ?? "NONE_PACKAGE";
-            string namePlateName = namePlate["name"]?.ToString();
-            if (string.IsNullOrEmpty(namePlateName))
-                continue;
-
-            AddSpriteJob(jobs, sourceUrl, packageName, namePlateName + "_nameplate", "nameplates/" + namePlate["resource"]?.ToString());
-        }
+        var retry = CosmeticsHttpRequest.Get(url);
+        retry.timeout = request.timeout;
+        retry.downloadProgressChanged = request.downloadProgressChanged;
+        return retry;
     }
 
-    private static void AddSpriteJob(List<CosmeticsDownloadJob> jobs, string sourceUrl, string packageName, string spriteName, string relativePath)
-    {
-        string spriteUrl = getpath(sourceUrl, relativePath);
-        if (string.IsNullOrEmpty(spriteUrl))
-            return;
-
-        string filePath = GetSpriteTargetPath(packageName, spriteName);
-        jobs.Add(new CosmeticsDownloadJob(spriteUrl, filePath, isAssetBundle: false, expectedHash: ""));
-    }
 }
