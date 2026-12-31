@@ -81,9 +81,16 @@ public static class CustomSpores
         }
 
         var mushroom = UnityEngine.Object.Instantiate(templateMushroom, currentShip.transform);
-        // 天然キノコと同じ Z に置く。奥にずれると胞子のマスクがプレイヤーを隠せない。
         Vector3 origin = new(position.x, position.y, 0f);
         mushroom.transform.position = origin;
+        // 床の深度はマップ・部屋ごとに異なる。マスクだけを床より手前、プレイヤーのすぐ奥に置く。
+        if (mushroom.sporeMask != null)
+        {
+            var mask = mushroom.sporeMask.transform;
+            var maskPosition = mask.position;
+            maskPosition.z = 0.5f;
+            mask.position = maskPosition;
+        }
         mushroom.id = id;
         mushroom.origPosition = origin;
 
