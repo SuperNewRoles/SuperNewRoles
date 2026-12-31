@@ -22,6 +22,7 @@ class ControllerManagerUpdatePatch
 
     public static void Postfix()
     {
+        if (LobbyAfk.InputBlocked) return;
         //解像度変更
         if (Input.GetKeyDown(KeyCode.F9))
         {
@@ -82,6 +83,7 @@ class Pastepatch
 
     static void Postfix()
     {
+        if (LobbyAfk.InputBlocked) return;
         // 設定の背後にチャットが開いていてもWebhookの認証情報を貼り付けない。
         if (SuperNewRoles.Modules.ClientOptions.WebhookEditorOpen) return;
         if (FastDestroyableSingleton<HudManager>.Instance.Chat.IsOpenOrOpening)

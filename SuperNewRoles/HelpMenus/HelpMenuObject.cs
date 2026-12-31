@@ -472,11 +472,11 @@ public static class HelpMenuObjectManager
     {
         public static void Postfix(GameStartManager __instance)
         {
-            bool enabled = helpMenuObject == null || fadeCoroutine == null || !fadeCoroutine.isActive;
+            bool enabled = !IsHelpMenuActive && !LobbyAfk.InputBlocked;
             if (AmongUsClient.Instance.AmHost && GameData.Instance != null)
             {
                 bool minOk = GameData.Instance.PlayerCount >= __instance.MinPlayers;
-                bool startEnabled = enabled && minOk;
+                bool startEnabled = enabled && minOk && !LobbyAfk.BlocksStart;
                 if (AmongUsClient.Instance.NetworkMode == NetworkModes.OnlineGame)
                     startEnabled = startEnabled && SyncVersion.CanHostStartGame();
                 __instance.StartButton.SetButtonEnableState(startEnabled);
