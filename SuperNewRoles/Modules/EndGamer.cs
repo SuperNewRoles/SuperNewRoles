@@ -122,6 +122,8 @@ public static class EndGamer
     }*/
     public static void EndGame(GameOverReason reason, WinType winType, HashSet<ExPlayerControl> winners, Color32 color, string upperText, string winText = null)
     {
+        // 終了演出中に別の勝利条件が成立しても、生死や勝者を再同期しない。
+        if (EndGameManagerSetUpPatch.ResultFinalized) return;
         if (CustomOptionManager.DebugMode && CustomOptionManager.DebugModeNoGameEnd && reason != (GameOverReason)CustomGameOverReason.Haison)
         {
             Logger.Info("EndGame called but skipped due to DebugModeNoGameEnd. reason: " + reason);
@@ -197,6 +199,7 @@ public static class EndGamer
     [CustomRPC]
     public static void RpcSyncAlive(Dictionary<byte, bool> dead)
     {
+        if (EndGameManagerSetUpPatch.ResultFinalized) return;
         foreach (ExPlayerControl player in ExPlayerControl.ExPlayerControls)
         {
             if (dead.TryGetValue(player.PlayerId, out bool isDead))
