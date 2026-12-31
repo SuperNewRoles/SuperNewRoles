@@ -22,7 +22,7 @@ public class ExPlayerControlMoreTests
     public void Moira_PreservesRemainingTaskIndicesAcrossReassignment()
     {
         const byte common = 1, longTask = 8, shortTask = 15;
-        var progress = new MoiraMeetingAbility.TaskProgress(
+        var progress = new TaskProgress(
             [(11, common, true), (300, 9, false), (44, longTask, false), (2, 16, true), (51, shortTask, false)],
             new Dictionary<uint, bool> { [11] = false, [300] = true });
 
@@ -30,7 +30,7 @@ public class ExPlayerControlMoreTests
         progress.CompletedPositions.Should().Equal(0, 4);
 
         // 再配布後にロングを完了してから巻き戻す。
-        var restored = new MoiraMeetingAbility.TaskProgress(
+        var restored = new TaskProgress(
             progress.TaskIndices.Select((index, id) => ((uint)id, index, false)),
             new Dictionary<uint, bool> { [0] = true, [2] = true, [4] = true });
         restored.CompletedPositions.Should().Equal(0, 2, 4);
@@ -42,11 +42,11 @@ public class ExPlayerControlMoreTests
     {
         (uint Id, byte Index, bool IsComplete)[] tasks = [(0, 8, false), (1, 1, true), (2, 15, false)];
         var progress = new Dictionary<uint, bool> { [2] = true };
-        var remote = new MoiraMeetingAbility.TaskProgress(tasks, progress);
-        var owner = new MoiraMeetingAbility.TaskProgress([tasks[1], tasks[2], tasks[0]], progress);
+        var remote = new TaskProgress(tasks, progress);
+        var owner = new TaskProgress([tasks[1], tasks[2], tasks[0]], progress);
         owner.TaskIndices.Should().Equal(remote.TaskIndices);
         owner.CompletedPositions.Should().Equal(remote.CompletedPositions);
-        var reassigned = new MoiraMeetingAbility.TaskProgress([.. tasks, (0, 9, true)], progress);
+        var reassigned = new TaskProgress([.. tasks, (0, 9, true)], progress);
         reassigned.TaskIndices.Should().Equal(remote.TaskIndices);
         reassigned.CompletedPositions.Should().Equal(remote.CompletedPositions);
     }

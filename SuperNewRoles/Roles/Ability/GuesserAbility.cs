@@ -30,10 +30,6 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
     private bool HideButtons = false;
     public override bool HasButtonLocalPlayer => false;
     private int ShotThisMeeting;
-    private int _meetingsSinceAssignment = -1;
-    // モディファイアは試合開始時からの会議数を使い、切断中の退避や交換で制限を戻さない。
-    private int MeetingCount => Parent is AbilityParentModifier
-        ? MeetingStartEvent.MeetingCount : _meetingsSinceAssignment;
     private TMPro.TextMeshPro limitText;
     public override Sprite Sprite => AssetManager.GetAsset<Sprite>("TargetIcon.png");
     private bool anyoneDied = false;
@@ -97,7 +93,6 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
             GameObject.Destroy(guesserUI);
         guesserUI = null;
         ShotThisMeeting = 0;
-        _meetingsSinceAssignment++;
 
         // 残り使用回数を表示するテキストを作成
         if (Player.IsDead()) return;
@@ -533,7 +528,7 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
             {
                 // スターを撃てない設定がONで、撃てないターンを制限する設定がONの場合、
                 // 指定されたターン数以降はスターを撃てるようにする
-                if (!CelebrityLimitedTurns || MeetingCount < CelebrityLimitedTurnsCount)
+                if (!CelebrityLimitedTurns || MeetingStartEvent.MeetingCount < CelebrityLimitedTurnsCount)
                     return false;
             }
 
@@ -551,7 +546,7 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
     }
     private bool CannotShootThisMeeting(ExPlayerControl player = null)
     {
-        if (cannotShootFirstTurn && MeetingCount <= 0)
+        if (cannotShootFirstTurn && MeetingStartEvent.MeetingCount <= 0)
             return true;
         if (cannotShootNoDead && !anyoneDied)
             return true;
@@ -561,7 +556,7 @@ public class GuesserAbility : CustomMeetingButtonBase, IAbilityCount
             if (!CelebrityLimitedTurns)
                 return true;
             // スターを撃てない設定がONで、撃てないターンを制限する設定がONの場合、指定されたターン数まではスターを撃てないようにする
-            else if (MeetingCount < CelebrityLimitedTurnsCount)
+            else if (MeetingStartEvent.MeetingCount < CelebrityLimitedTurnsCount)
                 return true;
         }
         return false;

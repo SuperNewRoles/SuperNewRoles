@@ -65,7 +65,8 @@ public class AmnesiacAbility : AbilityBase
         RoleId targetRoleId = deadPlayer.Role;
 
         // 忘却者の役職を変更
-        amnesiac.ReverseRole(deadPlayer, recordTargetHistory: false);
+        var tasks = TaskProgress.Capture(deadPlayer);
+        amnesiac.ReverseRole(deadPlayer, isMoiraSwap: false);
 
         RoleTypes newRole = deadPlayer.Data.Role.Role switch
         {
@@ -76,7 +77,9 @@ public class AmnesiacAbility : AbilityBase
         FastDestroyableSingleton<RoleManager>.Instance.SetRole(amnesiac.Player, newRole);
 
         deadPlayer.SetRole(targetRoleId, recordHistory: false);
-        amnesiac.CopyTaskProgressFrom(deadPlayer);
+        tasks.Restore(amnesiac);
+        NameText.UpdateNameInfo(amnesiac);
+        NameText.UpdateNameInfo(deadPlayer);
         // 役職変更後にゲーム状態を再チェック
         new LateTask(() =>
         {
