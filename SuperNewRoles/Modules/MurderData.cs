@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
 using HarmonyLib;
+using SuperNewRoles.Modules.Events.Bases;
 using UnityEngine;
 
 namespace SuperNewRoles.Modules;
 
-public class MurderData
+public sealed class MurderRecordedEvent : EventTargetBase<MurderRecordedEvent, MurderData> { }
+
+public class MurderData : IEventData
 {
     public ExPlayerControl Killer { get; }
     public ExPlayerControl Target { get; }
@@ -33,6 +36,7 @@ public static class MurderDataManager
         KillerMurderDataDict.TryAdd(killer, new());
         KillerMurderDataDict[killer].Add(murderData);
         TargetMurderDataDict[target] = murderData;
+        MurderRecordedEvent.Instance.Awake(murderData);
     }
 
     public static bool TryGetMurderData(ExPlayerControl target, out MurderData murderData)

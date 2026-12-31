@@ -45,9 +45,7 @@ public class NiceRedRidingHoodReviveAbility : AbilityBase, IAbilityCount
     public override void AttachToAlls()
     {
         base.AttachToAlls();
-        Player.AttachAbility(new HideGhostChatAbility(
-            () => NiceRedRidingHood.NiceRedRidingHoodHideGhostChat && ShouldHideGhostChat()),
-            new AbilityParentAbility(this));
+        Player.AttachAbility(new HideGhostChatAbility(ShouldHideGhostChat), new AbilityParentAbility(this));
 
         // イベントリスナーの登録
         SubscribeWithAbility(MurderEvent.Instance, OnMurderEvent);

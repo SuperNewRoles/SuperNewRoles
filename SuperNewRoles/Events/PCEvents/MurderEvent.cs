@@ -1,10 +1,9 @@
 using System;
-using System.Collections.Generic;
 using HarmonyLib;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Modules.Events.Bases;
 using SuperNewRoles.Mode;
-using UnityEngine;
+using SuperNewRoles.Roles.Ability;
 
 namespace SuperNewRoles.Events.PCEvents;
 
@@ -21,20 +20,43 @@ public class MurderEventData : IEventData
         this.resultFlags = resultFlags;
     }
 }
-public class TryKillEventData : IEventData
-{
-    public ExPlayerControl Killer { get; }
-    public CustomDeathType DeathType { get; }
-    public ExPlayerControl RefTarget { get; set; }
-    public bool RefSuccess { get; set; }
 
-    public TryKillEventData(ExPlayerControl killer, ExPlayerControl target, bool success, CustomDeathType deathType)
+internal readonly record struct KillDecision(bool Blocked, ulong AbilityId,
+    SchrodingersCatTeam CatTeam = default, bool NoKillActive = false);
+
+public class TryKillEventData(ExPlayerControl killer, ExPlayerControl target, CustomDeathType deathType) : IEventData
+{
+    public ExPlayerControl Killer { get; } = killer;
+    public CustomDeathType DeathType { get; } = deathType;
+    public ExPlayerControl RefTarget { get; set; } = target;
+    internal KillDecision Decision { get; private set; }
+    public bool RefSuccess => !Decision.Blocked;
+
+    internal void Guard(ulong abilityId, bool noKillActive = false)
     {
-        this.Killer = killer;
-        DeathType = deathType;
-        this.RefTarget = target;
-        this.RefSuccess = success;
+        if (RefSuccess) Decision = new(true, abilityId, NoKillActive: noKillActive);
     }
+
+    internal void ObserveCat(ulong abilityId, SchrodingersCatTeam team)
+    {
+        if (RefSuccess) Decision = new(team != SchrodingersCatTeam.SchrodingersCat, abilityId, team);
+    }
+}
+
+internal sealed class KillResultEventData(ExPlayerControl killer, ExPlayerControl target,
+    CustomDeathType deathType, KillDecision decision) : IEventData
+{
+    public ExPlayerControl Killer { get; } = killer;
+    public ExPlayerControl Target { get; } = target;
+    public CustomDeathType DeathType { get; } = deathType;
+    public KillDecision Decision { get; } = decision;
+    public bool AppliesTo(ulong abilityId) => Decision != default && Decision.AbilityId == abilityId;
+}
+
+internal sealed class KillResultEvent : EventTargetBase<KillResultEvent, KillResultEventData>
+{
+    internal static void Invoke(ExPlayerControl killer, ExPlayerControl target, CustomDeathType deathType, KillDecision decision)
+        => Instance.Awake(new KillResultEventData(killer, target, deathType, decision));
 }
 
 public class MurderEvent : EventTargetBase<MurderEvent, MurderEventData>
@@ -50,11 +72,18 @@ public class TryKillEvent : EventTargetBase<TryKillEvent, TryKillEventData>
 {
     public static TryKillEventData Invoke(ExPlayerControl killer, ref ExPlayerControl target, CustomDeathType deathType)
     {
-        var data = new TryKillEventData(killer, target, true, deathType);
+        var data = Evaluate(killer, target, deathType);
+        target = data.RefTarget;
+        KillResultEvent.Invoke(killer, target, deathType, data.Decision);
+        return data;
+    }
+
+    internal static TryKillEventData Evaluate(ExPlayerControl killer, ExPlayerControl target, CustomDeathType deathType)
+    {
+        var data = new TryKillEventData(killer, target, deathType);
         Instance.Awake(data);
         if (data.RefSuccess)
             FinalizeTryKillEvent.Instance.Awake(data);
-        target = data.RefTarget;
         return data;
     }
 }
@@ -74,6 +103,7 @@ public static class TryKillPatch
         }
         if (!didSucceed)
             return true;
+        // バニラの通常キルはホストの CheckMurder から来る。
         CustomDeathExtensions.RpcCustomDeath(source: __instance, target: target, deathType: CustomDeathType.Kill);
         return false;
     }

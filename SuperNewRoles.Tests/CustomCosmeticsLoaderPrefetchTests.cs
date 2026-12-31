@@ -9,6 +9,75 @@ namespace SuperNewRoles.Tests;
 
 public class CustomCosmeticsLoaderPrefetchTests
 {
+    [Theory]
+    [InlineData("assetbundles")]
+    [InlineData("hats")]
+    [InlineData("visors")]
+    [InlineData("Visors")]
+    [InlineData("nameplates")]
+    public void HasCosmeticsSection_AcceptsSingleCategory(string key)
+    {
+        var json = CustomCosmeticsJsonNode.Parse($"{{\"{key}\":[]}}");
+        CustomCosmeticsLoader.HasCosmeticsSection(json).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"hats":null}""")]
+    [InlineData("""{"Visors":"invalid"}""")]
+    public void HasCosmeticsSection_RejectsMissingLists(string json)
+    {
+        CustomCosmeticsLoader.HasCosmeticsSection(CustomCosmeticsJsonNode.Parse(json)).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("hinakkyu/TheOtherHats/refs/heads/master/CustomHats.json", "hats", "toliki_climb", "toliki_climb.png")]
+    [InlineData("Ujet222/TOPVisors/refs/heads/main/CustomVisors.json", "Visors", "SmileSmile.png", "SmlieSmlie.png")]
+    [InlineData("Ujet222/TOPVisors/refs/heads/main/CustomVisors.json", "Visors", "nakit-t.png", "nankit-t.png")]
+    public void SpriteFallback_OnlyRetriesKnownMissingFiles(string manifest, string section, string listed, string actual)
+    {
+        string source = "https://raw.githubusercontent.com/" + manifest;
+        string json = section == "hats"
+            ? $$"""{"hats":[{"name":"item","resource":"front.png","climbresource":"{{listed}}"}]}"""
+            : $$"""{"Visors":[{"name":"item","resource":"{{listed}}"}]}""";
+        string fileName = section == "hats" ? "item_climb.png" : "item_idle.png";
+        string url = CustomCosmeticsLoader.CollectDownloadJobs(source, json, false)
+            .Single(job => Path.GetFileName(job.TargetPath) == fileName).Url;
+        url.Should().EndWith("/" + section + "/" + listed);
+        string fallback = CustomCosmeticsLoader.GetSpriteFallbackUrl(url, 404);
+        fallback.Should().Be(url[..^listed.Length] + actual);
+        CustomCosmeticsLoader.GetSpriteFallbackUrl(fallback, 404).Should().BeNull();
+        CustomCosmeticsLoader.GetSpriteFallbackUrl(url, 200).Should().BeNull();
+        CustomCosmeticsLoader.GetSpriteFallbackUrl(url, 503).Should().BeNull();
+        CustomCosmeticsLoader.GetSpriteFallbackUrl("https://cdn.example/" + listed, 404).Should().BeNull();
+    }
+
+    [Fact]
+    public void CollectDownloadJobs_UsesValidVisorsArrayWhenLowercaseKeyIsMalformed()
+    {
+        var json = CustomCosmeticsJsonNode.Parse("""
+            {"visors":false,"Visors":[{"name":"visor","resource":"idle.png"}]}
+            """);
+        CustomCosmeticsLoader.HasCosmeticsSection(json).Should().BeTrue();
+        var jobs = CustomCosmeticsLoader.CollectDownloadJobs("https://cdn.example/list.json", json, false);
+        jobs.Single().Url.Should().Be("https://cdn.example/Visors/idle.png");
+    }
+
+    [Fact]
+    public void CollectDownloadJobs_SkipsInvalidResourcesWithoutDroppingOtherItems()
+    {
+        const string json = """
+            {
+              "hats":[null, {"name":"hat","resource":"front.png","climbresource":"  "},{"name":"cape","backresource":"back.png"}],
+              "visors":[{"name":"empty","flipresource":"orphan.png"},{"name":"valid","resource":"idle.png","flipresource":false}],
+              "nameplates":[{"name":"plate","resource":""}]
+            }
+            """;
+        var jobs = CustomCosmeticsLoader.CollectDownloadJobs("https://cdn.example/list.json", json, false);
+        jobs.Select(job => job.Url).Should().BeEquivalentTo(
+            "https://cdn.example/hats/front.png", "https://cdn.example/hats/back.png", "https://cdn.example/visors/idle.png");
+    }
+
     [Fact]
     public void ShouldStartHttpPrefetch_Skips_WhenCosmeticsDisabled()
     {

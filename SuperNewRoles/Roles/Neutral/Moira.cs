@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AmongUs.GameOptions;
+using HarmonyLib;
 using SuperNewRoles.CustomOptions;
 using SuperNewRoles.Events;
 using SuperNewRoles.Modules;
@@ -39,6 +40,12 @@ class Moira : RoleBase<Moira>
     public static bool MoiraDisallowRepeatTargets;
 }
 
+[HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.Revive))]
+internal static class MoiraRevivePatch
+{
+    private static void Postfix(PlayerControl __instance) => MoiraMeetingAbility.OnRevive(__instance.PlayerId);
+}
+
 public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
 {
     private const float LimitTextScale = 0.5f;
@@ -56,10 +63,16 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     private static int? votingResultMeeting;
     private static readonly HashSet<byte> rollbackTargets = new();
     private static readonly Dictionary<byte, TaskProgress> tasksAtVoting = new();
+    private static readonly Dictionary<byte, (RoleTypes Alive, RoleTypes Ghost)> aliveRolesAtVote = new();
+    private static readonly Dictionary<byte, RoleTypes> swappedAliveRolesWhileDead = new();
+    internal static bool HasPendingRoleTransfer =>
+        lockedMeeting == MeetingStartEvent.MeetingCount && (lockedSwaps.Count != 0 || rollbackTargets.Count != 0);
 
     internal static void ResetSwapHistory()
     {
         swapHistory.Clear();
+        swappedAliveRolesWhileDead.Clear();
+        aliveRolesAtVote.Clear();
         lockedSwaps.Clear();
         lockedMeeting = null;
         votingResultMeeting = null;
@@ -234,6 +247,7 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
 
         lockedMeeting = meetingCount;
         lockedSwaps.Clear();
+        aliveRolesAtVote.Clear();
         foreach (var ability in MeetingAbilities())
         {
             ability.selectionLocked = true;
@@ -244,9 +258,19 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
         {
             var ability = ExPlayerControl.ById(selections[i])?.GetAbility<MoiraMeetingAbility>();
             lockedSwaps.Add((ability, selections[i + 1], selections[i + 2]));
+            RememberAliveRole(selections[i + 1]);
+            RememberAliveRole(selections[i + 2]);
         }
         foreach (var id in disconnectedRoles.Keys.Where(id => !NeedsDisconnectedRole(id)).ToArray())
             disconnectedRoles.Remove(id);
+    }
+
+    private static void RememberAliveRole(byte id)
+    {
+        var player = ExPlayerControl.ById(id);
+        if (player?.Data?.Role == null || player.IsDead() || RoleManager.IsGhostRole(player.Data.Role.Role)) return;
+        // 追放後の幽霊役職ではなく、投票確定時点の生存役職を交換先へ渡す。
+        aliveRolesAtVote.TryAdd(id, (player.Data.Role.Role, player.Data.Role.DefaultGhostRole));
     }
 
     internal static byte GetVoteTarget(byte target)
@@ -277,6 +301,8 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
                 var (first, second) = GetRollbackTargets(history, i);
                 rollbackTargets.Add(first);
                 rollbackTargets.Add(second);
+                RememberAliveRole(first);
+                RememberAliveRole(second);
                 history.RemoveAt(i);
             }
         }
@@ -346,9 +372,30 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
 
     internal static void ApplyWrapUp(NetworkedPlayerInfo exiled)
     {
-        var exiledMoira = exiled == null ? null : ExPlayerControl.ById(exiled.PlayerId)?.GetAbility<MoiraMeetingAbility>();
         var pendingRoles = new Dictionary<byte, SwapRoleState>();
         var separatedDependents = new HashSet<AbilityBase>();
+        try
+        {
+            ApplyLockedRoles(exiled, pendingRoles, separatedDependents);
+            foreach (var (id, state) in pendingRoles)
+                state.Apply(ExPlayerControl.ById(id));
+        }
+        finally
+        {
+            aliveRolesAtVote.Clear();
+            tasksAtVoting.Clear();
+            lockedSwaps.Clear();
+            rollbackTargets.Clear();
+        }
+        if (pendingRoles.Count == 0) return;
+        ResolveDependentDeaths(pendingRoles.Keys.ToHashSet(), separatedDependents);
+        NameText.UpdateAllNameInfo();
+    }
+
+    private static void ApplyLockedRoles(NetworkedPlayerInfo exiled, Dictionary<byte, SwapRoleState> pendingRoles,
+        HashSet<AbilityBase> separatedDependents)
+    {
+        var exiledMoira = exiled == null ? null : ExPlayerControl.ById(exiled.PlayerId)?.GetAbility<MoiraMeetingAbility>();
         foreach (var pair in lockedSwaps)
         {
             if (!ApplySwap(pair.First, pair.Second, pendingRoles, separatedDependents)) continue;
@@ -360,8 +407,6 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
             ability.usedTargets.Add(pair.Second);
             ability.Count--;
         }
-        lockedSwaps.Clear();
-
         if (exiledMoira != null)
         {
             for (int i = swapHistory.Count - 1; i >= 0; i--)
@@ -374,15 +419,6 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
                     swapHistory.RemoveAt(i);
             }
         }
-
-        rollbackTargets.Clear();
-        tasksAtVoting.Clear();
-        if (pendingRoles.Count == 0) return;
-        foreach (var (id, state) in pendingRoles)
-            state.Apply(ExPlayerControl.ById(id));
-        var movedPlayers = pendingRoles.Keys.ToHashSet();
-        ResolveDependentDeaths(movedPlayers, separatedDependents);
-        NameText.UpdateAllNameInfo();
     }
 
     private static byte MoveThroughSwap(byte id, byte first, byte second)
@@ -443,7 +479,7 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
     internal readonly record struct SwapRoleState(RoleTypes Alive, RoleTypes Ghost, GhostRoleId CustomGhost, TaskProgress Tasks)
     {
         internal SwapRoleState(ExPlayerControl player) : this(GetAliveRole(player),
-            RoleManager.IsGhostRole(player.Data.Role.Role) ? player.Data.Role.Role : player.Data.Role.DefaultGhostRole,
+            GetGhostRole(player),
             player.GhostRole, tasksAtVoting.TryGetValue(player.PlayerId, out var saved) ? saved : TaskProgress.Capture(player)) { }
 
         internal void Apply(ExPlayerControl player)
@@ -454,8 +490,25 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
         }
     }
 
+    private static RoleTypes GetGhostRole(ExPlayerControl player)
+    {
+        var role = player.Data.Role;
+        // ホストの交換後の幽霊役職が先着しても、交換元には投票時の役職を使う。
+        if (player.IsDead() && aliveRolesAtVote.TryGetValue(player.PlayerId, out var snapshot)
+            && role.Role is RoleTypes.CrewmateGhost or RoleTypes.ImpostorGhost)
+            return snapshot.Ghost;
+        return RoleManager.IsGhostRole(role.Role) ? role.Role : role.DefaultGhostRole;
+    }
+
+    internal static void OnRevive(byte id) => swappedAliveRolesWhileDead.Remove(id);
+
     internal static RoleTypes GetAliveRole(ExPlayerControl player)
     {
+        if (player.IsDead() && aliveRolesAtVote.TryGetValue(player.PlayerId, out var snapshot))
+            return snapshot.Alive;
+        // RoleWhenAlive が空でも次の会議で交換後の生存役職を巻き戻せるようにする。
+        if (player.IsDead() && swappedAliveRolesWhileDead.TryGetValue(player.PlayerId, out var aliveRole))
+            return aliveRole;
         if (!RoleManager.IsGhostRole(player.Data.Role.Role)) return player.Data.Role.Role;
         var previous = player.Data.RoleWhenAlive;
         if (previous.HasValue && !RoleManager.IsGhostRole(previous.Value)) return previous.Value;
@@ -464,9 +517,18 @@ public class MoiraMeetingAbility : CustomMeetingButtonBase, IAbilityCount
 
     internal static void SetVanillaRole(ExPlayerControl player, RoleTypes aliveRole, RoleTypes ghostRole)
     {
-        RoleTypes role = player.IsDead() ? ghostRole : aliveRole;
+        bool dead = player.IsDead();
+        if (dead) swappedAliveRolesWhileDead[player.PlayerId] = aliveRole;
+        else swappedAliveRolesWhileDead.Remove(player.PlayerId);
+        RoleTypes role = dead ? ghostRole : aliveRole;
         if (player.Data.Role.Role != role)
-            RoleManager.Instance.SetRole(player.Player, role);
+        {
+            // 追放時の古い幽霊役職RPCの後に、同じ送信経路で交換結果を確定する。
+            if (dead && AmongUsClient.Instance.AmHost && aliveRolesAtVote.ContainsKey(player.PlayerId))
+                player.Player.RpcSetRole(role, true);
+            else
+                RoleManager.Instance.SetRole(player.Player, role);
+        }
         player.Data.RoleWhenAlive = new Il2CppSystem.Nullable<RoleTypes>(aliveRole);
     }
 

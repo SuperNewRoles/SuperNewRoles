@@ -32,46 +32,38 @@ public static class CustomSpores
 
     public static void AddMushroom(Vector2 position, Action<Mushroom> callback, int id = -1)
     {
-        FungleShipStatus fungleShipStatus = ShipStatus.Instance.TryCast<FungleShipStatus>();
-        Mushroom mushroom = null;
-        if (fungleShipStatus != null)
-        {
-            mushroom = AddMushroomAsync(fungleShipStatus, position, id);
-            callback(mushroom);
-        }
+        var currentShip = ShipStatus.Instance;
+        if (currentShip == null) return;
+        var fungle = currentShip.TryCast<FungleShipStatus>();
+        if (fungle != null)
+            Place(fungle);
         else
-            MapLoader.LoadMap(MapNames.Fungle, (map) =>
-            {
-                mushroom = AddMushroomAsync(map.TryCast<FungleShipStatus>(), position, id);
-                callback(mushroom);
-            });
+            MapLoader.LoadMap(MapNames.Fungle, map => Place(map?.TryCast<FungleShipStatus>()));
+
+        void Place(FungleShipStatus template)
+        {
+            // 別マップでの非同期読み込み完了時に、前の試合のキノコを持ち越さない。
+            if (template == null || currentShip == null || currentShip != ShipStatus.Instance) return;
+            var mushroom = AddMushroomAsync(template, position, id);
+            if (mushroom != null) callback(mushroom);
+        }
     }
 
     public static Mushroom AddMushroomAsync(FungleShipStatus ship, Vector2 position, int id = -1)
     {
-        Dictionary<int, Mushroom> mushrooms = mushRooms;
-        Vector3 position3 = position;
-        position3.z = 1;
-        Il2CppSystem.Collections.Generic.Dictionary<int, Mushroom> mushroomsShip = null;
-
-        if (ModHelpers.IsMap(MapNames.Fungle))
-        {
-            mushroomsShip = ship.sporeMushrooms;
-            mushrooms = null;
-        }
-        else
-        {
-            mushroomsShip = null;
-        }
+        // ship は別マップから読み込んだプレハブの場合がある。登録先はプレイ中のマップで決める。
+        var currentShip = ShipStatus.Instance;
+        if (currentShip == null || ship == null) return null;
+        var fungle = currentShip.TryCast<FungleShipStatus>();
 
         if (id == -1)
         {
-            if (mushrooms != null)
-                id = mushrooms.Count <= 0 ? 0 : mushrooms.Max(x => x.Key) + 1;
+            if (fungle == null)
+                id = mushRooms.Count == 0 ? 0 : mushRooms.Keys.Max() + 1;
             else
             {
                 int maxId = 0;
-                foreach (var kvp in mushroomsShip)
+                foreach (var kvp in fungle.sporeMushrooms)
                 {
                     if (kvp.Key > maxId) maxId = kvp.Key;
                 }
@@ -88,17 +80,26 @@ public static class CustomSpores
             return null;
         }
 
-        Mushroom newmushRoom = UnityEngine.Object.Instantiate(templateMushroom, ShipStatus.Instance.transform);
-        newmushRoom.transform.position = position3;
-        newmushRoom.id = id;
-        newmushRoom.origPosition = position3;
+        var mushroom = UnityEngine.Object.Instantiate(templateMushroom, currentShip.transform);
+        Vector3 origin = new(position.x, position.y, 0f);
+        mushroom.transform.position = origin;
+        // 床の深度はマップ・部屋ごとに異なる。マスクだけを床より手前、プレイヤーのすぐ奥に置く。
+        if (mushroom.sporeMask != null)
+        {
+            var mask = mushroom.sporeMask.transform;
+            var maskPosition = mask.position;
+            maskPosition.z = 0.5f;
+            mask.position = maskPosition;
+        }
+        mushroom.id = id;
+        mushroom.origPosition = origin;
 
-        if (mushrooms != null)
-            mushrooms.Add(id, newmushRoom);
+        if (fungle == null)
+            mushRooms.Add(id, mushroom);
         else
-            mushroomsShip.Add(id, newmushRoom);
+            fungle.sporeMushrooms.Add(id, mushroom);
 
-        return newmushRoom;
+        return mushroom;
     }
 
     public static Mushroom GetMushroomFromId(int id)

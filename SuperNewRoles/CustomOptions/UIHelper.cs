@@ -104,6 +104,9 @@ namespace SuperNewRoles.CustomOptions
 
             if (value is float floatValue)
             {
+                if (CustomOptionTaskRateAttribute.IsOff(option.Attribute, value))
+                    return CustomOptionTaskRateAttribute.OffLabel;
+
                 var floatAttribute = option.Attribute as CustomOptionFloatAttribute;
                 if (floatAttribute != null)
                 {

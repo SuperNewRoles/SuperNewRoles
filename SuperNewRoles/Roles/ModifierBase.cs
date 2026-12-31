@@ -33,6 +33,7 @@ internal abstract class ModifierBase<T> : BaseSingleton<T>, IModifierBase where 
     public virtual Func<ExPlayerControl, string> ModifierMark => _ => "{0}" + ModHelpers.Cs(RoleColor, ModifierSymbol);
     public virtual RoleId[] RelatedRoleIds { get; } = [];
     public virtual bool HiddenOption { get; } = false;
+    public virtual bool CanAssign(int impostorCount) => true;
     public virtual bool AssignFilter { get; } = false;
     public virtual bool SupportsAssignFilter => AssignFilter;
     public virtual RoleId[] DoNotAssignRoles { get; } = [];
@@ -65,6 +66,8 @@ public interface IModifierBase : IRoleInformation
     public string ModifierSymbol { get; }
     public Func<ExPlayerControl, string> ModifierMark { get; }
     public bool HiddenOption { get; }
+    /// <summary>個々の候補者の絞り込み前に、このモディファイアを抽選対象に含めるか判定する。</summary>
+    public bool CanAssign(int impostorCount);
     public bool AssignFilter { get; }
     public bool SupportsAssignFilter => AssignFilter;
     public RoleId[] DoNotAssignRoles { get; }

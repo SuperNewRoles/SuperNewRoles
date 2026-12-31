@@ -131,14 +131,20 @@ internal static class DiscordResultWebhook
         return string.Join(" → ", history.Select(id => id.Equals(default(T)) ? "−" : RoleLabel(id)));
     }
 
+    // x & (x - 1) は最下位の立っているビットを1つ消す。
+    // None（0）を除き、結果が0になる単独フラグだけを残して、複合値による記号の重複表示を防ぐ。
+    private static readonly ModifierRoleId[] ModifierFlags = Enum.GetValues<ModifierRoleId>()
+        .Where(id => id != ModifierRoleId.None && ((int)id & ((int)id - 1)) == 0)
+        .ToArray();
+
     internal static string ModifierHistory(List<ModifierRoleId> history, ModifierRoleId current,
         Func<ModifierRoleId, string> label)
     {
         if (history == null || history.Count == 0) history = new() { current };
         if (history.All(id => id == ModifierRoleId.None)) return "";
-        var states = history.Select(id => id == ModifierRoleId.None ? "−" :
-            string.Concat(id.ToString().Split(", ").Select(key => label(Enum.Parse<ModifierRoleId>(key)))));
-        return history.Count == 1 ? states.First() : $"({string.Join(" → ", states)})";
+        string FormatState(ModifierRoleId state) => state == ModifierRoleId.None ? "−" :
+            string.Concat(ModifierFlags.Where(flag => (state & flag) != 0).Select(label));
+        return history.Count == 1 ? FormatState(history[0]) : $"({string.Join(" → ", history.Select(FormatState))})";
     }
 
     private static string RoleLabel<T>(T id, Color? overrideColor = null) where T : struct, Enum

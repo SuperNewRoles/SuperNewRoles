@@ -1083,6 +1083,10 @@ class BalancerAbility : AbilityBase, IAbilityCount
                     controller.Player.ToggleName(active: false);
                     SkinViewData skin = ShipStatus.Instance.CosmeticsCache.GetSkin(controller.initData.outfit.SkinId);
                     controller.Player.FixSkinSprite(skin.EjectFrame);
+                    // 2人目は本体の Begin を通らないため、カスタム装備の追従先にも追放用の位置を設定する。
+                    var cosmetics = controller.Player.cosmetics;
+                    cosmetics.hat.transform.localPosition = controller.exileHatPosition;
+                    cosmetics.visor.transform.localPosition = controller.exileVisorPosition;
                     AudioClip sound = null;
                     if (controller.EjectSound != null)
                     {

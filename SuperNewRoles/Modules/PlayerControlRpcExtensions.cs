@@ -31,7 +31,7 @@ public static class PlayerControlRpcExtensions
     [CustomRPC]
     public static void RpcCustomSetModifierRole(this ExPlayerControl player, ModifierRoleId modifierRoleId)
     {
-        player.SetModifierRole(modifierRoleId);
+        player.SetModifierRole(modifierRoleId, initialAssignment: true);
     }
     [CustomRPC]
     public static void RpcCustomSetModifierRoleInGame(this ExPlayerControl player, ModifierRoleId modifierRoleId)

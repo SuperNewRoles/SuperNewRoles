@@ -199,7 +199,7 @@ public partial class CustomCosmeticsLoader
             if (layer?.ModdedCosmetics == null)
                 continue;
 
-            layer.ModdedCosmetics.SetActive(visible);
+            layer.SetDisplayActive(visible);
             if (!visible)
             {
                 layer.HideBody = (false, false);
@@ -355,6 +355,11 @@ public partial class CustomCosmeticsLoader
             {
                 string jsonContent = ft.content;
                 CustomCosmeticsJsonNode json = CustomCosmeticsJsonNode.Parse(jsonContent);
+                if (!HasCosmeticsSection(json))
+                {
+                    Logger.Error($"対応するコスメの配布一覧が見つかりません: {url}");
+                    continue;
+                }
                 List<CosmeticsDownloadJob> jobs = CollectDownloadJobs(url, json, isAndroid);
                 foreach (CosmeticsDownloadJob job in jobs)
                 {
@@ -372,14 +377,13 @@ public partial class CustomCosmeticsLoader
                         spriteJobs.Add(job);
                 }
 
-                if (json["assetbundles"] == null)
-                    Logger.Error($"assetbundlesが見つかりません: {url}");
-
-                CustomCosmeticsJsonNode hatsToken = json["hats"];
+                CustomCosmeticsJsonNode hatsToken = json.GetArray("hats");
                 if (hatsToken != null)
                 {
                     for (var hat = hatsToken.First; hat != null; hat = hat.Next)
                     {
+                        string hatName = GetSpriteItemName(hat, isHat: true);
+                        if (hatName == null) continue;
                         string packageName = hat["package"]?.ToString() ?? "NONE_PACKAGE";
                         if (!packageMap.TryGetValue(packageName, out var currentPackage))
                         {
@@ -392,43 +396,32 @@ public partial class CustomCosmeticsLoader
                             packageMap[packageName] = currentPackage;
                             loadedPackages.Add(currentPackage);
                         }
-                        bool adaptive = hat["adaptive"] != null ? (bool)hat["adaptive"] : false;
-                        bool resource_bounce = hat["resource"]?.ToString().Contains("bounce") ?? false;
-
-                        string hatName = hat["name"].ToString();
                         string sanitizedHatName = SanitizeFileName(hatName);
+                        var color = CustomCosmeticsHatOptions.GetBool(hat["adaptive"])
+                            ? HatOptionType.Adaptive : HatOptionType.NoAdaptive;
+                        bool bounce = hat.GetNonBlankString("resource")?.Contains("bounce") == true;
 
-                        var front = adaptive ? HatOptionType.Adaptive : HatOptionType.NoAdaptive;
-                        if (resource_bounce)
-                            front |= HatOptionType.Bounce;
-                        var back = hat["backresource"] != null ? adaptive ? HatOptionType.Adaptive : HatOptionType.NoAdaptive : HatOptionType.None;
-                        if (resource_bounce)
-                            back |= HatOptionType.Bounce;
-                        var backflip = hat["backflipresource"] != null ? adaptive ? HatOptionType.Adaptive : HatOptionType.NoAdaptive : HatOptionType.None;
-                        if (resource_bounce)
-                            backflip |= HatOptionType.Bounce;
-                        var flip = hat["flipresource"] != null ? adaptive ? HatOptionType.Adaptive : HatOptionType.NoAdaptive : HatOptionType.None;
-                        if (resource_bounce)
-                            flip |= HatOptionType.Bounce;
-                        var climb = hat["climbresource"] != null ? adaptive ? HatOptionType.Adaptive : HatOptionType.NoAdaptive : HatOptionType.None;
-                        if (resource_bounce)
-                            climb |= HatOptionType.Bounce;
+                        HatOptionType GetOption(string key)
+                        {
+                            var option = hat.GetNonBlankString(key) != null ? color : HatOptionType.None;
+                            return bounce ? option | HatOptionType.Bounce : option;
+                        }
 
                         var hatOption = new CustomCosmeticsHatOptions(
-                            front: front,
-                            back: back,
-                            flip: flip,
-                            flip_back: backflip,
-                            climb: climb,
-                            hideBody: hat["hideBody"] != null ? (bool)hat["hideBody"] : false
+                            front: GetOption("resource"),
+                            back: GetOption("backresource"),
+                            flip: GetOption("flipresource"),
+                            flip_back: GetOption("backflipresource"),
+                            climb: GetOption("climbresource"),
+                            hideBody: CustomCosmeticsHatOptions.GetBool(hat["hideBody"])
                         );
 
                         CustomCosmeticsHat customCosmeticsHat = new(
                             hatName,
-                            hat["name"]?.ToString(),
+                            hatName,
                             hatName,
                             GetSpritePathBase(currentPackage.name, sanitizedHatName),
-                            hat["author"].ToString(),
+                            hat["author"]?.ToString() ?? string.Empty,
                             currentPackage,
                             hatOption,
                             null
@@ -437,15 +430,15 @@ public partial class CustomCosmeticsLoader
                         moddedHats[customCosmeticsHat.ProdId] = customCosmeticsHat;
                     }
                 }
-                else
-                    Logger.Error($"hatsが見つかりません: {url}");
 
                 // visorsとVisorsの両方のパターンがあるので
-                CustomCosmeticsJsonNode visorsToken = json["visors"] ?? json["Visors"];
+                CustomCosmeticsJsonNode visorsToken = GetVisors(json, out _);
                 if (visorsToken != null)
                 {
                     for (var visor = visorsToken.First; visor != null; visor = visor.Next)
                     {
+                        string visorName = GetSpriteItemName(visor);
+                        if (visorName == null) continue;
                         string packageName = visor["package"]?.ToString() ?? "NONE_PACKAGE";
                         if (!packageMap.TryGetValue(packageName, out var currentPackage))
                         {
@@ -458,24 +451,21 @@ public partial class CustomCosmeticsLoader
                             packageMap[packageName] = currentPackage;
                             loadedPackages.Add(currentPackage);
                         }
-                        bool adaptive = visor["adaptive"] != null ? (bool)visor["adaptive"] : false;
-
-                        string visorName = visor["name"].ToString();
                         string sanitizedVisorName = SanitizeFileName(visorName);
 
                         var visorOption = new CustomCosmeticsVisorOptions(
-                            adaptive,
-                            visor["flipresource"] != null,
-                            visor["isSNR"] != null ? (bool)visor["isSNR"] : false
+                            CustomCosmeticsHatOptions.GetBool(visor["adaptive"]),
+                            visor.GetNonBlankString("flipresource") != null,
+                            CustomCosmeticsHatOptions.GetBool(visor["isSNR"])
                         );
-                        visorOption.climb = visor["climbresource"] != null;
+                        visorOption.climb = visor.GetNonBlankString("climbresource") != null;
 
                         CustomCosmeticsVisor customCosmeticsVisor = new(
                             visorName,
-                            visor["name"]?.ToString(),
+                            visorName,
                             visorName,
                             GetSpritePathBase(currentPackage.name, sanitizedVisorName),
-                            visor["author"].ToString(),
+                            visor["author"]?.ToString() ?? string.Empty,
                             currentPackage,
                             visorOption,
                             null
@@ -484,15 +474,14 @@ public partial class CustomCosmeticsLoader
                         moddedVisors[customCosmeticsVisor.ProdId] = customCosmeticsVisor;
                     }
                 }
-                else
-                    Logger.Error($"visorsが見つかりません: {url}");
 
-                // nameplatesとNamePlatesの両方のパターンがあるので
-                CustomCosmeticsJsonNode namePlatesToken = json["nameplates"];
+                CustomCosmeticsJsonNode namePlatesToken = json.GetArray("nameplates");
                 if (namePlatesToken != null)
                 {
                     for (var namePlate = namePlatesToken.First; namePlate != null; namePlate = namePlate.Next)
                     {
+                        string namePlateName = GetSpriteItemName(namePlate);
+                        if (namePlateName == null) continue;
                         string packageName = namePlate["package"]?.ToString() ?? "NONE_PACKAGE";
                         if (!packageMap.TryGetValue(packageName, out var currentPackage))
                         {
@@ -506,15 +495,14 @@ public partial class CustomCosmeticsLoader
                             loadedPackages.Add(currentPackage);
                         }
 
-                        string namePlateName = namePlate["name"].ToString();
                         string sanitizedNamePlateName = SanitizeFileName(namePlateName);
 
                         CustomCosmeticsNamePlate customCosmeticsNamePlate = new(
                             namePlateName,
-                            namePlate["name"]?.ToString(),
+                            namePlateName,
                             namePlateName,
                             GetSpritePathBase(currentPackage.name, sanitizedNamePlateName),
-                            namePlate["author"].ToString(),
+                            namePlate["author"]?.ToString() ?? string.Empty,
                             currentPackage,
                             null
                         );
@@ -1289,6 +1277,12 @@ public partial class CustomCosmeticsLoader
         request.downloadProgressChanged = progressTracker.Report;
 
         yield return request.SendWebRequest();
+        if (GetSpriteRetry(request) is { } retry)
+        {
+            request = retry;
+            spriteUrl = retry.url;
+            yield return request.SendWebRequest();
+        }
 
         if (string.IsNullOrEmpty(request.error))
         {

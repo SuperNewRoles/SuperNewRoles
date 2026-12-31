@@ -20,7 +20,6 @@ class Mushroomer : RoleBase<Mushroomer>
             MushroomExplosionCount,
             MushroomExplosionRange,
             MushroomExplosionDurationTime,
-            MushroomerHasGasMask,
             MushroomerActiveUsedMushroom
         )
     ];

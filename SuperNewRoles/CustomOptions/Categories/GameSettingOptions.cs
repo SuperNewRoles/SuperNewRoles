@@ -44,6 +44,8 @@ public static class GameSettingOptions
     public static bool ShowGhostRolesToImpostor;
     [CustomOptionBool("HideRolesFromGhostRolePlayers", false, parentFieldName: nameof(Categories.GameSettings))]
     public static bool HideRolesFromGhostRolePlayers;
+    [CustomOptionBool(nameof(HideGhostChatWhileRevivable), false, parentFieldName: nameof(Categories.GameSettings))]
+    public static bool HideGhostChatWhileRevivable;
     [CustomOptionSelect("GhostVoteDisplay", typeof(GhostVoteDisplayType), "GhostVoteDisplayType.", parentFieldName: nameof(Categories.GameSettings), defaultValue: GhostVoteDisplayType.Vanilla)]
     public static GhostVoteDisplayType GhostVoteDisplay;
 
