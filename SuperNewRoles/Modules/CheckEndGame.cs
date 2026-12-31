@@ -42,23 +42,25 @@ public static class CoStartGamePatch
 {
     public static void Postfix()
     {
-        CheckGameEndPatch.CouldCheckEndGame = true;
-        EndGamer.ResetPendingWin();
+        CheckGameEndPatch.ResetForMatch();
         DiscordResultWebhook.BeginMatch();
         SuperNewRoles.Events.PostMeetingSpawnTracker.Reset();
     }
 }
 
-// バニラの会議開始処理もタスク勝利を確認するため、デバッグのゲーム終了無効化を適用する。
+// 通報時のバニラ判定は勝者の同期を経由せずに RpcEndGame を呼ぶ。
 [HarmonyPatch(typeof(GameManager), nameof(GameManager.CheckTaskCompletion))]
 public static class CheckTaskCompletionPatch
 {
     public static bool Prefix(ref bool __result)
     {
-        if (!CustomOptionManager.DebugMode || !CustomOptionManager.DebugModeNoGameEnd)
-            return true;
-
         __result = false;
+        if (CustomOptionManager.DebugMode && CustomOptionManager.DebugModeNoGameEnd) return false;
+        if (DestroyableSingleton<TutorialManager>.InstanceExists || ModHelpers.IsHnS()) return true;
+        if (!AmongUsClient.Instance.AmHost) return false;
+
+        CheckGameEndPatch.CheckNormalGame(beforeMeeting: true);
+        __result = CheckGameEndPatch.IsEnding;
         return false;
     }
 }
@@ -93,23 +95,46 @@ public static class CheckGameEndPatch
     public static bool CouldCheckEndGame = true;
     // 最後のインポスターが追放されても、交換先に役職が移るまで人数は未確定。
     internal static bool CanEvaluateVictory => CouldCheckEndGame && !MoiraMeetingAbility.HasPendingRoleTransfer;
+    internal static bool IsEnding => EndGamer.HasPendingWin || EndGameManagerSetUpPatch.ResultFinalized;
+
+    internal static void ResetForMatch()
+    {
+        _nextCheckTime = 0f;
+        CouldCheckEndGame = true;
+        EndGameManagerSetUpPatch.ResetResult();
+        EndGamer.ResetPendingWin();
+    }
 
     public static bool Prefix()
     {
+        CheckNormalGame(beforeMeeting: false);
+        return false;
+    }
+
+    internal static void CheckNormalGame(bool beforeMeeting)
+    {
+        if (!CanEvaluateVictory || IsEnding) return;
         try
         {
-            return HandleGameEndCheck(false);
+            if (beforeMeeting)
+            {
+                if (GameData.Instance == null) return;
+                GameData.Instance.RecomputeTaskCounts();
+                if (GameSettingOptions.DisableTaskWin || !GameState.AreCrewTasksComplete()) return;
+                // 定期判定の待ち時間中でも会議開始前に通常の勝利優先度を適用する。
+                _nextCheckTime = 0f;
+            }
+            HandleGameEndCheck(false);
         }
         catch (Exception ex)
         {
             Logger.Error($"ゲーム終了チェック中にエラーが発生: {ex}");
-            return true; // エラー時はバニラの処理に任せる
         }
     }
 
     public static bool HandleGameEndCheck(bool isHnS)
     {
-        if (!CanEvaluateVictory || EndGamer.HasPendingWin) return false;
+        if (!CanEvaluateVictory || IsEnding) return false;
         if (CustomOptionManager.DebugMode && CustomOptionManager.DebugModeNoGameEnd)
         {
             SuperNewRoles.Events.PostMeetingSpawnTracker.ConfirmMeetingContinued();
@@ -162,7 +187,7 @@ public static class CheckGameEndPatch
 
     internal static bool TryResolveBlackHatHackerVictory(bool gameContinues)
     {
-        if (!AmongUsClient.Instance.AmHost || !CanEvaluateVictory || ShipStatus.Instance == null ||
+        if (!AmongUsClient.Instance.AmHost || !CanEvaluateVictory || IsEnding || ShipStatus.Instance == null ||
             MeetingHud.Instance != null || ExileController.Instance != null)
             return false;
 
@@ -170,10 +195,9 @@ public static class CheckGameEndPatch
             EndGamer.CanWinWithRole(player) && player.GetAbility<BlackHatHackerAbility>()?.CanWin(gameContinues) == true);
         if (winner == null) return false;
 
-        ShipStatus.Instance.enabled = false;
         EndGamer.EndGame((GameOverReason)CustomGameOverReason.BlackHatHackerWin, WinType.SingleNeutral,
             [winner], BlackHatHacker.Instance.RoleColor, "BlackHatHacker");
-        return true;
+        return IsEnding;
     }
 
     private static VictoryType? DeterminePriorityVictory(GameState state)
@@ -240,8 +264,7 @@ public static class CheckGameEndPatch
 
     public static void EndGame(VictoryType victoryType)
     {
-        if (ShipStatus.Instance != null)
-            ShipStatus.Instance.enabled = false;
+        if (IsEnding || !AmongUsClient.Instance.AmHost) return;
 
         var reason = MapVictoryTypeToGameOverReason(victoryType);
         (var winners, var color, var upperText) = GetEndGameData(victoryType);
@@ -340,8 +363,10 @@ public sealed class GameState : IDisposable
         IsValid && (IsSabotageActiveOfType(SabotageSystemType.LifeSupport) ||
                    IsSabotageActiveOfType(SabotageSystemType.Critical));
 
-    public bool IsAllTasksCompleted() =>
-        GameData.Instance != null &&
+    public bool IsAllTasksCompleted() => AreCrewTasksComplete();
+
+    internal static bool AreCrewTasksComplete() =>
+        GameData.Instance != null && GameData.Instance.TotalTasks > 0 &&
         GameData.Instance.TotalTasks <= GameData.Instance.CompletedTasks;
 
     private bool IsSabotageActiveOfType(SabotageSystemType type)

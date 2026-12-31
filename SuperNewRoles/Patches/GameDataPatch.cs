@@ -17,23 +17,26 @@ public static class GameDataRecomputeTaskCountsPatch
     public static void Postfix(GameData __instance)
     {
         if (!AmongUsClient.Instance.AmHost) return;
-        __instance.TotalTasks = 0;
+        // 集計途中の例外や未同期のタスクで、前回値や一部の人数だけで勝利させない。
+        __instance.TotalTasks = 1;
         __instance.CompletedTasks = 0;
+        int total = 0;
+        int completed = 0;
         foreach (var player in ExPlayerControl.ExPlayerControls)
         {
             NetworkedPlayerInfo playerInfo = player.Data;
+            if (playerInfo == null) return;
             // 切断していないクルーメイトのタスクのみカウント
             if (!playerInfo.Disconnected && player.roleBase?.WinnerTeam == WinnerTeamType.Crewmate && player.IsCountTask())
             {
                 var (playerCompleted, playerTotal) = player.GetAllTaskForShowProgress();
-                __instance.TotalTasks += playerTotal;
-                __instance.CompletedTasks += playerCompleted;
+                if (playerCompleted < 0 || playerTotal < 0) return;
+                total += playerTotal;
+                completed += System.Math.Min(playerCompleted, playerTotal);
             }
         }
-        // タスクが存在しない場合のフォールバック
-        if (__instance.TotalTasks <= 0)
-            __instance.TotalTasks = 1;
-        else if (__instance.TotalTasks != __instance.CompletedTasks)
-            __instance.TotalTasks += 2;
+        if (total == 0) return;
+        __instance.TotalTasks = completed == total ? total : total + 2;
+        __instance.CompletedTasks = completed;
     }
 }

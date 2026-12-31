@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AmongUs.GameOptions;
+using HarmonyLib;
 using SuperNewRoles.Ability;
 using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Events;
@@ -49,7 +50,7 @@ public class ExPlayerControl
     public PlayerPhysics MyPhysics => Player?.MyPhysics;
     public CustomNetworkTransform NetTransform => Player?.NetTransform;
     public CosmeticsLayer cosmetics => Player?.cosmetics;
-    public bool moveable => Player?.moveable ?? false;
+    public bool moveable => Player != null && Player.moveable && !IsMovementBlocked;
     public Vector2 GetTruePosition() => Player?.GetTruePosition() ?? Vector2.zero;
     public float MaxReportDistance => Player?.MaxReportDistance ?? 1f;
     public Transform transform => Player?.transform;
@@ -991,6 +992,11 @@ public class ExPlayerControl
         (int complete, int all) result = ModHelpers.TaskCompletedData(Data);
         return (result.complete, ResolveRequiredTaskCount(result.all));
     }
+    internal bool IsMovementBlocked => this == LocalPlayer && MovementCheckEvent.Instance.HasListeners &&
+        IsAlive() && AmongUsClient.Instance != null &&
+        AmongUsClient.Instance.GameState == InnerNet.InnerNetClient.GameStates.Started &&
+        MovementCheckEvent.Instance.IsBlocked();
+
     // 複数の能力が同時に制限している場合は、最後の能力が解除されるまで進入を禁止する。
     private readonly HashSet<AbilityBase> ventEntryBlockers = new();
     private bool requestedVentExit;
@@ -1352,6 +1358,18 @@ public class ExPlayerControl
         return $"{Data?.PlayerName}({PlayerId}): {Role} {AbilityCount}";
     }
 }
+
+[HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.CanMove), MethodType.Getter)]
+internal static class AbilityMovementPatch
+{
+    private static void Postfix(PlayerControl __instance, ref bool __result)
+    {
+        var local = ExPlayerControl.LocalPlayer;
+        if (__result && local != null && local.Player == __instance && local.IsMovementBlocked)
+            __result = false;
+    }
+}
+
 public static class ExPlayerControlExtensions
 {
     public static void AddAbility(this ExPlayerControl player, AbilityBase ability, AbilityParentBase parent)

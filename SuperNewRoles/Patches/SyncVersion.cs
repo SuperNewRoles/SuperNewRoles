@@ -374,12 +374,13 @@ public static class SyncVersion
     {
         var client = AmongUsClient.Instance;
         if (client == null || !client.AmHost) return false;
-        return client.NetworkMode switch
+        bool versionBlocked = client.NetworkMode switch
         {
             NetworkModes.LocalGame => HasLocalRpcMapMismatch(),
             NetworkModes.OnlineGame => !CanHostStartGame(),
             _ => false
         };
+        return versionBlocked || LobbyOptionSync.ShouldBlockStart();
     }
 
     /// <summary>
@@ -392,7 +393,7 @@ public static class SyncVersion
         public static bool Prefix(GameStartManager __instance)
         {
             if (!ShouldBlockHostStart()) return true;
-            Logger.Warning("Cannot start game: version sync requirements are not met.");
+            Logger.Warning("Cannot start game: version or option sync requirements are not met.");
             if (GameData.Instance != null && GameData.Instance.PlayerCount >= __instance.MinPlayers)
                 __instance.StartCoroutine(Effects.SwayX(__instance.PlayerCounter.transform));
             return false;
@@ -412,7 +413,7 @@ public static class SyncVersion
         {
             if (!ShouldBlockHostStart()) return true;
 
-            Logger.Warning("Cannot finalize game start: version sync requirements are not met.");
+            Logger.Warning("Cannot finalize game start: version or option sync requirements are not met.");
             __instance.ResetStartState();
             return false;
         }
@@ -427,6 +428,10 @@ public static class SyncVersion
     {
         public static void Prefix(GameStartManager __instance)
         {
+            // スキップ時は同じフレームのPostfixで残り時間が0になるため、確認済みの応答を維持する。
+            LobbyOptionSync.Update(!CustomOptionManager.SkipStartGameCountdown &&
+                                   __instance.startState == GameStartManager.StartingStates.Countdown &&
+                                   __instance.countDownTimer > 1f);
             // Update がカウントダウンを完了し、ロビーを破棄する前に取り消す。
             if (__instance.startState == GameStartManager.StartingStates.Countdown &&
                 __instance.countDownTimer <= Time.deltaTime &&
@@ -490,6 +495,7 @@ public static class SyncVersion
     {
         public static void Postfix()
         {
+            LobbyOptionSync.Reset();
             VersionData.ClearTrackedState();
             RetryManager.CreateRetryTask(
                 () => IsConnectedGameSession() && PlayerControl.LocalPlayer != null,
@@ -499,7 +505,7 @@ public static class SyncVersion
                 "SyncVersion.WaitLocalPlayer"
             );
             QueueSyncTask(SendSyncVersion, 5f, "SyncVersion.SendSyncVersion.Delay5");
-            RoleOptionManager.DelayedSyncTasks.Clear();
+            RoleOptionManager.CancelPendingSync();
 
         }
     }
