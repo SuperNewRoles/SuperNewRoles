@@ -67,7 +67,7 @@ public static class EndGamer
             ResetPendingWin();
             return;
         }
-        if (!CheckGameEndPatch.CouldCheckEndGame)
+        if (!CheckGameEndPatch.CanEvaluateVictory)
         {
             pendingResolution = new LateTask(ResolveCompetingWin, 0.1f, nameof(ResolveCompetingWin), log: false);
             return;

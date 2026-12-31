@@ -68,7 +68,7 @@ public static class CheckGameEndPatchHnS
 {
     public static bool Prefix(LogicGameFlowHnS __instance)
     {
-        if (!CheckGameEndPatch.CouldCheckEndGame) return false;
+        if (!CheckGameEndPatch.CanEvaluateVictory) return false;
         try
         {
             if (!DestroyableSingleton<TutorialManager>.InstanceExists && __instance.AllTimersExpired())
@@ -91,10 +91,11 @@ public static class CheckGameEndPatch
     private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(0.15);
     private static float _nextCheckTime;
     public static bool CouldCheckEndGame = true;
+    // 最後のインポスターが追放されても、交換先に役職が移るまで人数は未確定。
+    internal static bool CanEvaluateVictory => CouldCheckEndGame && !MoiraMeetingAbility.HasPendingRoleTransfer;
 
     public static bool Prefix()
     {
-        if (!CouldCheckEndGame) return false;
         try
         {
             return HandleGameEndCheck(false);
@@ -108,7 +109,7 @@ public static class CheckGameEndPatch
 
     public static bool HandleGameEndCheck(bool isHnS)
     {
-        if (EndGamer.HasPendingWin) return false;
+        if (!CanEvaluateVictory || EndGamer.HasPendingWin) return false;
         if (CustomOptionManager.DebugMode && CustomOptionManager.DebugModeNoGameEnd)
         {
             SuperNewRoles.Events.PostMeetingSpawnTracker.ConfirmMeetingContinued();
@@ -161,7 +162,7 @@ public static class CheckGameEndPatch
 
     internal static bool TryResolveBlackHatHackerVictory(bool gameContinues)
     {
-        if (!AmongUsClient.Instance.AmHost || !CouldCheckEndGame || ShipStatus.Instance == null ||
+        if (!AmongUsClient.Instance.AmHost || !CanEvaluateVictory || ShipStatus.Instance == null ||
             MeetingHud.Instance != null || ExileController.Instance != null)
             return false;
 
