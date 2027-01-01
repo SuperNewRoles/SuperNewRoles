@@ -10,10 +10,31 @@ internal readonly record struct TitanStompFrame(float SinceLanding)
     private const float FallDuration = 0.2f;
     private const float HoldDuration = 0.7f;
     private const float RetractDuration = 0.35f;
+    private const float ReturnStart = 0.5f;
+    private const float ReturnEnd = 0.9f;
 
     // 待ち時間0秒や通信遅延の大きな端末でも、落下する動きだけは残す。
     public static float LandingDelay(float delay, float latency) => Math.Max(FallDuration, delay - latency);
-    public bool ShouldReturn => SinceLanding >= 0.5f;
+    public bool ShouldReturn => SinceLanding >= ReturnStart;
+    public bool CameraReturned => SinceLanding >= ReturnEnd;
+    public float CameraProgress
+    {
+        get
+        {
+            float t = Math.Clamp((SinceLanding - ReturnStart) / (ReturnEnd - ReturnStart), 0f, 1f);
+            return t * (2f - t);
+        }
+    }
+
+    // 元の視点に着いてから、足が消えるまでの最後の0.15秒で自分と影を同時に戻す。
+    public float ViewOpacity
+    {
+        get
+        {
+            float t = Math.Clamp((SinceLanding - ReturnEnd) / (HoldDuration + RetractDuration - ReturnEnd), 0f, 1f);
+            return t * t * (3f - 2f * t);
+        }
+    }
     public bool Finished => SinceLanding >= HoldDuration + RetractDuration;
     public bool CanCrush => SinceLanding >= 0f && !Finished;
     public float Retract => Math.Clamp((SinceLanding - HoldDuration) / RetractDuration, 0f, 1f);

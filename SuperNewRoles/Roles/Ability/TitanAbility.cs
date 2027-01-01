@@ -113,8 +113,17 @@ public class TitanAbility : CustomButtonBase
                 Finish();
                 return;
             }
+            if (frame.ShouldReturn)
+            {
+                if (IsVanished)
+                {
+                    IsVanished = false;
+                    // 他の端末での復帰と無敵解除は従来の時刻。本人の表示はカメラに合わせる。
+                    if (!Player.AmOwner) _opacityFader.Apply(Player, 1f);
+                }
+                if (Player.AmOwner) _overview.Return(Player, frame);
+            }
             // カメラが戻った後も、足が消えるまでは新しく入った人を踏み潰す。
-            if (frame.ShouldReturn && IsVanished) Reappear(snapCamera: false);
             if (frame.CanCrush && Player.AmOwner) CrushNewVictims();
             return;
         }
@@ -201,30 +210,17 @@ public class TitanAbility : CustomButtonBase
         if (!IsBusy) return;
         _foot?.Destroy();
         _foot = null;
-        if (IsVanished)
-            Reappear(snapCamera: true);
+        if (IsVanished || Player.AmOwner)
+        {
+            IsVanished = false;
+            _opacityFader.StopAll();
+            if (Player?.Player != null) ModHelpers.SetOpacity(Player.Player, 1f);
+        }
         if (Player.AmOwner)
         {
             _overview.RestoreView(Player);
             ResetTimer();
         }
-    }
-
-    private void Reappear(bool snapCamera)
-    {
-        IsVanished = false;
-        if (snapCamera)
-        {
-            _opacityFader.StopAll();
-            if (Player?.Player != null) ModHelpers.SetOpacity(Player.Player, 1f);
-        }
-        else
-        {
-            _opacityFader.Apply(Player, 1f);
-        }
-        if (Player?.Player == null || !Player.AmOwner) return;
-
-        _overview.Exit(Player, snapCamera);
     }
 
     // 生存者からは本人も含めて完全に見えない。幽霊には居場所が分かるよう薄く見せる。
@@ -256,8 +252,11 @@ internal sealed class TitanOverviewCamera
 
     private readonly List<Renderer> _hiddenRenderers = new();
     private TitanCameraAnchor _anchor;
+    private Vector2? _returnFrom;
     private GameObject _roomLabel;
-    private GameObject _shadowQuad;
+    private MeshRenderer _shadowQuad;
+    private MaterialPropertyBlock _shadowFade;
+    private MaterialPropertyBlock _originalShadow;
     private int _hiddenLayers;
     private int _zoomSize;
 
@@ -271,8 +270,8 @@ internal sealed class TitanOverviewCamera
         hud.PlayerCam.Target = _anchor;
         if (hud.ShadowQuad.gameObject.activeSelf)
         {
-            _shadowQuad = hud.ShadowQuad.gameObject;
-            _shadowQuad.SetActive(false);
+            _shadowQuad = hud.ShadowQuad;
+            _shadowQuad.gameObject.SetActive(false);
         }
 
         HidePlayers();
@@ -285,34 +284,74 @@ internal sealed class TitanOverviewCamera
         }
     }
 
-    // カメラが戻る途中で視界の四角い縁や遠くのプレイヤーが映らないよう、足が消える時にまとめて戻す。
+    public void Return(ExPlayerControl player, TitanStompFrame frame)
+    {
+        if (!frame.CameraReturned)
+        {
+            var camera = FastDestroyableSingleton<HudManager>.Instance.PlayerCam;
+            _returnFrom ??= camera.centerPosition;
+            // 追従の内部位置も更新しないと、対象を本人に切り替えた次のフレームに引き戻される。
+            camera.centerPosition = Vector2.Lerp(_returnFrom.Value, player.transform.position, frame.CameraProgress);
+            _anchor.transform.position = camera.centerPosition;
+            camera.SnapToTarget();
+            return;
+        }
+
+        RestoreCamera(player);
+        float opacity = frame.ViewOpacity;
+        ModHelpers.SetOpacity(player.Player, opacity);
+        if (_shadowQuad == null) return;
+
+        // 共有マテリアルの色は変更せず、視界の影だけを薄い状態から戻す。
+        if (_shadowFade == null)
+        {
+            _shadowFade = new MaterialPropertyBlock();
+            if (_shadowQuad.HasPropertyBlock())
+            {
+                _originalShadow = new MaterialPropertyBlock();
+                _shadowQuad.GetPropertyBlock(_originalShadow);
+                _shadowQuad.GetPropertyBlock(_shadowFade);
+            }
+        }
+        var color = _shadowQuad.sharedMaterial.color;
+        color.a *= opacity;
+        _shadowFade.SetColor("_Color", color);
+        _shadowQuad.SetPropertyBlock(_shadowFade);
+        if (!_shadowQuad.gameObject.activeSelf) _shadowQuad.gameObject.SetActive(true);
+    }
+
     public void RestoreView(ExPlayerControl player)
     {
-        // 賢者の反射や会議で復帰の補間が中断されても、拡大した画面にラベルを出さない。
-        Patches.HawkZoom.SnapToManualTarget();
-        if (_shadowQuad != null && player.IsAlive()) _shadowQuad.SetActive(true);
+        RestoreCamera(player);
+        if (_shadowQuad != null)
+        {
+            if (_shadowFade != null) _shadowQuad.SetPropertyBlock(_originalShadow);
+            if (player.IsAlive()) _shadowQuad.gameObject.SetActive(true);
+        }
         _shadowQuad = null;
+        _shadowFade = _originalShadow = null;
+    }
+
+    private void RestoreCamera(ExPlayerControl player)
+    {
+        if (_anchor == null) return;
+
+        var camera = FastDestroyableSingleton<HudManager>.Instance.PlayerCam;
+        camera.centerPosition = player.transform.position;
+        camera.SetTarget(player.Player);
+        GameObject.Destroy(_anchor.gameObject);
+        _anchor = null;
+        _returnFrom = null;
+        // 反射や会議で中断された場合も、位置と倍率を確定してから表示を許可する。
+        Patches.HawkZoom.SnapToManualTarget();
         ShowPlayers();
         if (_roomLabel != null) _roomLabel.SetActive(true);
         _roomLabel = null;
     }
 
-    public void Exit(ExPlayerControl player, bool snap)
-    {
-        if (_anchor == null) return;
-
-        var hud = FastDestroyableSingleton<HudManager>.Instance;
-        if (snap)
-            hud.PlayerCam.SetTarget(player.Player);
-        else
-            hud.PlayerCam.Target = player.Player;
-        GameObject.Destroy(_anchor.gameObject);
-        _anchor = null;
-    }
-
     public void ApplyZoom(HawkEventData data)
     {
-        if (_anchor == null) return;
+        if (_anchor == null || _returnFrom.HasValue) return;
         data.RefCancelZoom = true;
         data.RefAcceleration = true;
         data.RefZoomSize = _zoomSize;

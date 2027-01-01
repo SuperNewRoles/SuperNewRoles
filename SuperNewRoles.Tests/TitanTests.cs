@@ -86,6 +86,21 @@ public class TitanTests
     }
 
     [Theory]
+    [InlineData(0.5f, 0f, 0f)]
+    [InlineData(0.7f, 0.75f, 0f)]
+    [InlineData(0.9f, 1f, 0f)]
+    [InlineData(0.975f, 1f, 0.5f)]
+    [InlineData(1.05f, 1f, 1f)]
+    public void ViewFadesInOnlyAfterCameraReturns(float time, float progress, float opacity)
+    {
+        var frame = new TitanStompFrame(time);
+        Assert.Equal(progress, frame.CameraProgress, 5);
+        Assert.Equal(opacity, frame.ViewOpacity, 5);
+        Assert.Equal(time >= 0.9f, frame.CameraReturned);
+        Assert.Equal(time < 1.05f, frame.CanCrush);
+    }
+
+    [Theory]
     [InlineData(32f, 18f, 16f / 9f, 9)] // 画面と同じ比率ならどちらの辺でも同じ
     [InlineData(64f, 18f, 16f / 9f, 18)] // 横長のマップは横幅に合わせる
     [InlineData(32f, 40f, 16f / 9f, 20)] // 縦長のマップは高さに合わせる
