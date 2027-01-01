@@ -45,6 +45,7 @@ public enum FinalStatus
     TheThirdLittlePigCounterKill,
     ConjurerMagic,
     RocketLauncher,
+    TitanStomp,
 }
 
 public static class FinalStatusListener

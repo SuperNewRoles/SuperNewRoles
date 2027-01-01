@@ -10,6 +10,7 @@ namespace SuperNewRoles.Roles.Modifiers;
 
 class JumboModifier : ModifierBase<JumboModifier>
 {
+    public override bool SwapWithMoira => false;
     public override ModifierRoleId ModifierRole => ModifierRoleId.JumboModifier;
 
     public override Color32 RoleColor => Color.white;

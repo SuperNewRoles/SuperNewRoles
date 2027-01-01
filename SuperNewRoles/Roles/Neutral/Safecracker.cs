@@ -45,28 +45,28 @@ class Safecracker : RoleBase<Safecracker>
     public override RoleTag[] RoleTags { get; } = [RoleTag.SpecialWinner];
     public override RoleOptionMenuType OptionTeam { get; } = RoleOptionMenuType.Neutral;
 
-    [CustomOptionFloat("SafecrackerKillGuardTask", 0f, 100f, 5f, 50f, translationName: "SafecrackerKillGuardTaskSetting", suffix: "%")]
+    [CustomOptionTaskRate(nameof(SafecrackerKillGuardTask), "SafecrackerKillGuardTaskSetting")]
     public static float SafecrackerKillGuardTask;
 
     [CustomOptionInt("SafecrackerMaxKillGuardCount", 1, 15, 1, 1, parentFieldName: nameof(SafecrackerKillGuardTask))]
     public static int SafecrackerMaxKillGuardCount;
 
-    [CustomOptionFloat("SafecrackerExiledGuardTask", 0f, 100f, 5f, 50f, translationName: "SafecrackerExiledGuardTaskSetting", suffix: "%")]
+    [CustomOptionTaskRate(nameof(SafecrackerExiledGuardTask), "SafecrackerExiledGuardTaskSetting")]
     public static float SafecrackerExiledGuardTask;
 
     [CustomOptionInt("SafecrackerMaxExiledGuardCount", 1, 15, 1, 1, parentFieldName: nameof(SafecrackerExiledGuardTask))]
     public static int SafecrackerMaxExiledGuardCount;
 
-    [CustomOptionFloat("SafecrackerUseVentTask", 0f, 100f, 5f, 50f, translationName: "SafecrackerUseVentTaskSetting", suffix: "%")]
+    [CustomOptionTaskRate(nameof(SafecrackerUseVentTask), "SafecrackerUseVentTaskSetting")]
     public static float SafecrackerUseVentTask;
 
-    [CustomOptionFloat("SafecrackerUseSaboTask", 0f, 100f, 5f, 50f, translationName: "SafecrackerUseSaboTaskSetting", suffix: "%")]
+    [CustomOptionTaskRate(nameof(SafecrackerUseSaboTask), "SafecrackerUseSaboTaskSetting")]
     public static float SafecrackerUseSaboTask;
 
-    [CustomOptionFloat("SafecrackerIsImpostorLightTask", 0f, 100f, 5f, 50f, translationName: "SafecrackerIsImpostorLightTaskSetting", suffix: "%")]
+    [CustomOptionTaskRate(nameof(SafecrackerIsImpostorLightTask), "SafecrackerIsImpostorLightTaskSetting")]
     public static float SafecrackerIsImpostorLightTask;
 
-    [CustomOptionFloat("SafecrackerCheckImpostorTask", 0f, 100f, 5f, 50f, translationName: "SafecrackerCheckImpostorTaskSetting", suffix: "%")]
+    [CustomOptionTaskRate(nameof(SafecrackerCheckImpostorTask), "SafecrackerCheckImpostorTaskSetting")]
     public static float SafecrackerCheckImpostorTask;
 
     [CustomOptionBool("SafecrackerChangeTaskPrefab", false, translationName: "SafecrackerChangeTaskPrefabSetting")]

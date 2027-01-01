@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using SuperNewRoles.Events;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Modules.Events;
 using SuperNewRoles.Roles.Ability.CustomButton;
@@ -44,39 +45,39 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
     {
         base.AttachToAlls();
         SubscribeWithAbility(TryKillEvent.Instance, OnTryKill);
+        SubscribeWithAbility(KillResultEvent.Instance, OnKillResult);
         SubscribeWithAbility(PlayerPhysicsFixedUpdateEvent.Instance, PhysicsUpdate);
         SubscribeWithAbility(DieEvent.Instance, OnDie);
+        SubscribeWithAbility(MeetingStartEvent.Instance, _ => ClearShield(restoreMovement: false));
     }
     public override void DetachToAlls()
     {
         base.DetachToAlls();
-        Active = false;
+        ClearShield();
     }
 
     private void OnDie(DieEventData data)
     {
-        if (data.player != Player) return;
-        if (!Active) return;
-        Active = false;
-        if (!data.player.AmOwner) return;
-        data.player.moveable = true;
-        SetCameraLock(false);
+        if (data.player == Player) ClearShield();
     }
 
-    public override void DetachToLocalPlayer()
+    private void ClearShield(bool restoreMovement = true)
     {
-        base.DetachToLocalPlayer();
-        if (Active)
+        if (Active && Player?.Player != null && Player.AmOwner)
         {
-            Player.Player.moveable = true;
+            if (restoreMovement) Player.Player.moveable = true;
             SetCameraLock(false);
         }
+        Active = false;
+        Guarded = false;
+        isEffectActive = false;
     }
 
     public override void OnClick()
     {
+        if (Player.IsDead() || MeetingHud.Instance != null) return;
         RpcSetWiseManStatus(true, Player.transform.position);
-        SetCameraLock(true);
+        if (Active) SetCameraLock(true);
     }
 
     private static void SetCameraLock(bool locked)
@@ -88,22 +89,25 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
 
     private void OnTryKill(TryKillEventData data)
     {
-        if (!data.RefSuccess || Guarded) return;
-        if (data.RefTarget != Player) return;
-        if (data.Killer == data.RefTarget) return;
-        if (!Active) return;
-        data.RefSuccess = false;
+        if (!Active || Guarded || !data.RefSuccess || data.RefTarget != Player || data.Killer == Player) return;
+        if (data.DeathType == CustomDeathType.TitanStomp &&
+            data.Killer != null && data.Killer.TryGetAbility<TitanAbility>(out var titan) && titan.IgnoreWiseManGuard)
+            return;
+        data.Guard(AbilityId);
+    }
+
+    private void OnKillResult(KillResultEventData data)
+    {
+        if (data.Target != Player || !data.AppliesTo(AbilityId) || Guarded) return;
         Guarded = true;
 
         // 波動砲自体は専用の反射処理に任せる。波動砲持ちの通常キルには反撃する。
-        if (data.DeathType is not (CustomDeathType.WaveCannon or CustomDeathType.WaveCannonSanta))
-        {
-            // 反撃キルはホストのみがRPC送信し、クライアント間の死亡表示ズレを防ぐ
-            if (AmongUsClient.Instance.AmHost && data.Killer != null && data.Killer.IsAlive())
-            {
-                data.Killer.RpcCustomDeath(CustomDeathType.Suicide);
-            }
-        }
+        if (data.DeathType is CustomDeathType.WaveCannon or CustomDeathType.WaveCannonSanta) return;
+        if (!AmongUsClient.Instance.AmHost || data.Killer?.IsAlive() != true) return;
+        if (data.DeathType == CustomDeathType.TitanStomp)
+            Player.RpcCustomDeath(data.Killer, CustomDeathType.TitanReflected);
+        else
+            data.Killer.RpcCustomDeath(CustomDeathType.Suicide);
     }
 
     public override bool CheckIsAvailable()
@@ -114,6 +118,7 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
     [CustomRPC]
     public void RpcSetWiseManStatus(bool isActive, Vector3 position)
     {
+        if (isActive && (Player.IsDead() || MeetingHud.Instance != null)) return;
         Active = isActive;
         this.position = position;
         Guarded = false;

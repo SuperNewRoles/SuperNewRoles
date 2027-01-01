@@ -73,10 +73,19 @@ public class CursedSafeTask
         }
 
         [HarmonyPatch(nameof(SafeMinigame.CheckTumblr)), HarmonyPrefix]
-        public static bool CheckTumblrPrefix(SafeMinigame __instance, float delta, float tumRotZ, int unlatched, int expected)
+        public static bool CheckTumblrPrefix(SafeMinigame __instance, float delta, ref float tumRotZ, int unlatched, int expected)
         {
             if (!Main.IsCursed)
+            {
+                tumRotZ = SafeDial.NormalizeRotation(tumRotZ);
+                if (SafeDial.TryGetReversalRotation(tumRotZ, delta, __instance.lastTumDir, expected, out float previous))
+                {
+                    // 本体がこのフレームの delta を加算した時点で反転を確定させる。
+                    __instance.reversalBuffer = Mathf.Sign(delta) * SafeDial.ReversalThresholdRadians;
+                    tumRotZ = previous;
+                }
                 return true;
+            }
 
             float num = __instance.lastTumDir;
             float num2 = -Mathf.Sign(delta);

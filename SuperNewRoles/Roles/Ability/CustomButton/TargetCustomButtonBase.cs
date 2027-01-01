@@ -24,33 +24,16 @@ public abstract class TargetCustomButtonBase : CustomButtonBase
     public bool TargetIsExist => Target != null;
     public virtual bool IgnoreWalls => false;
     protected virtual bool CanTargetFrankensteinBody => false;
-    public override void OnUpdate()
+    protected override void UpdateTargetBeforeInput(bool active)
     {
-        // Refresh the target before CustomButtonBase handles keyboard input.
-        // Otherwise a target that died/disconnected between HUD updates can consume the click.
-        bool canUpdateTarget = PlayerControl.LocalPlayer?.Data != null &&
-            MeetingHud.Instance == null &&
-            ExileController.Instance == null &&
-            CheckHasButton();
-        if (!canUpdateTarget)
+        if (!active)
         {
             ClearTarget();
-            base.OnUpdate();
             return;
         }
-
-        bool hudActive = HudManager.Instance != null &&
-            (HudManager.Instance.UseButton.isActiveAndEnabled || HudManager.Instance.PetButton.isActiveAndEnabled);
-        if (!hudActive)
-        {
-            ClearTarget();
-            base.OnUpdate();
-            return;
-        }
-
-        Target = SetTarget(onlyCrewmates: OnlyCrewmates, targetPlayersInVents: TargetPlayersInVents, untargetablePlayers: UntargetablePlayers, targetingPlayer: TargetingPlayer, isTargetable: IsTargetable, isDeadPlayerOnly: IsDeadPlayerOnly, ignoreWalls: IgnoreWalls);
+        Target = SetTarget(OnlyCrewmates, TargetPlayersInVents, UntargetablePlayers,
+            TargetingPlayer, IsTargetable, IsDeadPlayerOnly, IgnoreWalls);
         UpdateTargetOutline();
-        base.OnUpdate();
     }
 
     public override void DetachToLocalPlayer()
@@ -67,7 +50,7 @@ public abstract class TargetCustomButtonBase : CustomButtonBase
             return;
         }
 
-        if (_lastShowTarget == Target) return;
+        if (Target == null ? ReferenceEquals(_lastShowTarget, null) : _lastShowTarget == Target.Player) return;
         ClearTargetOutline();
         if (Target != null)
         {
@@ -92,7 +75,8 @@ public abstract class TargetCustomButtonBase : CustomButtonBase
     {
         PlayerControl previousTarget = _lastShowTarget;
         _lastShowTarget = null;
-        if (previousTarget == null) return;
+        // Unityで破棄済みでも辞書からは所有者を外す。
+        if (ReferenceEquals(previousTarget, null)) return;
 
         if (!OutlineOwners.TryGetValue(previousTarget, out var owners))
         {
@@ -108,6 +92,7 @@ public abstract class TargetCustomButtonBase : CustomButtonBase
             return;
         }
 
+        if (previousTarget == null) return;
         TargetCustomButtonBase remainingOwner = owners.First();
         SetOutline(previousTarget, true, remainingOwner.OutlineColor);
     }
@@ -122,73 +107,85 @@ public abstract class TargetCustomButtonBase : CustomButtonBase
     internal bool ShouldCancelClickForTarget()
     {
         if (Target == null) return false;
-        if (Target.Data == null || Target.Data.Disconnected) return true;
-        if (Target.Data.IsDead && IsDeadPlayerOnly?.Invoke() != true) return true;
+        if (!IsRegisteredTarget(Target) || Target.Data.IsDead != (IsDeadPlayerOnly?.Invoke() == true))
+            return true;
         if (ShouldCancelClickForTargetCore()) return true;
         if (CanTargetFrankensteinBody) return false;
-        ExPlayerControl exTarget = Target;
-        return exTarget != null && exTarget.TryGetAbility<FrankensteinAbility>(out var frankensteinAbility) && frankensteinAbility.IsMonster;
+        return Target.TryGetAbility<FrankensteinAbility>(out var frankensteinAbility) && frankensteinAbility.IsMonster;
     }
+    private static bool IsRegisteredTarget(ExPlayerControl target) =>
+        target != null && target.Player != null && target.Data != null && !target.Data.Disconnected &&
+        ReferenceEquals(ExPlayerControl.ById(target.PlayerId), target);
     protected virtual bool ShouldCancelClickForTargetCore() => false;
     private static void SetOutline(PlayerControl player, bool show, Color32 color)
     {
         if (player == null || player.cosmetics == null || player.cosmetics.currentBodySprite == null) return;
         var rend = player.cosmetics.currentBodySprite.BodySprite;
         if (rend == null) return;
-        rend.material.SetFloat("_Outline", show ? 1f : 0f);
+        var material = rend.material;
+        if (material == null) return;
+        material.SetFloat("_Outline", show ? 1f : 0f);
         if (show)
-            rend.material.SetColor("_OutlineColor", color);
+            material.SetColor("_OutlineColor", color);
     }
     public static PlayerControl SetTarget(bool onlyCrewmates = false, bool targetPlayersInVents = false, IEnumerable<PlayerControl> untargetablePlayers = null, PlayerControl targetingPlayer = null, Func<ExPlayerControl, bool> isTargetable = null, Func<bool> isDeadPlayerOnly = null, bool ignoreWalls = false, Func<PlayerControl, Vector2> positionOffset = null)
     {
         if (!ShipStatus.Instance) return null;
-        if (targetingPlayer == null) targetingPlayer = PlayerControl.LocalPlayer;
-        if (targetingPlayer.inVent) return null;
+        // 退室時にはボタンより先に試合データや操作対象が破棄されることがある。
+        targetingPlayer ??= PlayerControl.LocalPlayer;
+        if (targetingPlayer == null || targetingPlayer.Data == null || targetingPlayer.Data.Disconnected || targetingPlayer.inVent)
+            return null;
+        var manager = GameManager.Instance;
+        var gameData = GameData.Instance;
+        if (manager == null || gameData == null) return null;
+        var options = manager.LogicOptions;
+        var allPlayers = gameData.AllPlayers;
+        if (options == null || allPlayers == null) return null;
 
         PlayerControl result = null;
-        float num = GameManager.Instance.LogicOptions.GetKillDistance();
-        bool IsDeadPlayerOnly = isDeadPlayerOnly != null && isDeadPlayerOnly();
+        float closestDistance = options.GetKillDistance();
+        bool targetDead = isDeadPlayerOnly?.Invoke() == true;
+        bool checkWalls = !targetDead && !ignoreWalls;
 
+        byte sourceId = targetingPlayer.PlayerId;
         Vector2 truePosition = targetingPlayer.GetTruePosition();
-        Il2CppSystem.Collections.Generic.List<NetworkedPlayerInfo> allPlayers = GameData.Instance.AllPlayers;
         for (int i = 0; i < allPlayers.Count; i++)
         {
             NetworkedPlayerInfo playerInfo = allPlayers[i];
-            if (playerInfo.Disconnected ||
-                playerInfo.PlayerId == targetingPlayer.PlayerId ||
-                (playerInfo.IsDead && !IsDeadPlayerOnly) ||
-                (!playerInfo.IsDead && IsDeadPlayerOnly) ||
-                (onlyCrewmates && playerInfo.Role.IsImpostor)
-               )
+            if (playerInfo == null || playerInfo.Disconnected ||
+                playerInfo.PlayerId == sourceId || playerInfo.IsDead != targetDead)
                 continue;
-            if (isTargetable != null && !isTargetable(playerInfo))
+            var role = playerInfo.Role;
+            if (role == null || (onlyCrewmates && role.IsImpostor)) continue;
+            var candidate = playerInfo.Object;
+            if (candidate == null || (candidate.inVent && !targetPlayersInVents))
                 continue;
-            PlayerControl @object = playerInfo.Object;
-            if (untargetablePlayers != null &&
-                untargetablePlayers.Any(x => x == @object))
-            {
-                // if that player is not targetable: skip check
+            // 切断時には AllPlayers と SNR 側のプレイヤー登録が別々のタイミングで消える。
+            var exPlayer = ExPlayerControl.ById(playerInfo.PlayerId);
+            if (exPlayer == null || exPlayer.Player != candidate || exPlayer.Data == null || exPlayer.Data.Disconnected)
                 continue;
-            }
-            if (@object == null ||
-                (@object.inVent && !targetPlayersInVents))
+            if (isTargetable != null && !isTargetable(exPlayer))
                 continue;
-            Vector2 vector = @object.GetTruePosition() - truePosition;
+            // 巨大化で姿を消しているプレイヤーは、その場にいないものとして扱う。
+            if (exPlayer.TryGetAbility<TitanAbility>(out var titan) && titan.IsVanished)
+                continue;
+            if (untargetablePlayers != null && untargetablePlayers.Any(x => x == candidate))
+                continue;
+            Vector2 vector = candidate.GetTruePosition() - truePosition;
             if (positionOffset != null)
             {
                 // 角を曲がる直前の予測位置だけが見えても壁越しには選択しない。
-                if (!IsDeadPlayerOnly && !ignoreWalls &&
+                if (checkWalls &&
                     PhysicsHelpers.AnyNonTriggersBetween(truePosition, vector.normalized, vector.magnitude, Constants.ShipAndObjectsMask))
                     continue;
-                vector += positionOffset(@object);
+                vector += positionOffset(candidate);
             }
             float magnitude = vector.magnitude;
-            if (magnitude > num ||
-                (!IsDeadPlayerOnly && !ignoreWalls && PhysicsHelpers.AnyNonTriggersBetween(truePosition, vector.normalized, magnitude, Constants.ShipAndObjectsMask))
-                )
+            if (magnitude > closestDistance ||
+                (checkWalls && PhysicsHelpers.AnyNonTriggersBetween(truePosition, vector.normalized, magnitude, Constants.ShipAndObjectsMask)))
                 continue;
-            result = @object;
-            num = magnitude;
+            result = candidate;
+            closestDistance = magnitude;
         }
         return result;
     }

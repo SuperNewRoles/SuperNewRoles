@@ -15,6 +15,7 @@ internal abstract class ModifierBase<T> : BaseSingleton<T>, IModifierBase where 
 {
     protected int _optionidbase = -1;
 
+    public virtual bool SwapWithMoira => true;
     public abstract ModifierRoleId ModifierRole { get; }
     public string RoleName => ModifierRole.ToString();
     public virtual CustomOption[] Options => RoleOptionManager.TryGetModifierRoleOption(ModifierRole, out var role) ? role.Options : [];
@@ -32,6 +33,7 @@ internal abstract class ModifierBase<T> : BaseSingleton<T>, IModifierBase where 
     public virtual Func<ExPlayerControl, string> ModifierMark => _ => "{0}" + ModHelpers.Cs(RoleColor, ModifierSymbol);
     public virtual RoleId[] RelatedRoleIds { get; } = [];
     public virtual bool HiddenOption { get; } = false;
+    public virtual bool CanAssign(int impostorCount) => true;
     public virtual bool AssignFilter { get; } = false;
     public virtual bool SupportsAssignFilter => AssignFilter;
     public virtual RoleId[] DoNotAssignRoles { get; } = [];
@@ -48,6 +50,7 @@ internal abstract class ModifierBase<T> : BaseSingleton<T>, IModifierBase where 
 
 public interface IModifierBase : IRoleInformation
 {
+    public bool SwapWithMoira { get; }
     public ModifierRoleId ModifierRole { get; }
     /// <summary>
     /// 追加したいAbilityを[ typeof(HogeAbility), typeof(FugaAbility) ]の形でListとして用意する
@@ -63,6 +66,8 @@ public interface IModifierBase : IRoleInformation
     public string ModifierSymbol { get; }
     public Func<ExPlayerControl, string> ModifierMark { get; }
     public bool HiddenOption { get; }
+    /// <summary>個々の候補者の絞り込み前に、このモディファイアを抽選対象に含めるか判定する。</summary>
+    public bool CanAssign(int impostorCount);
     public bool AssignFilter { get; }
     public bool SupportsAssignFilter => AssignFilter;
     public RoleId[] DoNotAssignRoles { get; }

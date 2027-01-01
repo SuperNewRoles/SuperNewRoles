@@ -40,6 +40,8 @@ class Revenant : GhostRoleBase<Revenant>
 public record RevenantAbilityData(int RequiredTasks, int HauntDuration, float HauntVision, bool CannotReportWhileHaunted);
 class RevenantAbility : TargetCustomButtonBase
 {
+    internal ExPlayerControl.AmnesiacRoleState OriginalInheritance { get; set; }
+
     public RevenantAbilityData Data { get; }
     private List<(ExPlayerControl player, Arrow arrow)> Arrows { get; } = [];
 
@@ -61,6 +63,7 @@ class RevenantAbility : TargetCustomButtonBase
 
     private CustomTaskAbility customTaskAbility;
     private TaskOptionData taskOptionData;
+    private bool waitingForTaskReset;
 
 
     public List<(float time, ExPlayerControl player)> HauntedPlayers { get; } = [];
@@ -100,6 +103,7 @@ class RevenantAbility : TargetCustomButtonBase
             ReassignTasks();
 
         SubscribeWithAbility(ShipStatusLightEvent.Instance, OnShipStatusLight);
+        SubscribeWithAbility(TaskCompleteEvent.Instance, OnTaskComplete);
         SubscribeWithAbility(EmergencyCheckEvent.Instance, OnEmergencyCheck);
         SubscribeWithAbility(HudUpdateEvent.Instance, OnHudManagerUpdate);
         SubscribeWithAbility(WrapUpEvent.Instance, OnWrapUp);
@@ -124,11 +128,12 @@ class RevenantAbility : TargetCustomButtonBase
         RecheckArrows();
         UpdateArrows();
         SubscribeWithAbility(FixedUpdateEvent.Instance, FixedUpdate);
-        SubscribeWithAbility(TaskCompleteEvent.Instance, OnTaskComplete);
+        waitingForTaskReset = false;
         Count = 0;
     }
     public override void DetachToLocalPlayer()
     {
+        waitingForTaskReset = false;
         base.DetachToLocalPlayer();
         foreach (var arrow in Arrows)
         {
@@ -142,6 +147,8 @@ class RevenantAbility : TargetCustomButtonBase
     private void OnWrapUp(WrapUpEventData data)
     {
         if (!Player.AmOwner) return;
+        // ホスト離脱などで完了確認が届かなかった場合は、会議終了時に再配布する。
+        CompletePendingTaskReset();
         foreach (var haunted in HauntedPlayers.ToArray())
         {
             RpcSetRevenantStatus(this, haunted.player, false);
@@ -149,12 +156,39 @@ class RevenantAbility : TargetCustomButtonBase
     }
     private void OnTaskComplete(TaskCompleteEventData data)
     {
-        if (!data.player.AmOwner) return;
-        if (((ExPlayerControl)data.player).IsAllTasksCompleted())
+        if (data.player != Player.Player || !CanResetTasks()) return;
+
+        if (Player.AmOwner)
         {
-            ReassignTasks();
+            if (waitingForTaskReset || !Player.IsAllTasksCompleted()) return;
             Count++;
+            if (AmongUsClient.Instance.AmHost)
+                ReassignTasks();
+            else
+                waitingForTaskReset = true;
+            return;
         }
+
+        // ゲストの完了通知より再配布RPCが先着すると、前の完了が新しい同一IDに反映される。
+        // ホストが最後のタスクを処理してから、本人に再配布を許可する。
+        if (!AmongUsClient.Instance.AmHost) return;
+        var (completed, total) = ModHelpers.TaskCompletedData(Player.Data);
+        if (total > 0 && completed == total)
+            RpcConfirmRevenantTasks();
+    }
+
+    private bool CanResetTasks()
+        => Player.GhostRole == GhostRoleId.Revenant && Player.Data != null &&
+           Player.Data.IsDead && !Player.Data.Disconnected;
+
+    [CustomRPC(onlyOtherPlayer: true, HostOnly = true)]
+    public void RpcConfirmRevenantTasks() => CompletePendingTaskReset();
+
+    private void CompletePendingTaskReset()
+    {
+        if (!Player.AmOwner || !waitingForTaskReset || !CanResetTasks()) return;
+        waitingForTaskReset = false;
+        ReassignTasks();
     }
     public void FixedUpdate()
     {

@@ -4,6 +4,7 @@ using SuperNewRoles.Modules;
 using SuperNewRoles.Roles;
 using SuperNewRoles.Roles.Ability;
 using SuperNewRoles.Roles.CrewMate;
+using SuperNewRoles.Roles.Impostor;
 using SuperNewRoles.Roles.Neutral;
 using Xunit;
 
@@ -11,6 +12,22 @@ namespace SuperNewRoles.Tests;
 
 public class RoleOptionBehaviorTests
 {
+    [Fact]
+    public void Orpheus_UnreservedRevivalRequiresReversibleCorpseAndLivingOwner()
+    {
+        OrpheusMainAbility.CanReviveForChat(1, null, false, true).Should().BeFalse();
+        OrpheusMainAbility.CanReviveForChat(1, null, true, true).Should().BeTrue();
+        OrpheusMainAbility.CanReviveForChat(1, null, true, false).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Orpheus_DeadOwnerKeepsOnlyReservedPlayersChatHidden()
+    {
+        OrpheusMainAbility.CanReviveForChat(2, 1, true, false).Should().BeFalse();
+        OrpheusMainAbility.CanReviveForChat(1, 1, true, false).Should().BeTrue();
+        OrpheusMainAbility.CanReviveForChat(1, null, true, false).Should().BeFalse();
+    }
+
     [Theory]
     [InlineData(7, 3, true)]
     [InlineData(3, 7, true)]

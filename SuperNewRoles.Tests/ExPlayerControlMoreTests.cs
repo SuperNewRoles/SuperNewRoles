@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.Serialization;
 using FluentAssertions;
@@ -7,6 +8,8 @@ using SuperNewRoles.Ability;
 using SuperNewRoles.Modules;
 using SuperNewRoles.Roles;
 using SuperNewRoles.Roles.Ability;
+using SuperNewRoles.Roles.Modifiers;
+using SuperNewRoles.Roles.Neutral;
 using Xunit;
 
 namespace SuperNewRoles.Tests;
@@ -15,6 +18,39 @@ namespace SuperNewRoles.Tests;
 // コアまわりの詳細挙動を集中的に検証するテスト群。
 public class ExPlayerControlMoreTests
 {
+    [Fact]
+    public void Moira_PreservesRemainingTaskIndicesAcrossReassignment()
+    {
+        const byte common = 1, longTask = 8, shortTask = 15;
+        var progress = new TaskProgress(
+            [(11, common, true), (300, 9, false), (44, longTask, false), (2, 16, true), (51, shortTask, false)],
+            new Dictionary<uint, bool> { [11] = false, [300] = true });
+
+        progress.TaskIndices.Should().Equal(16, common, longTask, shortTask, 9);
+        progress.CompletedPositions.Should().Equal(0, 4);
+
+        // 再配布後にロングを完了してから巻き戻す。
+        var restored = new TaskProgress(
+            progress.TaskIndices.Select((index, id) => ((uint)id, index, false)),
+            new Dictionary<uint, bool> { [0] = true, [2] = true, [4] = true });
+        restored.CompletedPositions.Should().Equal(0, 2, 4);
+        restored.TaskIndices.Where((_, i) => !restored.CompletedPositions.Contains(i)).Should().Equal(common, shortTask);
+    }
+
+    [Fact]
+    public void Moira_HiddenTasksUseSamePositionsAsRemoteTasks()
+    {
+        (uint Id, byte Index, bool IsComplete)[] tasks = [(0, 8, false), (1, 1, true), (2, 15, false)];
+        var progress = new Dictionary<uint, bool> { [2] = true };
+        var remote = new TaskProgress(tasks, progress);
+        var owner = new TaskProgress([tasks[1], tasks[2], tasks[0]], progress);
+        owner.TaskIndices.Should().Equal(remote.TaskIndices);
+        owner.CompletedPositions.Should().Equal(remote.CompletedPositions);
+        var reassigned = new TaskProgress([.. tasks, (0, 9, true)], progress);
+        reassigned.TaskIndices.Should().Equal(remote.TaskIndices);
+        reassigned.CompletedPositions.Should().Equal(remote.CompletedPositions);
+    }
+
     private class AlphaAbility : AbilityBase { }
     private class BetaAbility : AbilityBase { }
     private class ParentAwareAbility : AbilityBase { }
@@ -86,18 +122,6 @@ public class ExPlayerControlMoreTests
         f.SetValue(ability, parent);
     }
 
-    private static bool InvokeIsRoleAbility(AbilityParentBase parent)
-    {
-        var method = typeof(ExPlayerControl).GetMethod("IsRoleAbility", BindingFlags.Static | BindingFlags.NonPublic)!;
-        return (bool)method.Invoke(null, new object[] { parent })!;
-    }
-
-    private static bool InvokeTryMoveRoleParent(AbilityParentBase parent, ExPlayerControl player)
-    {
-        var method = typeof(ExPlayerControl).GetMethod("TryMoveRoleParent", BindingFlags.Static | BindingFlags.NonPublic)!;
-        return (bool)method.Invoke(null, new object[] { parent, player })!;
-    }
-
     // 本番の AttachAbility 経路を通して登録する。
     private static ulong Attach(ExPlayerControl ex, AbilityBase ability)
     {
@@ -162,6 +186,79 @@ public class ExPlayerControlMoreTests
     }
 
     [Fact]
+    public void Moira_SwapsModifiersWithoutMovingLoversOrJumboAndCanRollBack()
+    {
+        var a = CreateBareEx(playerId: 21);
+        var b = CreateBareEx(playerId: 22);
+        var first = ModifierRoleId.Lovers | ModifierRoleId.ModifierSpelunker | ModifierRoleId.ModifierGuesser;
+        var second = ModifierRoleId.JumboModifier | ModifierRoleId.ModifierGuesser;
+        SetAutoProp(a, nameof(a.ModifierRole), first);
+        SetAutoProp(b, nameof(b.ModifierRole), second);
+        a.ModifierRoleBases.AddRange([Lovers.Instance, ModifierSpelunker.Instance, ModifierGuesser.Instance]);
+        b.ModifierRoleBases.AddRange([JumboModifier.Instance, ModifierGuesser.Instance]);
+
+        void Swap()
+        {
+            var saved = new ExPlayerControl.MoiraModifierState(a);
+            new ExPlayerControl.MoiraModifierState(b).Restore(a);
+            saved.Restore(b);
+        }
+
+        Swap();
+        a.ModifierRole.Should().Be(ModifierRoleId.Lovers | ModifierRoleId.ModifierGuesser);
+        b.ModifierRole.Should().Be(second | ModifierRoleId.ModifierSpelunker);
+        a.ModifierRoleBases.Should().Equal(Lovers.Instance, ModifierGuesser.Instance);
+        b.ModifierRoleBases.Should().Equal(JumboModifier.Instance, ModifierSpelunker.Instance, ModifierGuesser.Instance);
+        Swap();
+        a.ModifierRole.Should().Be(first);
+        b.ModifierRole.Should().Be(second);
+        a.ModifierRoleHistory.Should().Equal(first, ModifierRoleId.Lovers | ModifierRoleId.ModifierGuesser, first);
+    }
+
+    [Fact]
+    public void Moira_RestoresSavedModifiersAfterSourceClearedAndSkipsDuplicateHistory()
+    {
+        var source = CreateBareEx(21);
+        var destination = CreateBareEx(22);
+        var fixedFlags = ModifierRoleId.Lovers | ModifierRoleId.JumboModifier;
+        SetAutoProp(source, nameof(source.ModifierRole), ModifierRoleId.ModifierGuesser);
+        source.ModifierRoleBases.Add(ModifierGuesser.Instance);
+        SetAutoProp(destination, nameof(destination.ModifierRole), fixedFlags);
+        destination.ModifierRoleBases.AddRange([Lovers.Instance, JumboModifier.Instance]);
+        var saved = new ExPlayerControl.MoiraModifierState(source);
+        var empty = new ExPlayerControl.MoiraModifierState(destination);
+        empty.Restore(source);
+        source.ModifierRole.Should().Be(ModifierRoleId.None);
+        source.ModifierRoleBases.Should().BeEmpty();
+
+        saved.Restore(destination);
+        saved.Restore(destination);
+        var expected = fixedFlags | ModifierRoleId.ModifierGuesser;
+        destination.ModifierRole.Should().Be(expected);
+        destination.ModifierRoleBases.Should().Equal(Lovers.Instance, JumboModifier.Instance, ModifierGuesser.Instance);
+        destination.ModifierRoleHistory.Should().Equal(fixedFlags, expected);
+    }
+
+    [Fact]
+    public void Moira_MovesModifierChildrenButAmnesiacLeavesThemInPlace()
+    {
+        var a = CreateBareEx(playerId: 21);
+        var b = CreateBareEx(playerId: 22);
+        foreach (IModifierBase modifier in new IModifierBase[] { Lovers.Instance, JumboModifier.Instance, ModifierSpelunker.Instance })
+        {
+            var root = new AbilityParentModifier(a, modifier);
+            var ability = new ParentAwareAbility();
+            SetAbilityParent(ability, root);
+            var child = new AbilityParentAbility(ability);
+            bool moves = modifier == ModifierSpelunker.Instance;
+            ExPlayerControl.IsTransferableAbility(child, false).Should().BeFalse();
+            ExPlayerControl.IsTransferableAbility(child, true).Should().Be(moves);
+            ExPlayerControl.TryMoveRoleParent(child, b).Should().Be(moves);
+            root.Player.Should().BeSameAs(moves ? b : a);
+        }
+    }
+
+    [Fact]
     public void ReverseRoleFilter_OnlyTreatsRoleRootedAbilitiesAsRoleAbilities()
     {
         var ex = CreateBareEx(playerId: 21);
@@ -175,16 +272,19 @@ public class ExPlayerControlMoreTests
 
         var modifierParent = new AbilityParentModifier(ex, null!);
 
-        InvokeIsRoleAbility(roleParent).Should().BeTrue();
-        InvokeIsRoleAbility(new AbilityParentAbility(roleAbility)).Should().BeTrue();
-        InvokeIsRoleAbility(ghostParent).Should().BeFalse();
-        InvokeIsRoleAbility(new AbilityParentAbility(ghostAbility)).Should().BeFalse();
-        InvokeIsRoleAbility(modifierParent).Should().BeFalse();
-        InvokeIsRoleAbility(new AbilityParentPlayer(ex)).Should().BeFalse();
+        foreach (bool includeModifiers in new[] { false, true })
+        {
+            ExPlayerControl.IsTransferableAbility(roleParent, includeModifiers).Should().BeTrue();
+            ExPlayerControl.IsTransferableAbility(new AbilityParentAbility(roleAbility), includeModifiers).Should().BeTrue();
+            ExPlayerControl.IsTransferableAbility(ghostParent, includeModifiers).Should().BeFalse();
+            ExPlayerControl.IsTransferableAbility(new AbilityParentAbility(ghostAbility), includeModifiers).Should().BeFalse();
+            ExPlayerControl.IsTransferableAbility(modifierParent, includeModifiers).Should().BeFalse();
+            ExPlayerControl.IsTransferableAbility(new AbilityParentPlayer(ex), includeModifiers).Should().BeFalse();
+        }
     }
 
     [Fact]
-    public void ReverseRoleFilter_MovesOnlyRoleRootParent()
+    public void ReverseRoleFilter_MovesRoleRootButNotGhostRoot()
     {
         var source = CreateBareEx(playerId: 22);
         var destination = CreateBareEx(playerId: 23);
@@ -192,13 +292,13 @@ public class ExPlayerControlMoreTests
         var roleParent = new AbilityParentRole(source, null!);
         var roleAbility = new ParentAwareAbility();
         SetAbilityParent(roleAbility, roleParent);
-        InvokeTryMoveRoleParent(new AbilityParentAbility(roleAbility), destination).Should().BeTrue();
+        ExPlayerControl.TryMoveRoleParent(new AbilityParentAbility(roleAbility), destination).Should().BeTrue();
         roleParent.Player.Should().BeSameAs(destination);
 
         var ghostParent = new AbilityParentGhostRole(source, null!);
         var ghostAbility = new ParentAwareAbility();
         SetAbilityParent(ghostAbility, ghostParent);
-        InvokeTryMoveRoleParent(new AbilityParentAbility(ghostAbility), destination).Should().BeFalse();
+        ExPlayerControl.TryMoveRoleParent(new AbilityParentAbility(ghostAbility), destination).Should().BeFalse();
         ghostParent.Player.Should().BeSameAs(source);
     }
 

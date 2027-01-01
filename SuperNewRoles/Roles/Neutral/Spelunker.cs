@@ -100,6 +100,17 @@ public class SpelunkerAbility : AbilityBase
         SubscribeWithAbility(DoorConsoleUseEvent.Instance, OnDoorConsoleUse);
     }
 
+    public override void DetachToLocalPlayer()
+    {
+        // 位置とサボタージュの経過時間は、その端末で操作していたプレイヤーに紐づく。
+        _deathPosition = null;
+        _checkedVent = null;
+        _isVentChecked = false;
+        _commsDeathTimer = Data.CommsDeathTime;
+        _powerdownDeathTimer = Data.PowerdownDeathTime;
+        base.DetachToLocalPlayer();
+    }
+
     private void OnFixedUpdate()
     {
         if (ExPlayerControl.LocalPlayer.IsDead()) return;

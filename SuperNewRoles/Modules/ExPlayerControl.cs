@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AmongUs.GameOptions;
+using HarmonyLib;
 using SuperNewRoles.Ability;
 using SuperNewRoles.CustomOptions.Categories;
 using SuperNewRoles.Events;
@@ -49,7 +50,7 @@ public class ExPlayerControl
     public PlayerPhysics MyPhysics => Player?.MyPhysics;
     public CustomNetworkTransform NetTransform => Player?.NetTransform;
     public CosmeticsLayer cosmetics => Player?.cosmetics;
-    public bool moveable => Player?.moveable ?? false;
+    public bool moveable => Player != null && Player.moveable && !IsMovementBlocked;
     public Vector2 GetTruePosition() => Player?.GetTruePosition() ?? Vector2.zero;
     public float MaxReportDistance => Player?.MaxReportDistance ?? 1f;
     public Transform transform => Player?.transform;
@@ -70,6 +71,8 @@ public class ExPlayerControl
     private readonly HashSet<ulong> _issuedAbilityIds = new();
     internal int AbilityCount => _playerAbilities.Count;
     public TextMeshPro PlayerInfoText { get; set; }
+    // 通信妨害で変化するカウントを表示していない場合は null。
+    internal bool? TaskCountCommsActive { get; set; }
     public TextMeshPro MeetingInfoText { get; set; }
     public PlayerVoteArea VoteArea { get; set; }
     private FinalStatus? _finalStatus;
@@ -185,16 +188,21 @@ public class ExPlayerControl
         Player.killTimer = Mathf.Clamp(time, 0f, maxTime);
         FastDestroyableSingleton<HudManager>.Instance.KillButton.SetCoolDown(Player.killTimer, maxTime);
     }
+    private void UpdateModifierFlags(ModifierRoleId next, bool initialAssignment = false)
+    {
+        RecordModifierChange(ModifierRoleHistory, ModifierRole, next, initialAssignment);
+        ModifierRole = next;
+    }
+
     public void SetModifierRole(ModifierRoleId modifierRoleId)
+        => SetModifierRole(modifierRoleId, initialAssignment: false);
+
+    internal void SetModifierRole(ModifierRoleId modifierRoleId, bool initialAssignment)
     {
         if (ModifierRole.HasFlag(modifierRoleId)) return;
-        ModifierRoleId oldModifier = ModifierRole;
         if (AmOwner)
             SuperTrophyManager.DetachTrophy(Role);
-        ModifierRole |= modifierRoleId;
-        if (ModifierRoleHistory.Count == 0 && oldModifier != ModifierRoleId.None)
-            ModifierRoleHistory.Add(oldModifier);
-        ModifierRoleHistory.Add(ModifierRole);
+        UpdateModifierFlags(ModifierRole | modifierRoleId, initialAssignment);
         Logger.Info($"[Modifier] {PlayerId}:{Player?.name ?? "??"}({Role}) += {modifierRoleId}", "SNR.GameState");
         if (CustomRoleManager.TryGetModifierById(modifierRoleId, out var modifier))
         {
@@ -431,69 +439,36 @@ public class ExPlayerControl
         }
         if (AmOwner)
             SuperTrophyManager.DetachTrophy(abilitiesToDetach);
-        ModifierRoleId oldModifier = ModifierRole;
-        ModifierRole &= ~modifierRoleId;
+        UpdateModifierFlags(ModifierRole & ~modifierRoleId);
         ModifierRoleBases.RemoveAll(x => modifierRoleId.HasFlag(x.ModifierRole));
-        if (ModifierRole != oldModifier)
-        {
-            if (ModifierRoleHistory.Count == 0 && oldModifier != ModifierRoleId.None)
-                ModifierRoleHistory.Add(oldModifier);
-            ModifierRoleHistory.Add(ModifierRole);
-        }
     }
-    public void ReverseTask(ExPlayerControl target)
+
+    internal static void RecordModifierChange(List<ModifierRoleId> history, ModifierRoleId previous,
+        ModifierRoleId current, bool initialAssignment)
+    {
+        if (previous == current) return;
+
+        // 初期配役は複数のRPCで届くため、最後に受け取った合成状態だけを残す。
+        if (initialAssignment && history.Count == 1)
+        {
+            history[0] = current;
+            return;
+        }
+
+        // 初期配役なしから試合中に初めて付与された場合も「− → ♥」のように区別する。
+        if (!initialAssignment && history.Count == 0)
+            history.Add(previous);
+        history.Add(current);
+    }
+
+    public void ReverseRole(ExPlayerControl target, bool isMoiraSwap)
     {
         if (target == null || target.Player == null) return;
 
-        var myTasks = Player.myTasks.Where(x => x.TryCast<NormalPlayerTask>() != null).ToArray();
-        var myTaskIds = myTasks.Select(x => (byte)x.Index).ToArray();
-        var targetTasks = target.Player.myTasks.Where(x => x.TryCast<NormalPlayerTask>() != null).ToArray();
-        var targetTaskIds = targetTasks.Select(x => (byte)x.Index).ToArray();
-
-        // それぞれの完了済みタスクを保存 (TypeId ベース)
-        var myCompletedTaskIds = myTasks.Where(x => x.IsComplete).Select(x => (byte)x.Id).ToArray();
-        var targetCompletedTaskIds = targetTasks.Where(x => x.IsComplete).Select(x => (byte)x.Id).ToArray();
-
-        // タスク一覧を入れ替え
-        Data.SetTasks(targetTaskIds);
-        target.Data.SetTasks(myTaskIds);
-        // 交換後のタスクに完了状態を反映
-        foreach (var taskId in targetCompletedTaskIds)
-        {
-            Player.CompleteTask((uint)taskId);
-        }
-        foreach (var taskId in myCompletedTaskIds)
-        {
-            target.Player.CompleteTask((uint)taskId);
-        }
-
-        // 表示を更新
-        NameText.UpdateNameInfo(this);
-        NameText.UpdateNameInfo(target);
-    }
-    public void CopyTaskProgressFrom(ExPlayerControl target)
-    {
-        if (target == null || target.Player == null) return;
-
-        var targetTasks = target.Player.myTasks.Where(x => x.TryCast<NormalPlayerTask>() != null).ToArray();
-        var targetTaskIds = targetTasks.Select(x => (byte)x.Index).ToArray();
-        var targetCompletedTaskIds = targetTasks.Where(x => x.IsComplete).Select(x => (byte)x.Id);
-
-        Data.SetTasks(targetTaskIds);
-        foreach (var taskId in targetCompletedTaskIds)
-        {
-            Player.CompleteTask((uint)taskId);
-        }
-
-        NameText.UpdateNameInfo(this);
-        NameText.UpdateNameInfo(target);
-    }
-    public void ReverseRole(ExPlayerControl target, bool recordTargetHistory = true, bool preserveRoleState = false)
-    {
-        if (target == null || target.Player == null) return;
-
-        CollectRoleAbilitiesForSwap(this, out var myParents, out var myToDetach);
-        CollectRoleAbilitiesForSwap(target, out var targetParents, out var targetToDetach);
+        var myModifiers = isMoiraSwap ? new MoiraModifierState(this) : null;
+        var targetModifiers = isMoiraSwap ? new MoiraModifierState(target) : null;
+        CollectRoleAbilitiesForSwap(this, out var myParents, out var myToDetach, isMoiraSwap);
+        CollectRoleAbilitiesForSwap(target, out var targetParents, out var targetToDetach, isMoiraSwap);
 
         RoleId myRole = Role;
         RoleId targetRole = target.Role;
@@ -502,7 +477,7 @@ public class ExPlayerControl
 
         // 親能力の再装着で所有者が変わる前に、交換元ごとの昇格先を記録する。
         var promotionTransfers = new List<(AbilityParentRole Owner, ExPlayerControl Destination)>();
-        if (preserveRoleState)
+        if (isMoiraSwap)
         {
             foreach (var owner in GetMoiraPromotionOwners())
             {
@@ -514,8 +489,8 @@ public class ExPlayerControl
         }
 
         // 子を先に外し、親の AttachToAlls が古い子インスタンスを付け直さないようにする。
-        DetachRoleAbilitiesForSwap(this, myToDetach, preserveRoleState);
-        DetachRoleAbilitiesForSwap(target, targetToDetach, preserveRoleState);
+        DetachRoleAbilitiesForSwap(this, myToDetach, isMoiraSwap);
+        DetachRoleAbilitiesForSwap(target, targetToDetach, isMoiraSwap);
 
         var localParticipant = AmOwner ? this : target.AmOwner ? target : null;
         bool changeRoleTrophies = localParticipant != null && myRole != targetRole;
@@ -523,17 +498,19 @@ public class ExPlayerControl
             SuperTrophyManager.DetachTrophy(localParticipant.Role);
 
         AddRoleHistoryIfNeeded(RoleHistory, myRole, targetRole, true);
-        AddRoleHistoryIfNeeded(target.RoleHistory, targetRole, myRole, recordTargetHistory);
+        AddRoleHistoryIfNeeded(target.RoleHistory, targetRole, myRole, isMoiraSwap);
 
         Role = targetRole;
         roleBase = targetRoleBase;
         target.Role = myRole;
         target.roleBase = myRoleBase;
+        targetModifiers?.Restore(this);
+        myModifiers?.Restore(target);
 
         // 親だけ付け直す。子は親の AttachToAlls などで再生成する。
         ReattachRoleParentsForSwap(myParents, target);
         ReattachRoleParentsForSwap(targetParents, this);
-        if (preserveRoleState)
+        if (isMoiraSwap)
         {
             RestoreRoleChildren(myToDetach, target);
             RestoreRoleChildren(targetToDetach, this);
@@ -550,16 +527,44 @@ public class ExPlayerControl
             .Concat(MoiraMeetingAbility.SavedPromotionAbilities)
             .Select(ability => ability.Owner).Where(owner => owner?.ParentRole != null).Distinct();
 
+    internal sealed class MoiraModifierState
+    {
+        private readonly ModifierRoleId modifiers;
+        private readonly IModifierBase[] definitions;
+
+        private static ModifierRoleId MovableFlags(IEnumerable<IModifierBase> definitions)
+            => definitions.Aggregate(ModifierRoleId.None, (flags, modifier) =>
+                modifier.SwapWithMoira ? flags | modifier.ModifierRole : flags);
+
+        internal MoiraModifierState(ExPlayerControl source)
+        {
+            modifiers = MovableFlags(source.ModifierRoleBases);
+            definitions = source.ModifierRoleBases.Where(m => m.SwapWithMoira).ToArray();
+        }
+
+        internal void Restore(ExPlayerControl player)
+        {
+            var next = (player.ModifierRole & ~MovableFlags(player.ModifierRoleBases)) | modifiers;
+            if (player.ModifierRole == next) return;
+
+            // 能力は元のインスタンスを再装着するため、SetModifierRole で生成し直さない。
+            player.UpdateModifierFlags(next);
+            player.ModifierRoleBases.RemoveAll(m => m.SwapWithMoira);
+            player.ModifierRoleBases.AddRange(definitions);
+        }
+    }
+
     private static void CollectRoleAbilitiesForSwap(
         ExPlayerControl player,
         out List<AbilityBase> parentsToAttach,
-        out List<AbilityBase> abilitiesToDetach)
+        out List<AbilityBase> abilitiesToDetach,
+        bool includeModifiers = false)
     {
         parentsToAttach = new();
         abilitiesToDetach = new();
         foreach (var ability in player._playerAbilities)
         {
-            if (ability == null || !IsRoleAbility(ability.Parent))
+            if (ability == null || !IsTransferableAbility(ability.Parent, includeModifiers))
                 continue;
 
             abilitiesToDetach.Add(ability);
@@ -647,50 +652,96 @@ public class ExPlayerControl
         }
     }
 
-    private static bool IsRoleAbility(AbilityParentBase parent)
+    internal static bool IsTransferableAbility(AbilityParentBase parent, bool includeModifiers)
+        => GetTransferableRoot(parent, includeModifiers) != null;
+
+    private static AbilityParentBase GetTransferableRoot(AbilityParentBase parent, bool includeModifiers)
     {
-        while (parent != null)
+        while (parent is AbilityParentAbility child)
+            parent = child.ParentAbility?.Parent;
+        return parent switch
         {
-            switch (parent)
-            {
-                case AbilityParentRole:
-                    return true;
-                case AbilityParentAbility parentAbility when parentAbility.ParentAbility != null:
-                    parent = parentAbility.ParentAbility.Parent;
-                    continue;
-                default:
-                    return false;
-            }
-        }
-        return false;
+            AbilityParentRole => parent,
+            AbilityParentModifier { ParentModifier: { } modifier } when includeModifiers &&
+                modifier.SwapWithMoira => parent,
+            _ => null
+        };
     }
 
-    private static bool TryMoveRoleParent(AbilityParentBase parent, ExPlayerControl player)
+    internal static bool TryMoveRoleParent(AbilityParentBase parent, ExPlayerControl player)
     {
-        while (parent != null)
-        {
-            switch (parent)
-            {
-                case AbilityParentRole parentRole:
-                    parentRole.Player = player;
-                    return true;
-                case AbilityParentAbility parentAbility when parentAbility.ParentAbility != null:
-                    parent = parentAbility.ParentAbility.Parent;
-                    continue;
-                default:
-                    return false;
-            }
-        }
-        return false;
+        var root = GetTransferableRoot(parent, includeModifiers: true);
+        if (root == null) return false;
+        root.Player = player;
+        return true;
     }
-    // 切断後は PlayerControl にアクセスできないため、交換可能な役職状態だけを退避する。
-    internal sealed class MoiraRoleState
+    // SetRole で能力やカスタムタスクを作り直さず、元の親能力を引き継ぐ。タスクは各継承経路で復元する。
+    private sealed class RoleTransferState
     {
         private readonly RoleId role;
         private readonly IRoleBase savedRoleBase;
-        internal readonly MoiraMeetingAbility.SwapRoleState SwapState;
-        internal readonly int CapturedMeeting = MeetingStartEvent.MeetingCount;
         private readonly List<AbilityBase> parents;
+
+        internal RoleTransferState(ExPlayerControl source, out List<AbilityBase> abilities, bool includeModifiers = false)
+        {
+            role = source.Role;
+            savedRoleBase = source.roleBase;
+            CollectRoleAbilitiesForSwap(source, out parents, out abilities, includeModifiers);
+        }
+
+        internal void RestoreRole(ExPlayerControl player, Action<ExPlayerControl> beforeAttach = null,
+            Action<ExPlayerControl> afterAttach = null)
+        {
+            bool changeTrophies = player.AmOwner && player.Role != role;
+            if (changeTrophies) SuperTrophyManager.DetachTrophy(player.Role);
+            AddRoleHistory(player.RoleHistory, player.Role, role);
+            player.Role = role;
+            player.roleBase = savedRoleBase;
+            beforeAttach?.Invoke(player);
+            ReattachRoleParentsForSwap(parents, player);
+            afterAttach?.Invoke(player);
+            if (changeTrophies) SuperTrophyManager.RegisterTrophy(role);
+        }
+    }
+
+    internal sealed class AmnesiacRoleState
+    {
+        private readonly RoleTransferState state;
+        private readonly RoleTypes vanillaRole;
+        private readonly byte[] tasks;
+        private readonly uint[] completed;
+        private bool inherited;
+
+        internal AmnesiacRoleState(ExPlayerControl source, List<byte> tasks, List<uint> completed)
+        {
+            vanillaRole = MoiraMeetingAbility.GetAliveRole(source);
+            state = new(source, out _);
+            this.tasks = tasks.ToArray();
+            this.completed = completed.ToArray();
+        }
+
+        internal void Apply(ExPlayerControl player)
+        {
+            if (inherited || player.Role != RoleId.Amnesiac || player.IsDead()) return;
+            inherited = true;
+            player.DetachOldRole(player.Role);
+            state.RestoreRole(player);
+            if (player.Data.Role.Role != vanillaRole)
+                RoleManager.Instance.SetRole(player.Player, vanillaRole);
+            player.Data.RoleWhenAlive = new Il2CppSystem.Nullable<RoleTypes>(vanillaRole);
+            player.Data.SetTasks(tasks);
+            foreach (uint id in completed) player.Player.CompleteTask(id);
+            NameText.UpdateNameInfo(player);
+        }
+    }
+
+    // 切断後は PlayerControl にアクセスできないため、交換可能な役職状態だけを退避する。
+    internal sealed class MoiraRoleState
+    {
+        private readonly RoleTransferState state;
+        internal readonly MoiraMeetingAbility.SwapRoleState SwapState;
+        private readonly MoiraModifierState modifiers;
+        internal readonly int CapturedMeeting = MeetingStartEvent.MeetingCount;
         private readonly List<AbilityBase> abilities;
         internal IEnumerable<PromoteOnParentDeathAbility> PromotionAbilities => abilities.OfType<PromoteOnParentDeathAbility>();
         private readonly AbilityParentRole[] promotionOwners;
@@ -698,20 +749,14 @@ public class ExPlayerControl
         private readonly ShermansServantAbility servant;
         private readonly VampireAbility vampire;
         private readonly VampireDependentAbility dependent;
-        private readonly byte[] tasks;
-        private readonly uint[] completed;
 
         internal MoiraRoleState(ExPlayerControl player, MoiraMeetingAbility.SwapRoleState? swapState = null)
         {
-            role = player.Role;
-            savedRoleBase = player.roleBase;
             SwapState = swapState ?? new MoiraMeetingAbility.SwapRoleState(player);
-            var normalTasks = player.Player.myTasks.Where(task => task.TryCast<NormalPlayerTask>() != null).ToArray();
-            tasks = normalTasks.Select(task => (byte)task.Index).ToArray();
-            completed = normalTasks.Where(task => task.IsComplete).Select(task => (uint)task.Id).ToArray();
-            CollectRoleAbilitiesForSwap(player, out parents, out abilities);
+            modifiers = new MoiraModifierState(player);
+            state = new(player, out abilities, includeModifiers: true);
             promotionOwners = GetMoiraPromotionOwners()
-                .Where(owner => owner.Player == player && owner.ParentRole.Role == role).ToArray();
+                .Where(owner => owner.Player == player && owner.ParentRole.Role == player.Role).ToArray();
             shaman = player.GetAbility<OrientalShamanAbility>();
             servant = shaman?._servant;
             vampire = player.GetAbility<VampireAbility>();
@@ -741,12 +786,12 @@ public class ExPlayerControl
 
         internal void Restore(ExPlayerControl player)
         {
-            bool changeRoleTrophies = player.AmOwner && player.Role != role;
-            if (changeRoleTrophies)
-                SuperTrophyManager.DetachTrophy(player.Role);
-            AddRoleHistoryIfNeeded(player.RoleHistory, player.Role, role, true);
-            player.Role = role;
-            player.roleBase = savedRoleBase;
+            state.RestoreRole(player, RestoreOwners, RestoreChildren);
+        }
+
+        private void RestoreOwners(ExPlayerControl player)
+        {
+            modifiers.Restore(player);
             foreach (var owner in promotionOwners)
                 owner.Player = player;
             if (servant != null)
@@ -754,14 +799,13 @@ public class ExPlayerControl
                 shaman._servant = servant;
                 servant.SetParent(shaman);
             }
-            ReattachRoleParentsForSwap(parents, player);
+        }
+
+        private void RestoreChildren(ExPlayerControl player)
+        {
             if (dependent != null)
                 vampire.SetDependent(dependent);
             RestoreRoleChildren(abilities, player);
-            if (changeRoleTrophies)
-                SuperTrophyManager.RegisterTrophy(role);
-            player.Data.SetTasks(tasks);
-            foreach (uint task in completed) player.Player.CompleteTask(task);
         }
     }
 
@@ -975,6 +1019,11 @@ public class ExPlayerControl
         (int complete, int all) result = ModHelpers.TaskCompletedData(Data);
         return (result.complete, ResolveRequiredTaskCount(result.all));
     }
+    internal bool IsMovementBlocked => this == LocalPlayer && MovementCheckEvent.Instance.HasListeners &&
+        IsAlive() && AmongUsClient.Instance != null &&
+        AmongUsClient.Instance.GameState == InnerNet.InnerNetClient.GameStates.Started &&
+        MovementCheckEvent.Instance.IsBlocked();
+
     // 複数の能力が同時に制限している場合は、最後の能力が解除されるまで進入を禁止する。
     private readonly HashSet<AbilityBase> ventEntryBlockers = new();
     private bool requestedVentExit;
@@ -1336,6 +1385,18 @@ public class ExPlayerControl
         return $"{Data?.PlayerName}({PlayerId}): {Role} {AbilityCount}";
     }
 }
+
+[HarmonyPatch(typeof(PlayerControl), nameof(PlayerControl.CanMove), MethodType.Getter)]
+internal static class AbilityMovementPatch
+{
+    private static void Postfix(PlayerControl __instance, ref bool __result)
+    {
+        var local = ExPlayerControl.LocalPlayer;
+        if (__result && local != null && local.Player == __instance && local.IsMovementBlocked)
+            __result = false;
+    }
+}
+
 public static class ExPlayerControlExtensions
 {
     public static void AddAbility(this ExPlayerControl player, AbilityBase ability, AbilityParentBase parent)

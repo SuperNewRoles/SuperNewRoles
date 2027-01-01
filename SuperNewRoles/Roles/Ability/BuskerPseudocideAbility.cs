@@ -159,6 +159,7 @@ public class BuskerPseudocideAbility : CustomButtonBase, IButtonEffect
         _hideRoleOnGhostAbility = new HideRoleOnGhostAbility((player) => isEffectActive);
         Player.AttachAbility(_disableHauntAbility, new AbilityParentAbility(this));
         Player.AttachAbility(_hideRoleOnGhostAbility, new AbilityParentAbility(this));
+        Player.AttachAbility(new HideGhostChatAbility(() => state.Active), new AbilityParentAbility(this));
     }
 
     public override void OnClick()
