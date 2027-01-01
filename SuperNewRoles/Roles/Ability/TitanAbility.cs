@@ -119,7 +119,11 @@ public class TitanAbility : CustomButtonBase
                 {
                     IsVanished = false;
                     // 他の端末での復帰と無敵解除は従来の時刻。本人の表示はカメラに合わせる。
-                    if (!Player.AmOwner) _opacityFader.Apply(Player, 1f);
+                    if (!Player.AmOwner)
+                    {
+                        _overview.ShowPlayers();
+                        _opacityFader.Apply(Player, 1f);
+                    }
                 }
                 if (Player.AmOwner) _overview.Return(Player, frame);
             }
@@ -131,15 +135,16 @@ public class TitanAbility : CustomButtonBase
         if (!IsVanished || !Player.AmOwner || Time.frameCount <= _aimStartFrame) return;
         if (!Input.GetMouseButtonDown(0)) return;
 
-        Vector2 position = Camera.main.ScreenToWorldPoint(Input.mousePosition);
-        if (IsPointingAtUi(position)) return;
-        RpcStomp(position, HalfPing);
+        var pointer = Input.mousePosition;
+        if (IsPointingAtUi(pointer)) return;
+        RpcStomp(Camera.main.ScreenToWorldPoint(pointer), HalfPing);
     }
 
     private void OnFixedUpdate()
     {
         if (!IsVanished) return;
 
+        if (!Player.AmOwner) _overview.SetVanishedPlayerHidden(Player, VanishedOpacity == 0f);
         _opacityFader.Apply(Player, VanishedOpacity, forceSnap: true);
     }
 
@@ -160,7 +165,11 @@ public class TitanAbility : CustomButtonBase
         IsVanished = true;
         _aimStartFrame = Time.frameCount;
         _opacityFader.Apply(Player, VanishedOpacity);
-        if (!Player.AmOwner) return;
+        if (!Player.AmOwner)
+        {
+            _overview.SetVanishedPlayerHidden(Player, VanishedOpacity == 0f);
+            return;
+        }
 
         Player.MyPhysics.body.velocity = Vector2.zero;
         _overview.Enter(Player);
@@ -177,17 +186,6 @@ public class TitanAbility : CustomButtonBase
         _foot = new TitanFoot(position, _data.StompRange, delay, FootColorId);
     }
 
-    [CustomRPC]
-    public void RpcCrush(List<ExPlayerControl> victims)
-    {
-        // 全員の画面で生死を揃えるため、演出が中断されていてもキルは必ず反映する。
-        foreach (var victim in victims)
-        {
-            if (victim?.Player == null || victim.IsDead()) continue;
-            victim.CustomDeath(CustomDeathType.TitanStomp, source: Player);
-        }
-    }
-
     private void CrushNewVictims()
     {
         List<ExPlayerControl> victims = null;
@@ -202,7 +200,10 @@ public class TitanAbility : CustomButtonBase
             _hitPlayers.Add(player.PlayerId);
             (victims ??= new()).Add(player);
         }
-        if (victims != null) RpcCrush(victims);
+        // 反射で足が消えても同じフレームに踏んだ対象は処理する。防御の判定は送信側で一度だけ行う。
+        if (victims == null) return;
+        foreach (var victim in victims)
+            Player.RpcCustomDeath(victim, CustomDeathType.TitanStomp);
     }
 
     private void Finish()
@@ -221,18 +222,20 @@ public class TitanAbility : CustomButtonBase
             _overview.RestoreView(Player);
             ResetTimer();
         }
+        else _overview.ShowPlayers();
     }
 
     // 生存者からは本人も含めて完全に見えない。幽霊には居場所が分かるよう薄く見せる。
     private static float VanishedOpacity => ExPlayerControl.LocalPlayer.IsDead() ? 0.4f : 0f;
 
-    private static bool IsPointingAtUi(Vector2 position)
+    private static bool IsPointingAtUi(Vector3 pointer)
     {
         var hud = FastDestroyableSingleton<HudManager>.Instance;
         if (hud.Chat.IsOpenOrOpening || hud.GameMenu.IsOpen || hud.KillOverlay.IsOpen) return true;
         if (Minigame.Instance != null || HelpMenuObjectManager.IsHelpMenuActive) return true;
         if (MapBehaviour.Instance != null && MapBehaviour.Instance.IsOpen) return true;
 
+        Vector2 position = hud.UICamera.ScreenToWorldPoint(pointer);
         foreach (var collider in Physics2D.OverlapPointAll(position, 1 << LayerExpansion.GetUILayer()))
         {
             if (collider.GetComponentInParent<PassiveUiElement>() != null) return true;
@@ -369,18 +372,31 @@ internal sealed class TitanOverviewCamera
         foreach (var player in ExPlayerControl.ExPlayerControls)
         {
             if (player?.Player == null) continue;
-            foreach (var renderer in player.Player.GetComponentsInChildren<Renderer>(true))
-            {
-                if ((_hiddenLayers & (1 << renderer.gameObject.layer)) != 0 || renderer.forceRenderingOff) continue;
-                renderer.forceRenderingOff = true;
-                _hiddenRenderers.Add(renderer);
-            }
+            HideRenderers(player);
         }
     }
 
-    private void ShowPlayers()
+    // 生存者の画面ではコスメのアニメーションがアルファ値を上書きしても表示させない。
+    public void SetVanishedPlayerHidden(ExPlayerControl player, bool hidden)
     {
-        Camera.main.cullingMask |= _hiddenLayers;
+        if (hidden == (_hiddenRenderers.Count > 0)) return;
+        if (hidden) HideRenderers(player);
+        else ShowPlayers();
+    }
+
+    private void HideRenderers(ExPlayerControl player)
+    {
+        foreach (var renderer in player.Player.GetComponentsInChildren<Renderer>(true))
+        {
+            if ((_hiddenLayers & (1 << renderer.gameObject.layer)) != 0 || renderer.forceRenderingOff) continue;
+            renderer.forceRenderingOff = true;
+            _hiddenRenderers.Add(renderer);
+        }
+    }
+
+    public void ShowPlayers()
+    {
+        if (_hiddenLayers != 0) Camera.main.cullingMask |= _hiddenLayers;
         _hiddenLayers = 0;
         foreach (var renderer in _hiddenRenderers)
         {

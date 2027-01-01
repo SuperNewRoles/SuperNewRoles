@@ -30,20 +30,20 @@ public static class FixDeadbodies
     [HarmonyPatch(typeof(KillAnimation), nameof(KillAnimation.CoPerformKill))]
     class KillAnimationPatch
     {
+        public static void Prefix(ref PlayerControl source, PlayerControl target)
+        {
+            if (Modules.TitanKillAnimation.StompVictim == target && target != null)
+                source = target;
+        }
+
         public static void Postfix(PlayerControl target) => RegisterAfterKill(target);
     }
 
-    // キル演出を使わずに生成した死体も、同じ位置補正と同期を行う。
-    internal static void RegisterAfterKill(PlayerControl target, DeadBody spawnedBody = null)
+    private static void RegisterAfterKill(PlayerControl target)
     {
         new LateTask(() =>
         {
             if (target == null || ShipStatus.Instance == null) return;
-            if (spawnedBody != null)
-            {
-                Register(target, spawnedBody);
-                return;
-            }
             foreach (var body in Object.FindObjectsOfType<DeadBody>())
             {
                 if (body.ParentId == target.PlayerId) Register(target, body);

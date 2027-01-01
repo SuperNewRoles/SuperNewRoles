@@ -29,7 +29,7 @@ internal sealed class TitanKillAnimation : ICustomKillAnimation
     private SpriteRenderer _flash;
     private SpriteRenderer _crack;
     private float _time;
-    public bool PlayDefaultStinger => false;
+    internal static PlayerControl StompVictim { get; private set; }
 
     public TitanKillAnimation(ExPlayerControl titan, ExPlayerControl guard = null)
     {
@@ -38,18 +38,22 @@ internal sealed class TitanKillAnimation : ICustomKillAnimation
         _reflected = _guard != null;
     }
 
-    public static void ShowStomp(ExPlayerControl titan, ExPlayerControl victim)
+    internal static void PerformStomp(ExPlayerControl titan, ExPlayerControl victim, bool suppressKillAnimation)
     {
-        if (MeetingHud.Instance != null) return;
-        var animation = new TitanKillAnimation(titan);
-        // 死体生成・幽霊への切り替えとカットインの生成を同じフレームに集中させない。
-        new LateTask(() =>
+        if (victim.AmOwner && !suppressKillAnimation && MeetingHud.Instance == null)
+            CustomKillAnimationManager.SetCurrentCustomKillAnimation(new TitanKillAnimation(titan));
+
+        // キルの帰属と通知は通常どおり。マップ上の移動演出だけを被害者の位置で完結させる。
+        var previous = StompVictim;
+        StompVictim = victim.Player;
+        try
         {
-            var overlay = HudManager.Instance?.KillOverlay;
-            if (overlay == null || MeetingHud.Instance != null || victim.Player == null || !victim.IsDead()) return;
-            CustomKillAnimationManager.SetCurrentCustomKillAnimation(animation);
-            overlay.ShowKillAnimation(victim.Data, victim.Data);
-        }, 0f, "TitanStompOverlay", log: false);
+            titan.Player.MurderPlayer(victim.Player, MurderResultFlags.Succeeded);
+        }
+        finally
+        {
+            StompVictim = previous;
+        }
     }
 
     public void Initialize(OverlayKillAnimation overlay, KillOverlayInitData initData)
