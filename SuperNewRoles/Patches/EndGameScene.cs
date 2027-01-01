@@ -554,26 +554,30 @@ public class EndGameManagerSetUpPatch
 
     private static void LayoutWinnerLabels(Camera camera)
     {
-        // 左右の操作ボタンを避け、中央から左右交互に並ぶ勝者のラベルを千鳥配置にする。
-        int count = textMeshPros.Count;
+        // キャラの横位置を維持し、左から順に段をずらす。移動前の座標で同じ段の間隔を測る。
+        var labels = textMeshPros.Select(label => (Label: label, X: label.transform.position.x))
+            .OrderBy(item => item.X).ToArray();
+        int count = labels.Length;
         int rows = Mathf.CeilToInt(Mathf.Sqrt(count / 2f));
-        float step = 0.68f / (2 * (count / 2) + rows);
         float rowHeight = 0.24f / rows;
         float height = camera.orthographicSize * 2f;
+        int middle = (count - 1) / 2;
         for (int i = 0; i < count; i++)
         {
-            var label = textMeshPros[i];
-            int column = i % 2 == 0 ? -i / 2 : (i + 1) / 2;
-            int row = (column % rows + rows) % rows;
-            var center = camera.ViewportToWorldPoint(new Vector3(
-                0.5f + column * step, 0.03f + (row + 0.5f) * rowHeight, camera.nearClipPlane));
+            var (label, x) = labels[i];
+            int row = ((i - middle) % rows + rows) % rows;
+            float width = height * camera.aspect * 0.68f;
+            if (i >= rows) width = Mathf.Min(width, x - labels[i - rows].X);
+            if (i + rows < count) width = Mathf.Min(width, labels[i + rows].X - x);
+            var center = label.transform.position;
+            center.y = camera.ViewportToWorldPoint(new Vector3(
+                0.5f, 0.03f + (row + 0.5f) * rowHeight, camera.nearClipPlane)).y;
             label.ForceMeshUpdate();
             var bounds = label.bounds;
             float scale = Mathf.Min(label.transform.localScale.x,
-                height * camera.aspect * step * rows * 0.94f / Mathf.Max(bounds.size.x, 0.01f),
+                width * 0.94f / Mathf.Max(bounds.size.x, 0.01f),
                 height * rowHeight * 0.9f / Mathf.Max(bounds.size.y, 0.01f));
             label.transform.localScale = Vector3.one * scale;
-            center.z = label.transform.position.z;
             label.transform.position = center - bounds.center * scale;
         }
     }
