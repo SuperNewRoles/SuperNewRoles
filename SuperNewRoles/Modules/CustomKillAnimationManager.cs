@@ -20,6 +20,7 @@ public class CustomKillAnimationManager
 }
 public interface ICustomKillAnimation
 {
+    public bool PlayDefaultStinger => true;
     public void Initialize(OverlayKillAnimation __instance, KillOverlayInitData initData);
     public bool FixedUpdate();
 }
@@ -44,7 +45,7 @@ public static class OverlayKillAnimationCoShowPatch
     }
     private static IEnumerator ShowCustomKillAnimation(OverlayKillAnimation __instance, KillOverlay parent)
     {
-        if (Constants.ShouldPlaySfx())
+        if (CustomKillAnimationManager.CurrentCustomKillAnimation.PlayDefaultStinger && Constants.ShouldPlaySfx())
         {
             SoundManager.Instance.PlaySound(__instance.Stinger, loop: false).volume = __instance.StingerVolume;
         }

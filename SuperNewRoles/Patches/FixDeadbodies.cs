@@ -30,103 +30,109 @@ public static class FixDeadbodies
     [HarmonyPatch(typeof(KillAnimation), nameof(KillAnimation.CoPerformKill))]
     class KillAnimationPatch
     {
-        public static void Postfix(KillAnimation __instance, PlayerControl target)
+        public static void Postfix(PlayerControl target) => RegisterAfterKill(target);
+    }
+
+    // キル演出を使わずに生成した死体も、同じ位置補正と同期を行う。
+    internal static void RegisterAfterKill(PlayerControl target, DeadBody spawnedBody = null)
+    {
+        new LateTask(() =>
         {
-            new LateTask(() =>
+            if (target == null || ShipStatus.Instance == null) return;
+            if (spawnedBody != null)
             {
-                int targetId = target.PlayerId;
-                var bodies = Object.FindObjectsOfType<DeadBody>();
-                if (!_nextIds.TryGetValue(target.PlayerId, out int nextId))
-                    nextId = 0;
+                Register(target, spawnedBody);
+                return;
+            }
+            foreach (var body in Object.FindObjectsOfType<DeadBody>())
+            {
+                if (body.ParentId == target.PlayerId) Register(target, body);
+            }
+        }, 0.1f, "FixDeadbodiesRegisterDeadBody");
+    }
 
-                foreach (var body in bodies)
+    private static void Register(PlayerControl target, DeadBody body)
+    {
+        if (!_deadBodySet.Add(body.GetInstanceID())) return;
+        _nextIds.TryGetValue(target.PlayerId, out int nextId);
+        _nextIds[target.PlayerId] = nextId + 1;
+        var key = (target.PlayerId, nextId);
+        Deadbodies[key] = body;
+
+        RelocateBody(body);
+        if (AmongUsClient.Instance.AmHost)
+            RpcSyncDeadbody(target, nextId, body.transform.position);
+
+        // 同時に複数人が踏まれた場合、まだ登録されていない別の死体の同期位置は残す。
+        if (WillMoves.Remove(key, out var position))
+            body.transform.position = position;
+    }
+
+    private static void RelocateBody(DeadBody body)
+    {
+        // LadderのDestinationを使ってLadderペアと距離を計算し、条件を満たす場合に死体を通報できる場所に移動
+        Ladder nearest = null;
+        float minDist = float.MaxValue;
+        foreach (var ladder in ShipStatus.Instance.Ladders)
+        {
+            float distToBody = Vector2.Distance(body.transform.position, ladder.transform.position);
+            if (distToBody < minDist)
+            {
+                minDist = distToBody;
+                nearest = ladder;
+            }
+        }
+        if (nearest != null && nearest.Destination != null)
+        {
+            var other = nearest.Destination;
+            float pairDistance = Vector2.Distance(nearest.transform.position, other.transform.position);
+            float dx = Mathf.Abs(body.transform.position.x - nearest.transform.position.x);
+            if (dx <= 0.5f)
+            {
+                if (nearest.IsTop)
                 {
-                    if (body.ParentId != targetId) continue;
-                    // 新規死体のみ追加
-                    if (!_deadBodySet.Add(body.GetInstanceID())) continue;
-
-                    Deadbodies[(target.PlayerId, nextId)] = body;
-                    // LadderのDestinationを使ってLadderペアと距離を計算し、条件を満たす場合に死体を通報できる場所に移動
-                    Ladder nearest = null;
-                    float minDist = float.MaxValue;
-                    foreach (var ladder in ShipStatus.Instance.Ladders)
-                    {
-                        float distToBody = Vector2.Distance(body.transform.position, ladder.transform.position);
-                        if (distToBody < minDist)
-                        {
-                            minDist = distToBody;
-                            nearest = ladder;
-                        }
-                    }
-                    if (nearest != null && nearest.Destination != null)
-                    {
-                        var other = nearest.Destination;
-                        float pairDistance = Vector2.Distance(nearest.transform.position, other.transform.position);
-                        float dx = Mathf.Abs(body.transform.position.x - nearest.transform.position.x);
-                        float dy = Mathf.Abs(body.transform.position.y - nearest.transform.position.y);
-                        if (dx <= 0.5f)
-                        {
-                            if (nearest.IsTop)
-                            {
-                                float dyDown = nearest.transform.position.y - body.transform.position.y;
-                                if (dyDown >= 0f && dyDown <= pairDistance / 2f)
-                                    body.transform.position = nearest.transform.position + new Vector3(0.15f, 0.01f, -0.15f);
-                            }
-                            else
-                            {
-                                float dyUp = body.transform.position.y - nearest.transform.position.y;
-                                if (dyUp >= 0f && dyUp <= pairDistance / 2f)
-                                    body.transform.position = nearest.transform.position + new Vector3(0.15f, -0.01f, -0.15f);
-                            }
-                        }
-                    }
-
-                    // MovingPlatform に同じ判定ロジックを適用（x軸方向）
-                    var platforms = Object.FindObjectsOfType<MovingPlatformBehaviour>();
-                    MovingPlatformBehaviour nearestPlatform = null;
-                    float minPlatDist = float.MaxValue;
-                    foreach (var platform in platforms)
-                    {
-                        float dist = Vector2.Distance(body.transform.position, platform.transform.position);
-                        if (dist < minPlatDist)
-                        {
-                            minPlatDist = dist;
-                            nearestPlatform = platform;
-                        }
-                    }
-                    if (nearestPlatform != null && nearestPlatform.Target != null && nearestPlatform.Target.PlayerId == body.ParentId)
-                    {
-                        var leftPos = nearestPlatform.transform.parent.TransformPoint(nearestPlatform.LeftUsePosition) + new Vector3(0.3f, 0.2f, 0f);
-                        var rightPos = nearestPlatform.transform.parent.TransformPoint(nearestPlatform.RightUsePosition) + new Vector3(-0.3f, 0.2f, 0f);
-                        float pairXDist = Mathf.Abs(leftPos.x - rightPos.x);
-                        // 近い方にdeadbodyテレポート
-                        if (Mathf.Abs(body.transform.position.x - leftPos.x) < Mathf.Abs(body.transform.position.x - rightPos.x))
-                        {
-                            body.transform.position = leftPos;
-                        }
-                        else
-                        {
-                            body.transform.position = rightPos;
-                        }
-                    }
-
-                    if (AmongUsClient.Instance.AmHost)
-                    {
-                        RpcSyncDeadbody(target, nextId, body.transform.position);
-                    }
-                    if (WillMoves.TryGetValue((target.PlayerId, nextId), out var position))
-                    {
-                        body.transform.position = position;
-                        WillMoves.Remove((target.PlayerId, nextId));
-                    }
-                    nextId++;
+                    float dyDown = nearest.transform.position.y - body.transform.position.y;
+                    if (dyDown >= 0f && dyDown <= pairDistance / 2f)
+                        body.transform.position = nearest.transform.position + new Vector3(0.15f, 0.01f, -0.15f);
                 }
+                else
+                {
+                    float dyUp = body.transform.position.y - nearest.transform.position.y;
+                    if (dyUp >= 0f && dyUp <= pairDistance / 2f)
+                        body.transform.position = nearest.transform.position + new Vector3(0.15f, -0.01f, -0.15f);
+                }
+            }
+        }
 
-                _nextIds[target.PlayerId] = nextId;
-                WillMoves.Clear();
-            }, 0.1f, "FixDeadbodiesRegisterDeadBody");
+        // MovingPlatform に同じ判定ロジックを適用（x軸方向）
+        var platforms = Object.FindObjectsOfType<MovingPlatformBehaviour>();
+        MovingPlatformBehaviour nearestPlatform = null;
+        float minPlatDist = float.MaxValue;
+        foreach (var platform in platforms)
+        {
+            float dist = Vector2.Distance(body.transform.position, platform.transform.position);
+            if (dist < minPlatDist)
+            {
+                minPlatDist = dist;
+                nearestPlatform = platform;
+            }
+        }
+        if (nearestPlatform != null && nearestPlatform.Target != null && nearestPlatform.Target.PlayerId == body.ParentId)
+        {
+            var leftPos = nearestPlatform.transform.parent.TransformPoint(nearestPlatform.LeftUsePosition) + new Vector3(0.3f, 0.2f, 0f);
+            var rightPos = nearestPlatform.transform.parent.TransformPoint(nearestPlatform.RightUsePosition) + new Vector3(-0.3f, 0.2f, 0f);
+            // 近い方にdeadbodyテレポート
+            if (Mathf.Abs(body.transform.position.x - leftPos.x) < Mathf.Abs(body.transform.position.x - rightPos.x))
+            {
+                body.transform.position = leftPos;
+            }
+            else
+            {
+                body.transform.position = rightPos;
+            }
         }
     }
+
     [CustomRPC]
     public static void RpcSyncDeadbody(ExPlayerControl player, int id, Vector3 position)
     {

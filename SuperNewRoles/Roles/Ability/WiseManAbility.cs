@@ -89,8 +89,11 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
 
     private void OnTryKill(TryKillEventData data)
     {
-        if (!data.RefSuccess || data.RefTarget != Player || data.Killer == Player) return;
-        if (Active && !Guarded) data.Guard(AbilityId);
+        if (!Active || Guarded || !data.RefSuccess || data.RefTarget != Player || data.Killer == Player) return;
+        if (data.DeathType == CustomDeathType.TitanStomp &&
+            data.Killer != null && data.Killer.TryGetAbility<TitanAbility>(out var titan) && titan.IgnoreWiseManGuard)
+            return;
+        data.Guard(AbilityId);
     }
 
     private void OnKillResult(KillResultEventData data)
@@ -100,7 +103,10 @@ public class WiseManAbility : CustomButtonBase, IButtonEffect
 
         // 波動砲自体は専用の反射処理に任せる。波動砲持ちの通常キルには反撃する。
         if (data.DeathType is CustomDeathType.WaveCannon or CustomDeathType.WaveCannonSanta) return;
-        if (AmongUsClient.Instance.AmHost && data.Killer?.IsAlive() == true)
+        if (!AmongUsClient.Instance.AmHost || data.Killer?.IsAlive() != true) return;
+        if (data.DeathType == CustomDeathType.TitanStomp)
+            Player.RpcCustomDeath(data.Killer, CustomDeathType.TitanReflected);
+        else
             data.Killer.RpcCustomDeath(CustomDeathType.Suicide);
     }
 

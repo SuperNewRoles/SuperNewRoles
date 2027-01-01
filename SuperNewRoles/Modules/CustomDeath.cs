@@ -106,6 +106,7 @@ public static class CustomDeathExtensions
             case CustomDeathType.Kill:
                 ResolveNormalKill(source, player);
                 break;
+            case CustomDeathType.TitanStomp:
             case CustomDeathType.KillWithoutKillAnimation:
                 if (source == null)
                     throw new Exception("Source is null");
@@ -113,12 +114,16 @@ public static class CustomDeathExtensions
                     break;
                 if (IsProtectedByGuardianThisRound(player))
                     break;
-                SpawnDeadBody(source, player);
+                var body = SpawnDeadBody(source, player);
+                if (deathType == CustomDeathType.TitanStomp)
+                    Patches.FixDeadbodies.RegisterAfterKill(player.Player, body);
                 player.Player.Die(DeathReason.Kill, assignGhostRole: true);
                 MurderEvent.Invoke(source, player, MurderResultFlags.Succeeded);
                 ModeManager.OnPlayerDeath(player.Player, source.Player);
-                FinalStatusManager.SetFinalStatus(player, FinalStatus.Kill);
+                FinalStatusManager.SetFinalStatus(player, deathType == CustomDeathType.TitanStomp ? FinalStatus.TitanStomp : FinalStatus.Kill);
                 MurderDataManager.AddMurderData(source, player);
+                if (deathType == CustomDeathType.TitanStomp && player.AmOwner && !suppressKillAnimation)
+                    TitanKillAnimation.ShowStomp(source, player);
                 break;
             case CustomDeathType.KilLWithoutDeadbodyAndTeleport:
                 if (source == null)
@@ -141,6 +146,12 @@ public static class CustomDeathExtensions
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.Kill);
                 MurderDataManager.AddMurderData(source, player);
                 break;
+            case CustomDeathType.TitanReflected:
+                if (player.IsDead()) break;
+                // 賢者による反撃は従来どおり自滅扱い。死亡するタイタンにだけ専用演出を出す。
+                if (player.AmOwner && !suppressKillAnimation && MeetingHud.Instance == null)
+                    CustomKillAnimationManager.SetCurrentCustomKillAnimation(new TitanKillAnimation(player, source));
+                goto case CustomDeathType.Suicide;
             case CustomDeathType.Suicide:
                 player.Player.MurderPlayer(player.Player, MurderResultFlags.Succeeded);
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.Suicide);
@@ -372,7 +383,7 @@ public static class CustomDeathExtensions
         FinalStatusManager.SetFinalStatus(player, FinalStatus.Suicide);
     }
 
-    private static void SpawnDeadBody(ExPlayerControl source, ExPlayerControl target)
+    private static DeadBody SpawnDeadBody(ExPlayerControl source, ExPlayerControl target)
     {
         DeadBody deadBody = GameObject.Instantiate(GameManager.Instance.GetDeadBody(source.Data.Role));
         deadBody.ParentId = target.PlayerId;
@@ -392,6 +403,7 @@ public static class CustomDeathExtensions
         deadBody.transform.position = position;
         source.Data.Role.KillAnimSpecialSetup(deadBody, source.Player, target.Player);
         target.Data.Role.KillAnimSpecialSetup(deadBody, source.Player, target.Player);
+        return deadBody;
     }
 
     public static void Register()
@@ -439,4 +451,6 @@ public enum CustomDeathType
     WaveCannonSanta,
     ConjurerMagic,
     RocketLauncher,
+    TitanStomp,
+    TitanReflected,
 }
