@@ -19,15 +19,18 @@ public static class CustomDeathExtensions
     }
     public static void RpcCustomDeath(this ExPlayerControl source, ExPlayerControl target, CustomDeathType deathType)
     {
-        if (deathType == CustomDeathType.Kill)
+        if (deathType is CustomDeathType.Kill or CustomDeathType.TitanStomp)
         {
             // 通常ボタンはホスト、役職キルは操作端末で一度だけ判定する。
             if (source?.Player == null || target?.Player == null) return;
             var attempt = TryKillEvent.Evaluate(source, target, deathType);
             var decision = attempt.Decision;
-            RpcNormalKill(source, attempt.RefTarget, !attempt.RefSuccess, decision.AbilityId,
-                decision.NoKillActive ? NoKillActiveCode : (int)decision.CatTeam,
-                GetNormalKillResultFlags(source, attempt.RefTarget));
+            var flags = GetNormalKillResultFlags(source, attempt.RefTarget);
+            int team = decision.NoKillActive ? NoKillActiveCode : (int)decision.CatTeam;
+            if (deathType == CustomDeathType.TitanStomp)
+                RpcTitanStomp(source, attempt.RefTarget, decision.Blocked, decision.AbilityId, team, flags);
+            else
+                RpcNormalKill(source, attempt.RefTarget, decision.Blocked, decision.AbilityId, team, flags);
             return;
         }
         RpcSpecialDeath(source, target, deathType);
@@ -45,28 +48,42 @@ public static class CustomDeathExtensions
     [CustomRPC]
     private static void RpcNormalKill(ExPlayerControl source, ExPlayerControl target, bool blocked,
         ulong abilityId, int catTeam, MurderResultFlags flags)
+        => ApplyKillResult(source, target, CustomDeathType.Kill, blocked, abilityId, catTeam, flags);
+
+    [CustomRPC]
+    private static void RpcTitanStomp(ExPlayerControl source, ExPlayerControl target, bool blocked,
+        ulong abilityId, int catTeam, MurderResultFlags flags)
+        => ApplyKillResult(source, target, CustomDeathType.TitanStomp, blocked, abilityId, catTeam, flags);
+
+    private static void ApplyKillResult(ExPlayerControl source, ExPlayerControl target, CustomDeathType deathType,
+        bool blocked, ulong abilityId, int catTeam, MurderResultFlags flags)
     {
         if (source?.Player == null || target?.Player == null) return;
-        LogDeath(target, CustomDeathType.Kill, source);
-        ResolveNormalKill(source, target, new KillDecision(blocked, abilityId,
+        if (deathType == CustomDeathType.TitanStomp && target.IsDead()) return;
+        LogDeath(target, deathType, source);
+        ResolveNormalKill(source, target, deathType, new KillDecision(blocked, abilityId,
             catTeam == NoKillActiveCode ? default : (SchrodingersCatTeam)catTeam, catTeam == NoKillActiveCode), flags);
     }
 
-    private static void ResolveNormalKill(ExPlayerControl source, ExPlayerControl target,
-        KillDecision? decision = null, MurderResultFlags? syncedFlags = null)
+    private static void ResolveNormalKill(ExPlayerControl source, ExPlayerControl target, CustomDeathType deathType,
+        KillDecision? decision = null, MurderResultFlags? syncedFlags = null, bool suppressKillAnimation = false)
     {
         if (source == null) throw new ArgumentNullException(nameof(source));
         if (decision is { } result)
         {
-            KillResultEvent.Invoke(source, target, CustomDeathType.Kill, result);
+            KillResultEvent.Invoke(source, target, deathType, result);
             if (result.Blocked) return;
         }
-        else if (!TryKillEvent.Invoke(source, ref target, CustomDeathType.Kill).RefSuccess) return;
+        else if (!TryKillEvent.Invoke(source, ref target, deathType).RefSuccess) return;
         if (target?.Player == null) return;
         var flags = syncedFlags ?? GetNormalKillResultFlags(source, target);
-        source.Player.MurderPlayer(target.Player, flags);
+        bool stomp = deathType == CustomDeathType.TitanStomp;
+        if (stomp && flags.HasFlag(MurderResultFlags.Succeeded))
+            TitanKillAnimation.PerformStomp(source, target, suppressKillAnimation);
+        else
+            source.Player.MurderPlayer(target.Player, flags);
         if (!flags.HasFlag(MurderResultFlags.Succeeded)) return;
-        FinalStatusManager.SetFinalStatus(target, FinalStatus.Kill);
+        FinalStatusManager.SetFinalStatus(target, stomp ? FinalStatus.TitanStomp : FinalStatus.Kill);
         MurderDataManager.AddMurderData(source, target);
     }
 
@@ -104,7 +121,8 @@ public static class CustomDeathExtensions
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.Revange);
                 break;
             case CustomDeathType.Kill:
-                ResolveNormalKill(source, player);
+            case CustomDeathType.TitanStomp:
+                ResolveNormalKill(source, player, deathType, suppressKillAnimation: suppressKillAnimation);
                 break;
             case CustomDeathType.KillWithoutKillAnimation:
                 if (source == null)
@@ -141,6 +159,12 @@ public static class CustomDeathExtensions
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.Kill);
                 MurderDataManager.AddMurderData(source, player);
                 break;
+            case CustomDeathType.TitanReflected:
+                if (player.IsDead()) break;
+                // 賢者による反撃は従来どおり自滅扱い。死亡するタイタンにだけ専用演出を出す。
+                if (player.AmOwner && !suppressKillAnimation && MeetingHud.Instance == null)
+                    CustomKillAnimationManager.SetCurrentCustomKillAnimation(new TitanKillAnimation(player, source));
+                goto case CustomDeathType.Suicide;
             case CustomDeathType.Suicide:
                 player.Player.MurderPlayer(player.Player, MurderResultFlags.Succeeded);
                 FinalStatusManager.SetFinalStatus(player, FinalStatus.Suicide);
@@ -439,4 +463,6 @@ public enum CustomDeathType
     WaveCannonSanta,
     ConjurerMagic,
     RocketLauncher,
+    TitanStomp,
+    TitanReflected,
 }

@@ -155,7 +155,8 @@ public enum RoleId : short
     Orpheus,
     RocketLauncher,
     Tasker,
-    Collator
+    Collator,
+    Titan
 }
 
 public enum GhostRoleId : short

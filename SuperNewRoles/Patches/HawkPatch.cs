@@ -113,12 +113,12 @@ public static class HawkZoom
         // 能力起因のズームは手動ズームより常に優先する。
         if (data.RefAcceleration) // アビリティがSmoothDampを要求する場合
         {
-            float abilityTargetSize = Mathf.Clamp(data.RefZoomSize, 2.46f, 15f);
+            float abilityTargetSize = Mathf.Clamp(data.RefZoomSize, 2.46f, data.RefMaxZoomSize);
             size = Mathf.SmoothDamp(size, abilityTargetSize, ref zoomSpeed, smoothTime);
         }
         else if (data.RefCancelZoom) // アビリティが固定ズームを要求する場合
         {
-            size = Mathf.Clamp(data.RefZoomSize, 2.46f, 15f);
+            size = Mathf.Clamp(data.RefZoomSize, 2.46f, data.RefMaxZoomSize);
             zoomSpeed = 0f;
         }
         // ユーザーが編集した手動ズーム条件
@@ -178,6 +178,19 @@ public static class HawkZoom
             size = Mathf.SmoothDamp(size, manualTargetSize, ref zoomSpeed, smoothTime);
         }
 
+        ApplyCameraSize();
+    }
+
+    // 能力が途中で解除されたときも、視界を再表示する前にカメラと UI の倍率を揃える。
+    internal static void SnapToManualTarget()
+    {
+        size = manualTargetSize;
+        zoomSpeed = 0f;
+        ApplyCameraSize();
+    }
+
+    private static void ApplyCameraSize()
+    {
         if (last != size)
         {
             // 実カメラと UI カメラを同じ倍率で更新する。

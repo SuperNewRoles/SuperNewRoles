@@ -166,6 +166,9 @@ public abstract class TargetCustomButtonBase : CustomButtonBase
                 continue;
             if (isTargetable != null && !isTargetable(exPlayer))
                 continue;
+            // 巨大化で姿を消しているプレイヤーは、その場にいないものとして扱う。
+            if (exPlayer.TryGetAbility<TitanAbility>(out var titan) && titan.IsVanished)
+                continue;
             if (untargetablePlayers != null && untargetablePlayers.Any(x => x == candidate))
                 continue;
             Vector2 vector = candidate.GetTruePosition() - truePosition;
